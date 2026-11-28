@@ -1,0 +1,16 @@
+/*
+ * Surface of the demo-information modal.
+ *
+ * The card tones of the two themes are different tokens: the light theme uses
+ * the white surface, the dark theme the approved card tone (#14171D,
+ * `--color-surface-3`). Tailwind `dark:` utilities follow `prefers-color-scheme`
+ * rather than the app's `.dark` class, so the app-theme mapping is done here,
+ * the same way `components/error/ErrorPage.css` maps its own surfaces.
+ */
+.pc-demo-modal {
+  background-color: var(--color-surface);
+}
+
+.dark .pc-demo-modal {
+  background-color: var(--color-surface-3);
+}

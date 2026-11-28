@@ -72,6 +72,12 @@
     "personal_data": "Personal Data Processing",
     "copyright": "© 2027 PC Builder. All rights reserved."
   },
+  "demo_info": {
+    "close": "Close",
+    "confirm": "Understood",
+    "body_1": "This website is a demonstration project created for a developer's portfolio. It is intended to showcase web development skills, frontend and backend development, deploying applications to a VPS, and designing beautiful user interfaces (UI/UX).",
+    "body_2": "The listed products, prices, and other realistic functionality, including demo payments, are provided solely for demonstration purposes. The website does not actually sell products, does not generate any profit (in fact, it only incurs expenses due to server rental costs), and is not intended to mislead anyone."
+  },
   "catalog": {
     "filters": "Filters",
     "found": "{{count}} {{count_label}} found",
