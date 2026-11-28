@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { Footer } from './Footer'
@@ -147,7 +147,7 @@ describe('Footer component', () => {
       await user.click(entry)
       expect(currentDialog()?.querySelector('h2')?.textContent).toBe(label)
       await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
-      expect(currentDialog()).toBeNull()
+      await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
     }
   })
 
@@ -356,21 +356,23 @@ describe('Footer demo information modal', () => {
     const { user, trigger } = await openFrom('Telegram')
     expect(currentDialog()?.contains(document.activeElement)).toBe(true)
     await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
-    expect(currentDialog()).toBeNull()
-    expect(document.activeElement).toBe(trigger)
+    // The exit animation runs before React removes the dialog.
+    expect(currentDialog()).not.toBeNull()
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
   it('closes with the close icon', async () => {
     const { user, trigger } = await openFrom('О нас')
     await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.close }))
-    expect(currentDialog()).toBeNull()
-    expect(document.activeElement).toBe(trigger)
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
   it('closes with Escape', async () => {
     const { user } = await openFrom('Телефон')
     await user.keyboard('{Escape}')
-    expect(currentDialog()).toBeNull()
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
   })
 
   it('closes on a backdrop press and ignores presses inside the content', async () => {
@@ -381,14 +383,17 @@ describe('Footer demo information modal', () => {
     fireEvent.mouseDown(dialog)
     expect(currentDialog()).not.toBeNull()
     fireEvent.mouseDown(dialog.parentElement as HTMLElement)
-    expect(currentDialog()).toBeNull()
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
   })
 
   it('locks the page scroll while open and restores it afterwards', async () => {
     const { user } = await openFrom('Гарантия и возврат')
     expect(document.body.style.overflow).toBe('hidden')
     await user.keyboard('{Escape}')
-    expect(document.body.style.overflow).toBe('')
+    // The lock outlives the closing animation so the page cannot move under it.
+    expect(document.body.style.overflow).toBe('hidden')
+    await waitFor(() => expect(document.body.style.overflow).toBe(''), { timeout: 2000 })
+    expect(document.documentElement.style.scrollbarGutter).toBe('')
   })
 
   it('keeps Tab inside the dialog', async () => {
@@ -424,7 +429,7 @@ describe('Footer demo information modal', () => {
     expect(screen.getByText(APPROVED_BODY.en.body_1)).toBeTruthy()
     expect(screen.getByText(APPROVED_BODY.en.body_2)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: APPROVED_BODY.en.confirm }))
-    expect(currentDialog()).toBeNull()
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
   })
 
   it('keeps the same content and presentation in the dark theme', async () => {
@@ -440,13 +445,44 @@ describe('Footer demo information modal', () => {
     expect(dialog.querySelector('h2')?.textContent).toBe('Обработка персональных данных')
     expect(screen.getByText(APPROVED_BODY.ru.body_1)).toBeTruthy()
     await user.keyboard('{Escape}')
-    expect(currentDialog()).toBeNull()
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
   })
 
   it('renders only one dialog at a time', async () => {
     const { user } = await openFrom('О нас')
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
     await user.keyboard('{Escape}')
-    expect(screen.queryAllByRole('dialog')).toHaveLength(0)
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0), { timeout: 2000 })
+  })
+
+  it('never stacks a second dialog when reopened during the closing animation', async () => {
+    const user = userEvent.setup()
+    renderFooter()
+    const entry = screen.getByText('Публичная оферта') as HTMLButtonElement
+    await user.click(entry)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+
+    // Close by the confirmation button, then reopen before the exit finishes.
+    await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
+    expect(currentDialog()).not.toBeNull()
+    await user.click(entry)
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(document.body.style.overflow).toBe('hidden')
+    await waitFor(() => expect(currentDialog()?.querySelector('h2')?.textContent).toBe('Публичная оферта'))
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+  })
+
+  it('restores the inline scroll styles of the page after the last close', async () => {
+    const { user } = await openFrom('Электронная почта')
+    expect(document.body.style.overflow).toBe('hidden')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+    expect(document.body.style.overflow).toBe('')
+    expect(document.documentElement.style.scrollbarGutter).toBe('')
+    expect(document.documentElement.style.overflow).toBe('')
   })
 })
