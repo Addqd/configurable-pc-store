@@ -55,19 +55,44 @@ def is_favorite(db: Session, user: User, product_id: int) -> bool:
     return db.get(Favorite, (user.id, product_id)) is not None
 
 
+# Sorting modes accepted by the public review list. `newest` keeps the historic
+# default ordering (publication date, newest first).
+REVIEW_SORTS = ("newest", "oldest", "rating")
+DEFAULT_REVIEW_SORT = "newest"
+
+
+def _review_order(sort: str) -> tuple:
+    """ORDER BY clauses of one sorting mode, always closed by the review id.
+
+    The id tie-breaker makes the order total, so equal dates or equal ratings can
+    never swap places between two page requests and a row is never served twice.
+    """
+    if sort == "oldest":
+        return (Review.displayed_at.asc(), Review.id.asc())
+    if sort == "rating":
+        return (Review.rating.desc(), Review.displayed_at.desc(), Review.id.desc())
+    return (Review.displayed_at.desc(), Review.id.desc())
+
+
 def get_product_reviews(
-    db: Session, product_id: int, page: int = 1, page_size: int = 20
+    db: Session,
+    product_id: int,
+    page: int = 1,
+    page_size: int = 20,
+    sort: str = DEFAULT_REVIEW_SORT,
 ) -> dict:
     # Public listings only expose published reviews; administrative drafts stay
     # visible to the moderation UI only.
     published = (Review.product_id == product_id, Review.is_published.is_(True))
     total = db.scalar(select(func.count(Review.id)).where(*published)) or 0
+    # Sorting happens in the database, before LIMIT/OFFSET: every page is a slice
+    # of the same total order.
     rows = list(
         db.scalars(
             select(Review)
             .where(*published)
             .options(selectinload(Review.user))
-            .order_by(Review.displayed_at.desc(), Review.id.desc())
+            .order_by(*_review_order(sort))
             .limit(page_size)
             .offset((page - 1) * page_size)
         ).all()

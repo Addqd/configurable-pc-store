@@ -100,11 +100,14 @@ def get_product_reviews(
     product_id: int,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=50),
+    sort: str = Query(
+        default=svc.DEFAULT_REVIEW_SORT, pattern="^(newest|oldest|rating)$"
+    ),
     db: Session = Depends(get_db_session, scope="function"),
 ) -> PaginatedReviewsOut:
     if db.get(Product, product_id) is None:
         raise HTTPException(status_code=404, detail="Product not found")
-    result = svc.get_product_reviews(db, product_id, page, page_size)
+    result = svc.get_product_reviews(db, product_id, page, page_size, sort)
     return PaginatedReviewsOut(
         items=[_review(r) for r in result["reviews"]],
         total=result["total"],

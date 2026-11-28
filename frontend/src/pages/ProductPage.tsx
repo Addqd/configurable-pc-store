@@ -10,10 +10,12 @@ import { ProductInfo } from '../components/ProductInfo'
 import { ProductDescription } from '../components/ProductDescription'
 import { ProductSpecs } from '../components/ProductSpecs'
 import { ProductReviews, type ReviewSort } from '../components/ProductReviews'
+import { SimilarProducts } from '../components/SimilarProducts'
 import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { useServerCart } from '../api/useServerCart'
 import { productFromDetail } from '../api/catalogAdapter'
+import { useProductReviews } from '../api/useProductReviews'
 import type { EnrichedProduct, Review } from '../data/productDetails'
 import { ReviewOut, type ReviewOut as ReviewResponse } from '../api/generated/model'
 import { z } from 'zod'
@@ -24,8 +26,7 @@ import { errorPageStatus } from '../api/errorStatus'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { ProductPageSkeleton } from '../components/skeletons/StoreSkeletons'
 import {
-  useGetProductApiV1ProductsSlugGet, getProductReviewsApiV1ProductsProductIdReviewsGet,
-  getMyReviewApiV1ProductsProductIdReviewsMyGet, isFavoritedApiV1FavoritesProductIdIsFavoritedGet,
+  useGetProductApiV1ProductsSlugGet, getMyReviewApiV1ProductsProductIdReviewsMyGet, isFavoritedApiV1FavoritesProductIdIsFavoritedGet,
   addFavoriteApiV1FavoritesProductIdPost, removeFavoriteApiV1FavoritesProductIdDelete,
   createReviewApiV1ProductsProductIdReviewsPost, updateReviewApiV1ProductsProductIdReviewsPatch,
   deleteReviewApiV1ProductsProductIdReviewsDelete,
@@ -64,15 +65,9 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   const [sort, setSort] = useState<ReviewSort>('newest')
   const [shareCopied, setShareCopied] = useState(false)
   const [actionError, setActionError] = useState(false)
-  const reviewsQuery = useQuery({ queryKey: ['product-reviews', product.id], queryFn: async ({ signal }) => {
-    const first = await getProductReviewsApiV1ProductsProductIdReviewsGet(product.id, { page: 1, page_size: 50 }, { signal })
-    const items = [...first.items]
-    for (let page = 2; page <= first.total_pages; page += 1) {
-      const next = await getProductReviewsApiV1ProductsProductIdReviewsGet(product.id, { page, page_size: 50 }, { signal })
-      items.push(...next.items)
-    }
-    return { ...first, items }
-  } })
+  // Reviews are paginated and sorted by the server; only the revealed slice is rendered.
+  const reviews = useProductReviews(product.id, sort)
+  const visibleReviews = reviews.reviews.slice(0, reviews.visibleCount).map(asReview)
   const ownQuery = useQuery({ queryKey: ['my-review', product.id], enabled: !!account, retry: false,
     queryFn: async ({ signal }) => ReviewOut.nullable().parse(await getMyReviewApiV1ProductsProductIdReviewsMyGet(product.id, { signal })) })
   const favorite = useQuery({ queryKey: ['favorite', product.id], enabled: !!account, retry: false,
@@ -87,8 +82,7 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
     if (isFavorite) await removeFavoriteApiV1FavoritesProductIdDelete(product.id)
     else await addFavoriteApiV1FavoritesProductIdPost(product.id)
   }, onSuccess: refresh })
-  const reviews = (reviewsQuery.data?.items ?? []).map(asReview)
-  const current = { ...product, rating: reviewsQuery.data?.average_rating ?? product.rating, reviewCount: reviewsQuery.data?.total ?? product.reviewCount }
+  const current = { ...product, rating: reviews.loaded ? reviews.averageRating : product.rating, reviewCount: reviews.loaded ? reviews.total : product.reviewCount }
   const requireAccount = () => { if (account) return true; openAuth('login'); return false }
   const buy = async (count: number) => {
     if (buying.current || !requireAccount() || !account) return
@@ -128,13 +122,18 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
       </div>
       <div className="mt-6"><ProductDescription product={current} /></div>
       <div className="mt-6"><ProductSpecs product={current} /></div>
-      <div className="mb-8 mt-6"><ProductReviews reviews={reviews} rating={current.rating} reviewCount={current.reviewCount}
-        loading={reviewsQuery.isPending}
-        error={reviewsQuery.isError}
-        onRetry={() => void reviewsQuery.refetch()}
+      <div className="mt-6"><ProductReviews reviews={visibleReviews} rating={current.rating} reviewCount={current.reviewCount}
+        loading={reviews.loading}
+        error={reviews.error}
+        onRetry={reviews.retry}
+        hasMore={reviews.hasMore}
+        onShowMore={() => void reviews.showMore()}
+        loadingMore={reviews.loadingMore}
+        moreError={reviews.moreError}
         sort={sort} onSortChange={setSort} ownReview={ownQuery.data ? asReview(ownQuery.data) : null} accountName={account?.displayName} reviewDisabled={!!account && (!ownQuery.isSuccess || reviewMutation.isPending)}
         onDeleteReview={() => deleteReview.mutate()}
         onAddReview={async review => { if (!requireAccount()) throw new Error('Authentication required'); await reviewMutation.mutateAsync(review) }} /></div>
+      <div className="mb-8 mt-6"><SimilarProducts productId={product.id} /></div>
     </main>
     <Footer />
     {shareCopied && <div role="status" className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-text-primary px-4 py-2 text-sm font-medium text-surface shadow-lg">{t('product.link_copied')}</div>}

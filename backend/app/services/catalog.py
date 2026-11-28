@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, literal, or_, select, text
+from sqlalchemy import case, func, literal, or_, select, text
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import Category, Manufacturer, Product, ProductType, Review
@@ -364,6 +364,69 @@ def get_product_by_slug(db: Session, slug: str) -> ProductDetailOut | None:
         spec_service.definitions_for_category(db, category_id),
         spec_service.values_for_product(db, product.id),
     )
+
+
+SIMILAR_LIMIT = 10
+
+
+def get_similar_products(
+    db: Session, product_id: int, limit: int = SIMILAR_LIMIT
+) -> list[ProductSummaryOut] | None:
+    """Other products of the current product's type, then of its category.
+
+    Ranking is fully deterministic and computed by the database in one query:
+    same product type before the category fallback, manufacturer match before a
+    mismatch inside each group, then the smallest absolute price difference and
+    finally the product id. The current product and inactive products are
+    excluded by construction (the base statement only reads active products), so
+    a category with fewer candidates simply returns fewer rows.
+
+    Returns `None` when the current product does not exist or is inactive.
+    """
+    anchor = db.scalar(
+        _base_stmt()
+        .where(Product.id == product_id)
+        .options(joinedload(Product.product_type))
+    )
+    if anchor is None:
+        return None
+    same_type = Product.product_type_id == anchor.product_type_id
+    same_manufacturer = Product.manufacturer_id == anchor.manufacturer_id
+    products = list(
+        db.scalars(
+            _base_stmt()
+            .where(
+                Product.id != anchor.id,
+                or_(same_type, Category.id == anchor.product_type.category_id),
+            )
+            .order_by(
+                case((same_type, 0), else_=1),
+                case((same_manufacturer, 0), else_=1),
+                func.abs(Product.price - anchor.price),
+                Product.id,
+            )
+            .limit(limit)
+            .options(
+                joinedload(Product.product_type).joinedload(ProductType.category),
+                joinedload(Product.manufacturer),
+                selectinload(Product.images),
+            )
+        ).all()
+    )
+    ratings = _ratings(db, [p.id for p in products])
+    definitions = spec_service.load_definitions(
+        db, [p.product_type.category.id for p in products]
+    )
+    values = spec_service.load_values(db, [p.id for p in products])
+    return [
+        _summary(
+            p,
+            ratings.get(p.id, (0.0, 0)),
+            definitions.get(p.product_type.category.id, []),
+            values.get(p.id, {}),
+        )
+        for p in products
+    ]
 
 
 def search_products(
