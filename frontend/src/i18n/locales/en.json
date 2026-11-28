@@ -66,10 +66,10 @@
     "phone": "Phone",
     "telegram": "Telegram",
     "contact_form": "Contact form",
-    "privacy": "Privacy Policy (coming soon)",
-    "terms": "Terms of Use (coming soon)",
-    "offer": "Public Offer (coming soon)",
-    "personal_data": "Personal Data Processing (coming soon)",
+    "privacy": "Privacy Policy",
+    "terms": "Terms of Use",
+    "offer": "Public Offer",
+    "personal_data": "Personal Data Processing",
     "copyright": "© 2027 PC Builder. All rights reserved."
   },
   "catalog": {
