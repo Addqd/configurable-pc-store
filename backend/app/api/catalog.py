@@ -10,6 +10,7 @@ from app.schemas.catalog import (
     ManufacturerOut,
     PaginatedProductsOut,
     ProductDetailOut,
+    ProductSummaryOut,
     ProductTypeOut,
     SearchSuggestionOut,
 )
@@ -121,6 +122,18 @@ def get_product(
     if value is None:
         raise HTTPException(status_code=404, detail="Product not found")
     return value
+
+
+@router.get("/products/{product_id}/similar", response_model=list[ProductSummaryOut])
+def get_similar_products(
+    product_id: int,
+    db: Session = Depends(get_db_session, scope="function"),
+) -> list[ProductSummaryOut]:
+    """Public recommendations: at most ten real products, deterministically ranked."""
+    products = svc.get_similar_products(db, product_id)
+    if products is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return products
 
 
 @router.get("/products/{product_id}/images")

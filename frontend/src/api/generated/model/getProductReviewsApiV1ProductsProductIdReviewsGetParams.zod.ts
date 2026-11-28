@@ -11,10 +11,13 @@ export const getProductReviewsApiV1ProductsProductIdReviewsGetParamsPageDefault 
 export const getProductReviewsApiV1ProductsProductIdReviewsGetParamsPageSizeDefault = 20;
 export const getProductReviewsApiV1ProductsProductIdReviewsGetParamsPageSizeMax = 50;
 
+export const getProductReviewsApiV1ProductsProductIdReviewsGetParamsSortDefault = `newest`;
+export const getProductReviewsApiV1ProductsProductIdReviewsGetParamsSortRegExp = new RegExp('^(newest|oldest|rating)$');
 
 export const GetProductReviewsApiV1ProductsProductIdReviewsGetParams = zod.object({
   "page": zod.int().min(1).default(getProductReviewsApiV1ProductsProductIdReviewsGetParamsPageDefault),
-  "page_size": zod.int().min(1).max(getProductReviewsApiV1ProductsProductIdReviewsGetParamsPageSizeMax).default(getProductReviewsApiV1ProductsProductIdReviewsGetParamsPageSizeDefault)
+  "page_size": zod.int().min(1).max(getProductReviewsApiV1ProductsProductIdReviewsGetParamsPageSizeMax).default(getProductReviewsApiV1ProductsProductIdReviewsGetParamsPageSizeDefault),
+  "sort": zod.string().regex(getProductReviewsApiV1ProductsProductIdReviewsGetParamsSortRegExp).default(getProductReviewsApiV1ProductsProductIdReviewsGetParamsSortDefault)
 })
 
 export type GetProductReviewsApiV1ProductsProductIdReviewsGetParams = zod.input<typeof GetProductReviewsApiV1ProductsProductIdReviewsGetParams>;

@@ -60,6 +60,7 @@ import {
   PaginatedReviewsOut,
   ProductDetailOut,
   ProductFormOptionsOut,
+  ProductSummaryOut,
   ProductTypeOut,
   ReviewOut,
   SavedBuildOut,
@@ -847,6 +848,121 @@ export function useGetProductApiV1ProductsSlugGet<TData = Awaited<ReturnType<typ
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetProductApiV1ProductsSlugGetQueryOptions(slug,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetSimilarProductsApiV1ProductsProductIdSimilarGetUrl = (productId: number,) => {
+
+
+
+
+  return `/api/v1/products/${productId}/similar`
+}
+
+/**
+ * Public recommendations: at most ten real products, deterministically ranked.
+ * @summary Get Similar Products
+ */
+export const getSimilarProductsApiV1ProductsProductIdSimilarGet = async (productId: number, options?: Parameters<typeof apiFetch>[1]): Promise<ProductSummaryOut[]> => {
+
+  return apiFetch<ProductSummaryOut[]>(getGetSimilarProductsApiV1ProductsProductIdSimilarGetUrl(productId),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: zod.array(ProductSummaryOut)
+  }
+);}
+
+
+
+
+
+export const getGetSimilarProductsApiV1ProductsProductIdSimilarGetQueryKey = (productId: number,) => {
+    return [
+    `/api/v1/products/${productId}/similar`
+    ] as const;
+    }
+
+
+export const getGetSimilarProductsApiV1ProductsProductIdSimilarGetQueryOptions = <TData = Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError = HTTPValidationError>(productId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetSimilarProductsApiV1ProductsProductIdSimilarGetQueryKey(productId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>> = ({ signal }) => getSimilarProductsApiV1ProductsProductIdSimilarGet(productId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: productId !== null && productId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetSimilarProductsApiV1ProductsProductIdSimilarGetQueryResult = NonNullable<Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>>
+export type GetSimilarProductsApiV1ProductsProductIdSimilarGetQueryError = HTTPValidationError
+
+
+/**
+ * Public recommendations: at most ten real products, deterministically ranked.
+ * @summary Get Similar Products
+ */
+export function useGetSimilarProductsApiV1ProductsProductIdSimilarGet<TData = Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError = HTTPValidationError>(
+ productId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>,
+          TError,
+          Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Public recommendations: at most ten real products, deterministically ranked.
+ * @summary Get Similar Products
+ */
+export function useGetSimilarProductsApiV1ProductsProductIdSimilarGet<TData = Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError = HTTPValidationError>(
+ productId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>,
+          TError,
+          Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Public recommendations: at most ten real products, deterministically ranked.
+ * @summary Get Similar Products
+ */
+export function useGetSimilarProductsApiV1ProductsProductIdSimilarGet<TData = Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError = HTTPValidationError>(
+ productId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Public recommendations: at most ten real products, deterministically ranked.
+ * @summary Get Similar Products
+ */
+export function useGetSimilarProductsApiV1ProductsProductIdSimilarGet<TData = Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError = HTTPValidationError>(
+ productId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getSimilarProductsApiV1ProductsProductIdSimilarGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetSimilarProductsApiV1ProductsProductIdSimilarGetQueryOptions(productId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

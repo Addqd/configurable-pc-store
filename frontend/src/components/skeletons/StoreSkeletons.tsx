@@ -217,6 +217,43 @@ export function ProductPageSkeleton() {
   )
 }
 
+/**
+ * `/products/:slug` — the «Похожие товары» track while its own request is pending.
+ *
+ * The geometry matches a loaded carousel card (4:3 cover, two-line name, rating,
+ * price row), so the section does not resize when the products arrive.
+ */
+export function SimilarProductsSkeleton({ cards = 4 }: { cards?: number }) {
+  return (
+    <SkeletonRegion
+      className="flex gap-3 overflow-hidden"
+      testId="similar-products-skeleton"
+    >
+      {Array.from({ length: cards }, (_, index) => (
+        <div
+          key={index}
+          className="w-full shrink-0 sm:w-[calc((100%-0.75rem)/2)] md:w-[calc((100%-1.5rem)/3)] lg:w-[calc((100%-2.25rem)/4)]"
+        >
+          <div className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface">
+            <Skeleton className="aspect-[4/3] w-full rounded-none" />
+            <div className="flex flex-1 flex-col p-3">
+              <div className="mb-1.5 min-h-[2.5rem] space-y-1">
+                <Skeleton className="h-3.5 w-full" />
+                <Skeleton className="h-3.5 w-3/4" />
+              </div>
+              <Skeleton className="h-4 w-24" />
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <Skeleton className="h-6 w-20" />
+                <Skeleton className="h-8 w-8 rounded-md" />
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </SkeletonRegion>
+  )
+}
+
 /** `/products/:slug` — the review list while its own request is pending. */
 export function ProductReviewsSkeleton({ rows = 3 }: { rows?: number }) {
   return (

@@ -71,6 +71,14 @@ export function mockCatalogFetch() {
       return response({ items: selected.slice((page - 1) * pageSize, page * pageSize), total: selected.length, page, page_size: pageSize, total_pages: Math.max(1, Math.ceil(selected.length / pageSize)) })
     }
     if (url.pathname === '/api/v1/products/search/suggestions') return response(selected.slice(0, 5))
+    const similar = url.pathname.match(/^\/api\/v1\/products\/(\d+)\/similar$/)
+    if (similar) {
+      const anchor = products.find(item => item.id === Number(similar[1]))
+      // Same-type/category candidates, newest first, like the real ranking's shape.
+      const pool = products.filter(item => item.id !== Number(similar[1]) &&
+        (!anchor || item.category.slug === anchor.category.slug))
+      return response(pool.slice(0, 10))
+    }
     const slug = url.pathname.match(/^\/api\/v1\/products\/([^/]+)$/)?.[1]
     if (slug) {
       const product = products.find(item => item.slug === slug)

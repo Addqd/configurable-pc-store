@@ -9,10 +9,13 @@ import { Link } from 'react-router'
 import { Skeleton } from './ui/skeleton'
 import { useImageLoadState } from './ui/useImageLoadState'
 
-export function CatalogProductCard({ product }: { product: Product }) {
+export function CatalogProductCard({ product, variant = 'catalog' }: { product: Product; variant?: 'catalog' | 'carousel' }) {
   const { t, i18n } = useTranslation()
   const formatPrice = useFormatPrice()
   const { addProduct, add } = useServerCart()
+  // The carousel shows the same card without the catalogue-only metadata rows:
+  // image, name, rating and a price/action row, exactly like the reference.
+  const compact = variant === 'carousel'
   const rating = product.rating
   const reviewCount = product.reviewCount
   const { state: imageState, imgRef, onLoad, onError } = useImageLoadState()
@@ -30,20 +33,33 @@ export function CatalogProductCard({ product }: { product: Product }) {
         {imageState === 'loading' && <Skeleton className="absolute inset-0 rounded-none" />}
         <img ref={imgRef} src={product.image} alt={product.name} loading="lazy" onLoad={onLoad} onError={onError} className="h-full w-full object-contain p-2" />
       </div>
-      <div className="flex flex-1 flex-col p-2.5">
-        <p className="mb-0.5 truncate text-[11px] text-text-muted" title={catalogDisplay(product.category)}>{catalogDisplay(product.category)}</p>
-        <p className="mb-1 min-h-[2.5rem] text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary" title={catalogDisplay(product.name)}>{catalogDisplay(product.name)}</p>
-        <div className="mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted">
+      <div className={compact ? 'flex flex-1 flex-col p-3' : 'flex flex-1 flex-col p-2.5'}>
+        {!compact && <p className="mb-0.5 truncate text-[11px] text-text-muted" title={catalogDisplay(product.category)}>{catalogDisplay(product.category)}</p>}
+        <p className={compact
+          ? 'mb-1.5 min-h-[2.75rem] text-sm font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'
+          : 'mb-1 min-h-[2.5rem] text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'} title={catalogDisplay(product.name)}>{catalogDisplay(product.name)}</p>
+        {!compact && <div className="mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted">
           {lines.map((spec,i) => <p key={`${i}-${spec}`} className="truncate" title={spec}>{spec}</p>)}
-        </div>
+        </div>}
         <div className="mt-auto flex min-h-5 items-center gap-1 text-[11px]" aria-label={reviewCount ? t('product.rating_label', { rating, count: reviewCount }) : t('product.no_reviews')}>
           <span className="text-amber-400" aria-hidden="true">★</span>
           {reviewCount ? <><span className="text-text-secondary">{rating.toFixed(1)}</span><span className="text-text-muted">({reviewCount})</span></> : <span className="text-text-muted">{t('product.no_reviews')}</span>}
         </div>
-        <p className="mt-1 mb-1.5 whitespace-nowrap text-sm font-bold text-text-primary">{formatPrice(product.price)}</p>
-        <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: catalogDisplay(product.name) })}>
-          <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
-        </button>
+        {compact ? (
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <p className="whitespace-nowrap text-lg font-bold text-text-primary">{formatPrice(product.price)}</p>
+            <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-text-secondary transition-colors hover:border-primary hover:text-primary disabled:opacity-60" aria-label={t('product.add_to_cart_named', { name: catalogDisplay(product.name) })}>
+              <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="mt-1 mb-1.5 whitespace-nowrap text-sm font-bold text-text-primary">{formatPrice(product.price)}</p>
+            <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: catalogDisplay(product.name) })}>
+              <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </>
+        )}
         {add.isError && <p role="alert" className="text-xs text-red-500">{t('common.load_error')}</p>}
       </div>
     </article>
