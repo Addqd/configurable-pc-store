@@ -27,18 +27,28 @@
       /*
         Critical theme values for the splash frame: the application stylesheet is
         loaded later, so the dark tokens have to exist before the first paint.
-        Values are the approved palette from `src/index.css`.
+        Values are the approved palette from `src/index.css`. The canvas colour is
+        part of this block so a dark visitor never sees a light page background
+        around the placeholder.
       */
+      html {
+        background-color: #f8fafc;
+      }
+
       html.dark {
         --color-primary: #67c9ff;
         --color-primary-hover: #4db8f0;
         --color-surface-2: #08090c;
         --color-surface-3: #14171d;
+        background-color: #08090c;
       }
 
       /*
-        First-paint placeholder. It only covers the window and shows the brand
-        mark plus a progress track; it does not reproduce the application shell.
+        First-paint placeholder: the approved minimal loading screen. It only
+        covers the window and shows the brand artwork, a single circular spinner
+        and the loading message; it does not reproduce the application shell.
+        Layout is expressed in viewport units of the approved reference frame
+        (1672×941), so the composition keeps its proportions while it is on screen.
         Colours come from the theme variables with light-theme fallbacks, so the
         placeholder follows the active theme without a second theme resolver.
       */
@@ -50,54 +60,140 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 18px;
+        /* The approved frame sets the composition slightly below the geometric
+           centre; the offset is applied here instead of the elements themselves. */
+        padding-top: 3.6vh;
         background-color: var(--color-surface-2, #f8fafc);
+        font-family: "Inter Variable", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
         -webkit-font-smoothing: antialiased;
       }
 
-      #boot-splash .boot-mark {
-        width: 44px;
-        height: 44px;
-        border-radius: 12px;
-        background-image: linear-gradient(135deg, var(--color-primary, #0059fd), var(--color-primary-hover, #004ce0));
-      }
-
-      #boot-splash .boot-track {
+      /*
+        Logo slot: the wrapper box is exactly the visible artwork box, and each
+        theme image is scaled/offset by the transparent margin of its own PNG, so
+        both approved assets render at the same size in the same place. The
+        artwork itself is never clipped, stretched or recoloured.
+      */
+      #boot-splash .boot-logo {
         position: relative;
-        overflow: hidden;
-        width: 120px;
-        height: 4px;
-        border-radius: 999px;
-        background-color: var(--color-surface-3, #f1f5f9);
+        flex: none;
+        width: min(71.4vh, 40.2vw);
+        aspect-ratio: 2020 / 447;
       }
 
-      #boot-splash .boot-track::after {
-        content: "";
+      #boot-splash .boot-logo img {
         position: absolute;
-        inset: 0;
-        background-image: linear-gradient(90deg, transparent, var(--color-primary, #0059fd), transparent);
-        transform: translateX(-100%);
-        animation: boot-splash-shimmer 1.4s ease-in-out infinite;
+        top: 0;
+        left: 0;
+        height: auto;
+        max-width: none;
       }
 
-      @keyframes boot-splash-shimmer {
-        from { transform: translateX(-100%); }
-        to { transform: translateX(100%); }
+      #boot-splash .boot-logo-light {
+        width: 107.525%;
+        transform: translate(-3.7753%, -16.8508%);
+      }
+
+      #boot-splash .boot-logo-dark {
+        display: none;
+        width: 118.775%;
+        transform: translate(-1.7512%, -22.069%);
+      }
+
+      html.dark #boot-splash .boot-logo-light {
+        display: none;
+      }
+
+      html.dark #boot-splash .boot-logo-dark {
+        display: block;
+      }
+
+      /*
+        Circular spinner: one soft track and one short rounded arc, rotated by a
+        compositor-only `transform` animation. `rotate(269deg)` is the static
+        orientation of the approved frame and is what reduced-motion visitors see.
+      */
+      #boot-splash .boot-spinner {
+        display: block;
+        flex: none;
+        width: min(9.78vh, 5.5vw);
+        height: min(9.78vh, 5.5vw);
+        margin-top: 5.47vh;
+        transform: rotate(269deg);
+        animation: boot-splash-spin 0.9s linear infinite;
+      }
+
+      #boot-splash .boot-spinner circle {
+        fill: none;
+        stroke-width: 10.87;
+        stroke-linecap: round;
+      }
+
+      #boot-splash .boot-spinner-track {
+        stroke: #d8ebfa;
+      }
+
+      #boot-splash .boot-spinner-arc {
+        stroke: #67c9ff;
+        stroke-dasharray: 68.45 211.6;
+      }
+
+      html.dark #boot-splash .boot-spinner-track {
+        stroke: #354452;
+      }
+
+      #boot-splash .boot-message {
+        flex: none;
+        margin: 4.85vh 0 0;
+        font-family: inherit;
+        font-size: min(3.25vh, 1.83vw);
+        font-weight: 400;
+        line-height: 1;
+        color: #42506b;
+        text-align: center;
+      }
+
+      html.dark #boot-splash .boot-message {
+        color: #cfeaf7;
+      }
+
+      @keyframes boot-splash-spin {
+        from { transform: rotate(269deg); }
+        to { transform: rotate(629deg); }
       }
 
       @media (prefers-reduced-motion: reduce) {
-        #boot-splash .boot-track::after {
+        #boot-splash .boot-spinner {
           animation: none;
-          transform: none;
-          opacity: 0.45;
         }
       }
     </style>
   </head>
   <body>
-    <div id="boot-splash" role="status" aria-live="polite" aria-label="Загрузка...">
-      <span class="boot-mark"></span>
-      <span class="boot-track"></span>
+    <div id="boot-splash" role="status" aria-live="polite">
+      <div class="boot-logo">
+        <img
+          class="boot-logo-light"
+          src="/src/assets/logo/pc builder logo.png"
+          alt=""
+          width="2172"
+          height="724"
+          aria-hidden="true"
+        />
+        <img
+          class="boot-logo-dark"
+          src="/src/assets/logo/pc builder logo dark.png"
+          alt=""
+          width="2170"
+          height="725"
+          aria-hidden="true"
+        />
+      </div>
+      <svg class="boot-spinner" viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+        <circle class="boot-spinner-track" cx="50" cy="50" r="44.57" />
+        <circle class="boot-spinner-arc" cx="50" cy="50" r="44.57" />
+      </svg>
+      <p class="boot-message">Подождите, страница загружается...</p>
     </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

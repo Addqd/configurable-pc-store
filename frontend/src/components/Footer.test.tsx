@@ -42,11 +42,21 @@ const PLACEHOLDER_LABELS = [
   'Телефон',
   'Telegram',
   'Форма обратной связи',
-  'Политика конфиденциальности (раздел в разработке)',
-  'Пользовательское соглашение (раздел в разработке)',
-  'Публичная оферта (раздел в разработке)',
-  'Обработка персональных данных (раздел в разработке)',
+  'Политика конфиденциальности',
+  'Пользовательское соглашение',
+  'Публичная оферта',
+  'Обработка персональных данных',
 ]
+
+const DOCUMENT_LABELS = {
+  ru: [
+    'Политика конфиденциальности',
+    'Пользовательское соглашение',
+    'Публичная оферта',
+    'Обработка персональных данных',
+  ],
+  en: ['Privacy Policy', 'Terms of Use', 'Public Offer', 'Personal Data Processing'],
+}
 
 function LocationProbe() {
   const location = useLocation()
@@ -141,6 +151,33 @@ describe('Footer component', () => {
     for (let press = 0; press < 4; press += 1) await user.tab()
     expect(document.activeElement).toBe(placeholder)
     expect(placeholder.tagName).toBe('BUTTON')
+  })
+
+  it('shows the four document labels without a development suffix in Russian', () => {
+    renderFooter()
+    for (const label of DOCUMENT_LABELS.ru) expect(screen.getByText(label)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('раздел в разработке')
+  })
+
+  it('shows the four document labels without a development suffix in English', async () => {
+    renderFooter()
+    await act(async () => { await i18n.changeLanguage('en') })
+    for (const label of DOCUMENT_LABELS.en) expect(screen.getByText(label)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('coming soon')
+  })
+
+  it('stores exactly those document labels in both locale files', async () => {
+    const [ruSource, enSource] = await Promise.all([
+      import('../i18n/locales/ru.json?raw'),
+      import('../i18n/locales/en.json?raw'),
+    ])
+    const ru = JSON.parse(ruSource.default).footer
+    const en = JSON.parse(enSource.default).footer
+    const keys = ['privacy', 'terms', 'offer', 'personal_data'] as const
+    keys.forEach((key, index) => {
+      expect(ru[key]).toBe(DOCUMENT_LABELS.ru[index])
+      expect(en[key]).toBe(DOCUMENT_LABELS.en[index])
+    })
   })
 
   it('renders copyright notice with the 2027 year', () => {
