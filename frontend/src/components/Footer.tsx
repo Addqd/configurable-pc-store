@@ -1,3 +1,4 @@
+import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FiShoppingCart, FiPhone, FiFileText } from 'react-icons/fi'
 import { HiMiniCube, HiMiniChevronRight } from 'react-icons/hi2'
@@ -6,10 +7,11 @@ import { Link } from 'react-router'
 import lightLogo from '../assets/logo/pc builder logo.png'
 import darkLogo from '../assets/logo/pc builder logo dark.png'
 import { useThemeStore } from '../stores/themeStore'
+import { DemoInfoModal } from './DemoInfoModal'
 
 interface FooterLink {
   labelKey: string
-  /** Only the destinations that really navigate carry an `href`; the rest stay inert. */
+  /** Only the destinations that really navigate carry an `href`; the rest open the demo-info modal. */
   href?: string
 }
 
@@ -88,6 +90,9 @@ function EntryContent({ label }: { label: string }) {
 export function Footer() {
   const { t } = useTranslation()
   const isDark = useThemeStore((state) => state.isDark)
+  // The key of the entry that opened the modal; `null` means the modal is closed.
+  const [infoTitleKey, setInfoTitleKey] = useState<string | null>(null)
+  const closeInfo = useCallback(() => setInfoTitleKey(null), [])
 
   return (
     <footer className="mt-12 pb-8">
@@ -108,7 +113,11 @@ export function Footer() {
                           <EntryContent label={t(link.labelKey)} />
                         </Link>
                       ) : (
-                        <button type="button" className={COLUMN_ENTRY_CLASS}>
+                        <button
+                          type="button"
+                          className={COLUMN_ENTRY_CLASS}
+                          onClick={() => setInfoTitleKey(link.labelKey)}
+                        >
                           <EntryContent label={t(link.labelKey)} />
                         </button>
                       )}
@@ -146,6 +155,7 @@ export function Footer() {
           </div>
         </div>
       </div>
+      <DemoInfoModal titleKey={infoTitleKey} onClose={closeInfo} />
     </footer>
   )
 }

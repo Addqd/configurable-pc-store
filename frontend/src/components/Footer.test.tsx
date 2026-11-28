@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { Footer } from './Footer'
@@ -16,6 +16,7 @@ vi.mock('react-icons/fi', () => ({
   FiShoppingCart: () => <div data-testid="fi-cart" />,
   FiPhone: () => <div data-testid="fi-phone" />,
   FiFileText: () => <div data-testid="fi-file" />,
+  FiX: () => <div data-testid="fi-x" />,
 }))
 
 vi.mock('react-icons/hi2', () => ({
@@ -57,6 +58,27 @@ const DOCUMENT_LABELS = {
   ],
   en: ['Privacy Policy', 'Terms of Use', 'Public Offer', 'Personal Data Processing'],
 }
+
+const APPROVED_BODY = {
+  ru: {
+    body_1:
+      'Этот сайт является демонстрационным проектом, созданным для портфолио разработчика. Он предназначен для демонстрации навыков веб-разработки, работы с frontend и backend, разворачивания приложения на VPS, а также проектирования красивых интерфейсов (UI/UX).',
+    body_2:
+      'Представленные товары, цены и прочий реалистичный функционал, в том числе демо-оплата - используются исключительно в демонстрационных целях. Сайт не осуществляет реальную продажу товаров, не получает никакой прибыли (по факту, только убытки за счет расходов на аренду серверов) и не несет цели ввести кого либо в заблуждение.',
+    confirm: 'Понятно',
+    close: 'Закрыть',
+  },
+  en: {
+    body_1:
+      "This website is a demonstration project created for a developer's portfolio. It is intended to showcase web development skills, frontend and backend development, deploying applications to a VPS, and designing beautiful user interfaces (UI/UX).",
+    body_2:
+      'The listed products, prices, and other realistic functionality, including demo payments, are provided solely for demonstration purposes. The website does not actually sell products, does not generate any profit (in fact, it only incurs expenses due to server rental costs), and is not intended to mislead anyone.',
+    confirm: 'Understood',
+    close: 'Close',
+  },
+}
+
+const currentDialog = () => screen.queryByRole('dialog')
 
 function LocationProbe() {
   const location = useLocation()
@@ -110,23 +132,32 @@ describe('Footer component', () => {
     expect(currentLocation()).toBe('/builder')
   })
 
-  it('renders every other column entry as an inert placeholder button', () => {
+  it('renders every informational entry as an accessible button that opens the demo modal', async () => {
+    const user = userEvent.setup()
     renderFooter()
     expect(screen.getByText('Каталог товаров').closest('a')).not.toBeNull()
-    PLACEHOLDER_LABELS.forEach(label => {
+    for (const label of PLACEHOLDER_LABELS) {
       const entry = screen.getByText(label)
       expect(entry.closest('a')).toBeNull()
       expect(entry.tagName).toBe('BUTTON')
       expect(entry.getAttribute('type')).toBe('button')
       expect(entry.hasAttribute('href')).toBe(false)
-    })
+      // Reachable by its accessible name (the social "Telegram" icon shares that name).
+      expect(screen.getAllByRole('button', { name: label })).toContain(entry)
+      await user.click(entry)
+      expect(currentDialog()?.querySelector('h2')?.textContent).toBe(label)
+      await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
+      await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+    }
   })
 
-  it('performs no action when a placeholder is clicked', async () => {
+  it('never navigates when an informational entry is clicked', async () => {
     const user = userEvent.setup()
     renderFooter()
     for (const label of PLACEHOLDER_LABELS) {
       await user.click(screen.getByText(label))
+      expect(currentLocation()).toBe('/somewhere')
+      await user.keyboard('{Escape}')
     }
     expect(currentLocation()).toBe('/somewhere')
     // No obsolete contact notification is shown either.
@@ -134,23 +165,23 @@ describe('Footer component', () => {
     expect(document.body.textContent).not.toContain('contact_notif')
   })
 
-  it('preserves the appearance and hover styling of the placeholders', () => {
+  it('preserves the appearance and hover styling of the informational entries', () => {
     renderFooter()
-    const placeholder = screen.getByText('Доставка и оплата')
-    expect(placeholder.className).toBe(
+    const entry = screen.getByText('Доставка и оплата')
+    expect(entry.className).toBe(
       'inline-flex items-center gap-2 text-left text-sm text-text-secondary hover:text-primary transition-colors group cursor-pointer',
     )
-    expect(placeholder.querySelector('[data-testid="hi-chevron"]')?.className).toContain('group-hover:opacity-100')
+    expect(entry.querySelector('[data-testid="hi-chevron"]')?.className).toContain('group-hover:opacity-100')
   })
 
-  it('keeps the placeholders keyboard accessible', async () => {
+  it('keeps the informational entries keyboard accessible', async () => {
     const user = userEvent.setup()
     renderFooter()
-    const placeholder = screen.getByText('О нас')
-    // The three Shop links come first in tab order, then the first placeholder.
+    const entry = screen.getByText('О нас')
+    // The three Shop links come first in tab order, then the first informational entry.
     for (let press = 0; press < 4; press += 1) await user.tab()
-    expect(document.activeElement).toBe(placeholder)
-    expect(placeholder.tagName).toBe('BUTTON')
+    expect(document.activeElement).toBe(entry)
+    expect(entry.tagName).toBe('BUTTON')
   })
 
   it('shows the four document labels without a development suffix in Russian', () => {
@@ -258,5 +289,200 @@ describe('Footer component', () => {
     expect(footerLogo()).toBe(before)
     act(() => { useThemeStore.getState().toggle() })
     expect(footerLogo().getAttribute('src')).toBe('mock-logo-light.png')
+  })
+})
+
+describe('Footer demo information modal', () => {
+  beforeEach(() => {
+    cleanup()
+    useThemeStore.setState({ isDark: false })
+    document.body.style.overflow = ''
+  })
+  afterEach(async () => {
+    cleanup()
+    document.body.style.overflow = ''
+    await act(async () => { await i18n.changeLanguage('ru') })
+  })
+
+  const openFrom = async (label: string) => {
+    const user = userEvent.setup()
+    renderFooter()
+    // The entry itself, not the identically named social icon button.
+    const trigger = screen.getByText(label) as HTMLButtonElement
+    await user.click(trigger)
+    return { user, trigger }
+  }
+
+  it('shows the two approved Russian paragraphs unchanged for every entry', async () => {
+    for (const label of PLACEHOLDER_LABELS) {
+      const { user } = await openFrom(label)
+      expect(screen.getByText(APPROVED_BODY.ru.body_1)).toBeTruthy()
+      expect(screen.getByText(APPROVED_BODY.ru.body_2)).toBeTruthy()
+      expect(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm })).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
+      cleanup()
+    }
+  })
+
+  it('stores exactly the approved copy in both locale files', async () => {
+    const [ruSource, enSource] = await Promise.all([
+      import('../i18n/locales/ru.json?raw'),
+      import('../i18n/locales/en.json?raw'),
+    ])
+    const parse = (source: string) => JSON.parse(source.replace(/^\uFEFF/, '')).demo_info
+    const ruDemo = parse(ruSource.default)
+    const enDemo = parse(enSource.default)
+    expect(ruDemo.body_1).toBe(APPROVED_BODY.ru.body_1)
+    expect(ruDemo.body_2).toBe(APPROVED_BODY.ru.body_2)
+    expect(ruDemo.confirm).toBe(APPROVED_BODY.ru.confirm)
+    expect(ruDemo.close).toBe(APPROVED_BODY.ru.close)
+    expect(enDemo.body_1).toBe(APPROVED_BODY.en.body_1)
+    expect(enDemo.body_2).toBe(APPROVED_BODY.en.body_2)
+    expect(enDemo.confirm).toBe(APPROVED_BODY.en.confirm)
+    expect(enDemo.close).toBe(APPROVED_BODY.en.close)
+  })
+
+  it('is a modal dialog labelled by the dynamic heading', async () => {
+    await openFrom('Публичная оферта')
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    const heading = dialog.querySelector('h2')
+    expect(heading?.textContent).toBe('Публичная оферта')
+    expect(dialog.getAttribute('aria-labelledby')).toBe(heading?.id)
+    expect(screen.getByRole('button', { name: APPROVED_BODY.ru.close })).toBeTruthy()
+  })
+
+  it('closes with the confirmation button and returns the focus to the entry', async () => {
+    const { user, trigger } = await openFrom('Telegram')
+    expect(currentDialog()?.contains(document.activeElement)).toBe(true)
+    await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
+    // The exit animation runs before React removes the dialog.
+    expect(currentDialog()).not.toBeNull()
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('closes with the close icon', async () => {
+    const { user, trigger } = await openFrom('О нас')
+    await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.close }))
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('closes with Escape', async () => {
+    const { user } = await openFrom('Телефон')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+  })
+
+  it('closes on a backdrop press and ignores presses inside the content', async () => {
+    const { user } = await openFrom('Доставка и оплата')
+    const dialog = screen.getByRole('dialog')
+    await user.click(screen.getByText(APPROVED_BODY.ru.body_1))
+    expect(currentDialog()).not.toBeNull()
+    fireEvent.mouseDown(dialog)
+    expect(currentDialog()).not.toBeNull()
+    fireEvent.mouseDown(dialog.parentElement as HTMLElement)
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+  })
+
+  it('locks the page scroll while open and restores it afterwards', async () => {
+    const { user } = await openFrom('Гарантия и возврат')
+    expect(document.body.style.overflow).toBe('hidden')
+    await user.keyboard('{Escape}')
+    // The lock outlives the closing animation so the page cannot move under it.
+    expect(document.body.style.overflow).toBe('hidden')
+    await waitFor(() => expect(document.body.style.overflow).toBe(''), { timeout: 2000 })
+    expect(document.documentElement.style.scrollbarGutter).toBe('')
+  })
+
+  it('keeps Tab inside the dialog', async () => {
+    // jsdom reports empty client rects, so the visible-element filter is stubbed.
+    const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects')
+    rects.mockImplementation(function (this: HTMLElement) {
+      return [{ x: 0, y: 0, width: 40, height: 40, top: 0, left: 0, right: 40, bottom: 40 }] as unknown as DOMRectList
+    })
+    try {
+      const { user } = await openFrom('Частые вопросы (FAQ)')
+      const closeButton = screen.getByRole('button', { name: APPROVED_BODY.ru.close })
+      const confirmButton = screen.getByRole('button', { name: APPROVED_BODY.ru.confirm })
+      expect(document.activeElement).toBe(screen.getByRole('dialog'))
+      await user.tab()
+      expect(document.activeElement).toBe(closeButton)
+      await user.tab()
+      expect(document.activeElement).toBe(confirmButton)
+      await user.tab()
+      expect(document.activeElement).toBe(closeButton)
+      expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    } finally {
+      rects.mockRestore()
+    }
+  })
+
+  it('switches the title and the body to English', async () => {
+    await act(async () => { await i18n.changeLanguage('en') })
+    const user = userEvent.setup()
+    renderFooter()
+    await user.click(screen.getByText('Personal Data Processing'))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.querySelector('h2')?.textContent).toBe('Personal Data Processing')
+    expect(screen.getByText(APPROVED_BODY.en.body_1)).toBeTruthy()
+    expect(screen.getByText(APPROVED_BODY.en.body_2)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: APPROVED_BODY.en.confirm }))
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+  })
+
+  it('keeps the same content and presentation in the dark theme', async () => {
+    useThemeStore.setState({ isDark: true })
+    const { user } = await openFrom('Обработка персональных данных')
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.classList.contains('pc-demo-modal')).toBe(true)
+    expect(dialog.querySelector('h2')?.textContent).toBe('Обработка персональных данных')
+    expect(screen.getByText(APPROVED_BODY.ru.body_1)).toBeTruthy()
+    expect(screen.getByText(APPROVED_BODY.ru.body_2)).toBeTruthy()
+    // Switching the theme while the modal is open does not touch its content.
+    act(() => { useThemeStore.getState().toggle() })
+    expect(dialog.querySelector('h2')?.textContent).toBe('Обработка персональных данных')
+    expect(screen.getByText(APPROVED_BODY.ru.body_1)).toBeTruthy()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+  })
+
+  it('renders only one dialog at a time', async () => {
+    const { user } = await openFrom('О нас')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0), { timeout: 2000 })
+  })
+
+  it('never stacks a second dialog when reopened during the closing animation', async () => {
+    const user = userEvent.setup()
+    renderFooter()
+    const entry = screen.getByText('Публичная оферта') as HTMLButtonElement
+    await user.click(entry)
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+
+    // Close by the confirmation button, then reopen before the exit finishes.
+    await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
+    expect(currentDialog()).not.toBeNull()
+    await user.click(entry)
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(document.body.style.overflow).toBe('hidden')
+    await waitFor(() => expect(currentDialog()?.querySelector('h2')?.textContent).toBe('Публичная оферта'))
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+  })
+
+  it('restores the inline scroll styles of the page after the last close', async () => {
+    const { user } = await openFrom('Электронная почта')
+    expect(document.body.style.overflow).toBe('hidden')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
+    expect(document.body.style.overflow).toBe('')
+    expect(document.documentElement.style.scrollbarGutter).toBe('')
+    expect(document.documentElement.style.overflow).toBe('')
   })
 })
