@@ -12,11 +12,6 @@ import { SimilarProductsSkeleton } from './skeletons/StoreSkeletons'
 const MAX_SIMILAR_PRODUCTS = 10
 /** Card gap, matching `gap-3` on the track. */
 const CARD_GAP = 12
-/** A drag shorter than this is a click, not a swipe. */
-const DRAG_THRESHOLD = 36
-/** Horizontal wheel distance that advances one card. */
-const WHEEL_STEP = 40
-const WHEEL_COOLDOWN_MS = 260
 /** Card widths of the track; the same breakpoints define how many cards fit. */
 const CARD_WIDTH = 'w-full shrink-0 sm:w-[calc((100%-0.75rem)/2)] md:w-[calc((100%-1.5rem)/3)] lg:w-[calc((100%-2.25rem)/4)]'
 
@@ -32,9 +27,10 @@ function fallbackVisibleCount(): number {
 /**
  * «Похожие товары»: up to ten real products from the similar-products endpoint.
  *
- * The track is translated by exactly one card per arrow click, per drag gesture
- * and per trackpad swipe; it is a transform, not a native scroller, so the snap
- * position is always a whole card. Arrow controls sit in their own symmetric
+ * The track is translated by exactly one card per arrow click; it is a transform,
+ * not a native scroller, so the snap position is always a whole card. The arrows
+ * are the only navigation: the cards never drag, and a horizontal wheel or
+ * trackpad gesture is left to the page. Arrow controls sit in their own symmetric
  * areas with the same padding on all four sides, and they are only rendered when
  * a move in that direction exists.
  */
@@ -57,15 +53,10 @@ export function SimilarProducts({ productId }: { productId: number }) {
 
   const [index, setIndex] = useState(0)
   const [layout, setLayout] = useState({ step: 0, visible: fallbackVisibleCount() })
-  const [dragging, setDragging] = useState(false)
-  const [dragOffset, setDragOffset] = useState(0)
   const trackRef = useRef<HTMLDivElement | null>(null)
   const previousRef = useRef<HTMLButtonElement>(null)
   const nextRef = useRef<HTMLButtonElement>(null)
-  const dragged = useRef(false)
   const arrowClick = useRef<'previous' | 'next' | null>(null)
-  const pointer = useRef({ active: false, captured: false, startX: 0 })
-  const wheelAt = useRef(0)
 
   const maxIndex = Math.max(0, products.length - layout.visible)
   // A narrower viewport can hide cards, so the position is re-clamped on every
@@ -105,26 +96,6 @@ export function SimilarProducts({ productId }: { productId: number }) {
   const move = useCallback((delta: number) => {
     setIndex(Math.min(Math.max(position + delta, 0), maxIndex))
   }, [position, maxIndex])
-
-  const followPointer = useCallback((dx: number) => {
-    // The track resists beyond its ends instead of leaving the section.
-    const beyondStart = position === 0 && dx > 0
-    const beyondEnd = position >= maxIndex && dx < 0
-    return beyondStart || beyondEnd ? dx * 0.3 : dx
-  }, [position, maxIndex])
-
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointer.current.active) return
-    const dx = event.clientX - pointer.current.startX
-    pointer.current.active = false
-    pointer.current.captured = false
-    setDragging(false)
-    setDragOffset(0)
-    // One gesture advances at most one card.
-    if (!dragged.current) return
-    if (dx <= -DRAG_THRESHOLD) move(1)
-    else if (dx >= DRAG_THRESHOLD) move(-1)
-  }
 
   if (query.isPending) {
     return (
@@ -175,55 +146,16 @@ export function SimilarProducts({ productId }: { productId: number }) {
         <div
           ref={measureViewport}
           data-similar-index={position}
-          className={`min-w-0 flex-1 overflow-hidden ${dragging ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
-          onPointerDown={event => {
-            if (event.button !== 0 || maxIndex === 0) return
-            // No pointer capture yet: capturing on pointerdown would retarget the
-            // click of a plain card tap away from the card link. Capture starts as
-            // soon as the gesture becomes a real drag.
-            pointer.current = { active: true, captured: false, startX: event.clientX }
-            dragged.current = false
-            setDragging(true)
-          }}
-          onPointerMove={event => {
-            const gesture = pointer.current
-            if (!gesture.active) return
-            const dx = event.clientX - gesture.startX
-            if (!gesture.captured && Math.abs(dx) > 6) {
-              gesture.captured = true
-              dragged.current = true
-              try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* unsupported */ }
-            }
-            if (gesture.captured) setDragOffset(followPointer(dx))
-          }}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onClickCapture={event => {
-            // A finished drag must not navigate to a product or add to the cart.
-            if (!dragged.current) return
-            event.preventDefault()
-            event.stopPropagation()
-            dragged.current = false
-          }}
-          onWheel={event => {
-            if (maxIndex === 0) return
-            if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) < WHEEL_STEP) return
-            const now = Date.now()
-            if (now - wheelAt.current < WHEEL_COOLDOWN_MS) return
-            wheelAt.current = now
-            move(event.deltaX > 0 ? 1 : -1)
-          }}
+          className="min-w-0 flex-1 overflow-hidden"
         >
           <motion.div animate={{ x: -position * layout.step }} transition={transition}>
-            <motion.div animate={{ x: dragOffset }} transition={{ duration: dragging || reduceMotion ? 0 : 0.2, ease: 'easeOut' }}>
-              <div className="flex gap-3">
-                {products.map(product => (
-                  <div key={product.id} data-similar-card className={CARD_WIDTH}>
-                    <CatalogProductCard product={product} variant="carousel" />
-                  </div>
-                ))}
-              </div>
-            </motion.div>
+            <div className="flex gap-3">
+              {products.map(product => (
+                <div key={product.id} data-similar-card className={CARD_WIDTH}>
+                  <CatalogProductCard product={product} variant="carousel" />
+                </div>
+              ))}
+            </div>
           </motion.div>
         </div>
         {showControls && (

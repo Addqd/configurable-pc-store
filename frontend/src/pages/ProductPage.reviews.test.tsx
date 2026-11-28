@@ -40,11 +40,27 @@ interface ReviewsServer {
   failingPages?: number[]
   /** Never resolve these 1-based pages, so the request stays pending. */
   holdPages?: number[]
+  /** Never resolve selected pages; the test releases them through `resolved`. */
+  hold?: (page: number, sort: string) => boolean
+  /** Release a held request, keyed by `page:sort`. */
+  resolved?: Record<string, () => void>
   requests: URLSearchParams[]
 }
 
 function stubReviews(server: ReviewsServer) {
   const catalogFetch = vi.mocked(fetch)
+  const responseFor = (page: number, pageSize: number, sort: string) => {
+    const ordered = [...server.rows]
+    if (sort === 'newest') ordered.sort((a, b) => b.displayed_at.localeCompare(a.displayed_at) || b.id - a.id)
+    if (sort === 'oldest') ordered.sort((a, b) => a.displayed_at.localeCompare(b.displayed_at) || a.id - b.id)
+    if (sort === 'rating') ordered.sort((a, b) => b.rating - a.rating || b.displayed_at.localeCompare(a.displayed_at) || b.id - a.id)
+    const totalPages = Math.max(1, Math.ceil(ordered.length / pageSize))
+    return new Response(JSON.stringify({
+      items: ordered.slice((page - 1) * pageSize, page * pageSize).map(apiReview),
+      total: ordered.length, page, page_size: pageSize, total_pages: totalPages,
+      average_rating: ordered.length ? ordered.reduce((sum, row) => sum + row.rating, 0) / ordered.length : 0,
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
   const mock = vi.fn(async (url: string, init: RequestInit) => {
     const parsed = new URL(String(url), 'http://localhost')
     if (/\/reviews$/.test(parsed.pathname)) {
@@ -56,21 +72,25 @@ function stubReviews(server: ReviewsServer) {
         return new Response(JSON.stringify({ detail: 'boom' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
       }
       if (server.holdPages?.includes(page)) return new Promise<Response>(() => {})
-      const ordered = [...server.rows]
-      if (sort === 'newest') ordered.sort((a, b) => b.displayed_at.localeCompare(a.displayed_at) || b.id - a.id)
-      if (sort === 'oldest') ordered.sort((a, b) => a.displayed_at.localeCompare(b.displayed_at) || a.id - b.id)
-      if (sort === 'rating') ordered.sort((a, b) => b.rating - a.rating || b.displayed_at.localeCompare(a.displayed_at) || b.id - a.id)
-      const totalPages = Math.max(1, Math.ceil(ordered.length / pageSize))
-      return new Response(JSON.stringify({
-        items: ordered.slice((page - 1) * pageSize, page * pageSize).map(apiReview),
-        total: ordered.length, page, page_size: pageSize, total_pages: totalPages,
-        average_rating: ordered.length ? ordered.reduce((sum, row) => sum + row.rating, 0) / ordered.length : 0,
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (server.hold?.(page, sort)) {
+        return new Promise<Response>(resolve => {
+          server.resolved = { ...server.resolved, [`${page}:${sort}`]: () => resolve(responseFor(page, pageSize, sort)) }
+        })
+      }
+      return responseFor(page, pageSize, sort)
     }
     return catalogFetch(url, init)
   })
   vi.stubGlobal('fetch', mock)
   return mock
+}
+
+/** Releases a request held by `hold` and waits for the UI to settle. */
+const release = async (server: ReviewsServer, key: string) => {
+  const resolve = server.resolved?.[key]
+  if (!resolve) throw new Error(`no held request for ${key}`)
+  delete server.resolved?.[key]
+  await act(async () => { resolve() })
 }
 
 const setup = () => render(
@@ -172,6 +192,149 @@ describe('server-paginated product reviews', () => {
     expect(last.get('page')).toBe('1')
     expect(revealedNames()[0]).toBe('Клиент 12')
     expect(showMoreButton()).toBeTruthy()
+  })
+
+  it('starts at five reviews again when a previously expanded mode is selected again', async () => {
+    stubReviews({ rows: reviewRows(27), requests: [] })
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    fireEvent.click(showMoreButton()!)
+    await waitFor(() => expect(revealedNames()).toHaveLength(15))
+
+    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'oldest' } })
+    await waitFor(() => expect(revealedNames()[0]).toBe('Клиент 27'))
+
+    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'newest' } })
+
+    // The 15 revealed before must not come back: a mode always starts at one page.
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    expect(revealedNames()).toEqual(['Клиент 1', 'Клиент 2', 'Клиент 3', 'Клиент 4', 'Клиент 5'])
+    expect(showMoreButton()).toBeTruthy()
+  })
+
+  it('grows 5 → 15 → 25 and then reveals the final incomplete batch', async () => {
+    const requests: URLSearchParams[] = []
+    stubReviews({ rows: reviewRows(27), requests })
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    fireEvent.click(showMoreButton()!)
+    await waitFor(() => expect(revealedNames()).toHaveLength(15))
+    fireEvent.click(showMoreButton()!)
+    await waitFor(() => expect(revealedNames()).toHaveLength(25))
+    // Exactly ten more per click, never a repeated review.
+    expect(new Set(revealedNames()).size).toBe(25)
+    expect(showMoreButton()).toBeTruthy()
+
+    fireEvent.click(showMoreButton()!)
+    await waitFor(() => expect(revealedNames()).toHaveLength(27))
+    await waitFor(() => expect(showMoreButton()).toBeNull())
+    expect(requests.map(params => params.get('page'))).toEqual(['1', '2', '3', '4', '5', '6'])
+  })
+
+  it('survives rapid sorting changes without mixing the orders', async () => {
+    stubReviews({ rows: reviewRows(27), requests: [] })
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    fireEvent.click(showMoreButton()!)
+    await waitFor(() => expect(revealedNames()).toHaveLength(15))
+
+    const select = screen.getByLabelText('Сортировка отзывов')
+    fireEvent.change(select, { target: { value: 'oldest' } })
+    fireEvent.change(select, { target: { value: 'rating' } })
+    fireEvent.change(select, { target: { value: 'newest' } })
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    expect(revealedNames()).toEqual(['Клиент 1', 'Клиент 2', 'Клиент 3', 'Клиент 4', 'Клиент 5'])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not let a pending expansion of one mode block the newly selected mode', async () => {
+    const server: ReviewsServer = {
+      rows: reviewRows(27), requests: [],
+      hold: (page, sort) => page === 2 && sort === 'newest',
+    }
+    stubReviews(server)
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    fireEvent.click(showMoreButton()!)
+    await waitFor(() => expect((showMoreButton() as HTMLButtonElement).disabled).toBe(true))
+
+    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'oldest' } })
+    await waitFor(() => expect(revealedNames()[0]).toBe('Клиент 27'))
+
+    // The abandoned newest request keeps its own pending state; it must not
+    // latch the oldest list shut.
+    const button = showMoreButton() as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await waitFor(() => expect(revealedNames()).toHaveLength(15))
+  })
+
+  it('keeps the active mode pending when an abandoned request finishes later', async () => {
+    const server: ReviewsServer = { rows: reviewRows(27), requests: [], hold: page => page === 2 }
+    stubReviews(server)
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    fireEvent.click(showMoreButton()!)
+    await waitFor(() => expect((showMoreButton() as HTMLButtonElement).disabled).toBe(true))
+
+    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'oldest' } })
+    await waitFor(() => expect((showMoreButton() as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(showMoreButton()!)
+    await waitFor(() => expect((showMoreButton() as HTMLButtonElement).disabled).toBe(true))
+
+    // The newest page finally answers while the oldest batch is still in flight.
+    await release(server, '2:newest')
+
+    expect(revealedNames()).toHaveLength(5)
+    expect((showMoreButton() as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await release(server, '2:oldest')
+    await waitFor(() => expect(revealedNames()).toHaveLength(15))
+    expect(revealedNames()[0]).toBe('Клиент 27')
+  })
+
+  it('retries an expansion whose second page failed and finishes the batch', async () => {
+    const server: ReviewsServer = { rows: reviewRows(27), requests: [], failingPages: [3] }
+    stubReviews(server)
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    fireEvent.click(showMoreButton()!)
+
+    const retry = await screen.findByRole('button', { name: 'Повторить' })
+    expect(revealedNames()).toHaveLength(5)
+
+    delete server.failingPages
+    fireEvent.click(retry)
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(15))
+    expect(new Set(revealedNames()).size).toBe(15)
+  })
+
+  it('never duplicates reviews when the control is clicked repeatedly', async () => {
+    const server: ReviewsServer = { rows: reviewRows(27), requests: [], hold: page => page === 2 }
+    stubReviews(server)
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(5))
+    fireEvent.click(showMoreButton()!)
+    fireEvent.click(showMoreButton()!)
+    fireEvent.click(showMoreButton()!)
+
+    // Three clicks while the batch is in flight still ask for one next page.
+    expect(server.requests.filter(params => params.get('page') === '2')).toHaveLength(1)
+    await release(server, '2:newest')
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(15))
+    expect(new Set(revealedNames()).size).toBe(15)
+    expect(revealedNames()).toEqual(Array.from({ length: 15 }, (_, index) => `Клиент ${index + 1}`))
   })
 
   it('keeps the revealed reviews when the next batch fails and retries without duplicates', async () => {

@@ -58,15 +58,30 @@ describe('ProductReviews reveal control', () => {
     expect(onShowMore).toHaveBeenCalledTimes(1)
   })
 
-  it('animates only the newly revealed reviews', () => {
-    render(<ProductReviews {...base} reviews={reviewList(8)} hasMore={false} onShowMore={() => {}} />)
+  it('renders the newly revealed reviews immediately in their final position', () => {
+    const { rerender } = render(<ProductReviews {...base} reviews={reviewList(5)} hasMore onShowMore={() => {}} />)
+    rerender(<ProductReviews {...base} reviews={reviewList(8)} hasMore={false} onShowMore={() => {}} />)
 
     const articles = screen.getAllByRole('article')
-    // The five reviews that were already on screen never travel.
-    expect(articles.slice(0, 5).every(article => !article.style.transform.includes('translateY'))).toBe(true)
-    // The next batch starts slightly lower and faded, then settles.
-    expect(articles[5].style.transform).toContain('translateY(8px)')
-    expect(articles[5].style.opacity).toBe('0')
+    expect(articles).toHaveLength(8)
+    // No entrance animation at all: no Motion attributes and no inline motion styles.
+    expect(articles.every(article => article.getAttribute('style') === null)).toBe(true)
+    expect(articles.every(article => article.getAttribute('data-projection-id') === null)).toBe(true)
+    expect(articles[7].textContent).toContain('Клиент 8')
+    // The list itself is a plain container, not an animated wrapper.
+    expect(articles[0].parentElement?.getAttribute('style')).toBeNull()
+  })
+
+  it('shows and hides the control without an animated wrapper', () => {
+    const { rerender } = render(<ProductReviews {...base} reviews={reviewList(5)} hasMore onShowMore={() => {}} />)
+
+    const button = screen.getByRole('button', { name: 'Смотреть ещё (+10)' })
+    const wrapper = button.parentElement as HTMLElement
+    expect(wrapper.tagName).toBe('DIV')
+    expect(wrapper.getAttribute('style')).toBeNull()
+
+    rerender(<ProductReviews {...base} reviews={reviewList(15)} hasMore={false} onShowMore={() => {}} />)
+    expect(screen.queryByRole('button', { name: /Смотреть ещё/ })).toBeNull()
   })
 
   it('keeps the existing empty and error statements apart', () => {

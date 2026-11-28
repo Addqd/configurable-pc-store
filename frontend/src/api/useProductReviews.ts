@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { getProductReviewsApiV1ProductsProductIdReviewsGet } from './generated/client'
 import type { PaginatedReviewsOut } from './generated/model'
@@ -16,6 +16,12 @@ interface RevealState {
   sort: ReviewSort
   count: number
   error: boolean
+}
+
+interface ExpansionRequest {
+  id: number
+  /** Pagination sequence the request belongs to; a sort change starts a new one. */
+  sequence: number
 }
 
 export interface ProductReviewsState {
@@ -41,6 +47,12 @@ export interface ProductReviewsState {
   retry: () => void
 }
 
+const freshReveal = (sort: ReviewSort): RevealState => ({
+  sort,
+  count: INITIAL_VISIBLE_REVIEWS,
+  error: false,
+})
+
 const loadedItems = (pages: ReviewPage[] | undefined): ReviewPage['items'] => {
   if (!pages?.length) return []
   const seen = new Set<number>()
@@ -63,15 +75,28 @@ const loadedItems = (pages: ReviewPage[] | undefined): ReviewPage['items'] => {
  * requested on mount; each «show more» asks for up to two more pages and reveals
  * them as one batch, so the user never sees an intermediate +5 step. A failed
  * next-page request keeps the already loaded reviews and exposes an error state.
+ *
+ * Every sort change opens a new sequence: it resets the visible count to one page
+ * (also when the user comes back to a mode that was expanded earlier) and voids
+ * the request tracking of the previous mode. Sequences make a late response from
+ * an abandoned mode harmless: it can neither raise the revealed count, nor report
+ * an error, nor clear the pending state of the mode now on screen. Cached pages
+ * are kept; only the revealed slice starts over.
  */
 export function useProductReviews(productId: number, sort: ReviewSort): ProductReviewsState {
-  const [reveal, setReveal] = useState<RevealState>({
-    sort,
-    count: INITIAL_VISIBLE_REVIEWS,
-    error: false,
-  })
-  const [loadingMore, setLoadingMore] = useState(false)
-  const pending = useRef(false)
+  const [reveal, setReveal] = useState<RevealState>(() => freshReveal(sort))
+  const [sequence, setSequence] = useState(0)
+  const [expansion, setExpansion] = useState<ExpansionRequest | null>(null)
+
+  // A different sorting mode is a different pagination sequence. Adjusting state
+  // during render is React's documented pattern for state derived from a prop
+  // (see `useSyncedDraft`), so the previous mode's count and expansion error are
+  // never on screen, not even for one frame.
+  if (reveal.sort !== sort) {
+    setReveal(freshReveal(sort))
+    setSequence(value => value + 1)
+  }
+
   const query = useInfiniteQuery({
     queryKey: ['product-reviews', productId, sort],
     queryFn: ({ pageParam, signal }) => getProductReviewsApiV1ProductsProductIdReviewsGet(
@@ -82,57 +107,89 @@ export function useProductReviews(productId: number, sort: ReviewSort): ProductR
     initialPageParam: 1,
     getNextPageParam: lastPage => (lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined),
   })
-  // The visible count belongs to one sorting mode: a different sort is showing
-  // its own first page, so the previous count must not extend it.
-  const state = reveal.sort === sort ? reveal : { sort, count: INITIAL_VISIBLE_REVIEWS, error: false }
+
+  // Latest-value mirror for the async expansion, synced after every render (the
+  // same pattern as `useSyncedDraft`), so a click never reads a stale render.
+  const latest = useRef({ reveal, sequence, data: query.data, fetchNextPage: query.fetchNextPage })
+  useEffect(() => {
+    latest.current = { reveal, sequence, data: query.data, fetchNextPage: query.fetchNextPage }
+  })
+
+  const mountedRef = useRef(true)
+  const inflight = useRef<ExpansionRequest | null>(null)
+  const requestCounter = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      // A response that lands after unmount is dropped, not rendered.
+      mountedRef.current = false
+      inflight.current = null
+    }
+  }, [])
+
   const reviews = useMemo(() => loadedItems(query.data?.pages), [query.data])
   const total = query.data?.pages[0]?.total ?? 0
   const averageRating = query.data?.pages[0]?.average_rating ?? 0
-  const loading = query.isPending
 
   const showMore = useCallback(async () => {
-    if (pending.current) return
-    pending.current = true
-    setLoadingMore(true)
-    setReveal(current => ({ ...current, error: false }))
+    const active = latest.current
+    // One expansion at a time per sequence: a request left over from an earlier
+    // sorting mode has another sequence and never blocks this one.
+    if (inflight.current?.sequence === active.sequence) return
+    requestCounter.current += 1
+    const request: ExpansionRequest = { id: requestCounter.current, sequence: active.sequence }
+    const requestSort = active.reveal.sort
+    const requestNextPage = active.fetchNextPage
+    inflight.current = request
+    setExpansion(request)
+    setReveal(current => (current.error ? { ...current, error: false } : current))
+
+    const isActive = () => mountedRef.current
+      && latest.current.sequence === request.sequence
+      && inflight.current?.id === request.id
+
     try {
-      let loaded = loadedItems(query.data?.pages).length
-      let serverTotal = query.data?.pages[0]?.total ?? 0
-      const target = Math.min(state.count + REVIEW_BATCH, serverTotal || state.count + REVIEW_BATCH)
-      for (let request = 0; request < REVIEW_PAGES_PER_CLICK && loaded < target; request += 1) {
-        const result = await query.fetchNextPage({ throwOnError: true })
+      let loaded = loadedItems(active.data?.pages).length
+      let serverTotal = active.data?.pages[0]?.total ?? 0
+      const limit = Math.min(active.reveal.count + REVIEW_BATCH, serverTotal || active.reveal.count + REVIEW_BATCH)
+      for (let attempt = 0; attempt < REVIEW_PAGES_PER_CLICK && loaded < limit; attempt += 1) {
+        if (!isActive()) return
+        const result = await requestNextPage({ throwOnError: true })
         loaded = loadedItems(result.data?.pages).length
         serverTotal = result.data?.pages[0]?.total ?? serverTotal
         if (!result.hasNextPage) break
       }
-      setReveal(current => ({
-        sort,
+      if (!isActive()) return
+      setReveal(current => (current.sort !== requestSort ? current : {
+        ...current,
         count: Math.min(current.count + REVIEW_BATCH, loaded, serverTotal || loaded),
         error: false,
       }))
     } catch {
       // Already visible reviews stay exactly as they are; the control offers retry.
-      setReveal(current => ({ ...current, sort, error: true }))
+      if (isActive()) setReveal(current => (current.sort === requestSort ? { ...current, error: true } : current))
     } finally {
-      pending.current = false
-      setLoadingMore(false)
+      if (inflight.current?.id === request.id) inflight.current = null
+      if (mountedRef.current) setExpansion(current => (current?.id === request.id ? null : current))
     }
-  }, [query, sort, state.count])
+  }, [])
 
   const retry = useCallback(() => { void query.refetch() }, [query])
 
   return {
     reviews,
-    visibleCount: state.count,
+    visibleCount: reveal.count,
     loaded: query.data !== undefined,
     total,
     averageRating,
-    hasMore: state.count < total,
-    loading,
+    hasMore: reveal.count < total,
+    loading: query.isPending,
     // A failed next page is a load-more problem, not an empty review list.
     error: query.isError && reviews.length === 0,
-    loadingMore,
-    moreError: state.error,
+    // A pending expansion only belongs to the mode that started it.
+    loadingMore: expansion !== null && expansion.sequence === sequence,
+    moreError: reveal.error,
     showMore,
     retry,
   }

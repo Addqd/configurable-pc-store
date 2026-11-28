@@ -150,30 +150,61 @@ describe('similar products carousel', () => {
     expect(position()).toBe('0')
   })
 
-  it('advances one card per drag gesture and swallows the click it produces', async () => {
+  it('advances exactly one card per click and ignores mouse dragging', async () => {
     stubSimilar({ items: products(8), requests: [] })
     setup()
     await waitFor(() => expect(view().getAllByRole('article')).toHaveLength(8))
 
     const track = section().querySelector('[data-similar-index]') as HTMLElement
-    const link = within(section()).getAllByRole('link')[0]
+    // A mouse dragged across the cards is not a navigation gesture.
     fireEvent.pointerDown(track, { clientX: 500, clientY: 100, button: 0, pointerId: 1 })
     fireEvent.pointerMove(track, { clientX: 460, clientY: 100, pointerId: 1 })
-    fireEvent.pointerMove(track, { clientX: 400, clientY: 100, pointerId: 1 })
-    fireEvent.pointerUp(track, { clientX: 400, clientY: 100, pointerId: 1 })
+    fireEvent.pointerMove(track, { clientX: 300, clientY: 100, pointerId: 1 })
+    fireEvent.pointerUp(track, { clientX: 300, clientY: 100, pointerId: 1 })
+    expect(position()).toBe('0')
+    expect(track.className).not.toContain('cursor-grab')
+
+    // Only the arrow moves the track, and it moves by one card.
+    fireEvent.click(next()!)
     await waitFor(() => expect(position()).toBe('1'))
+  })
 
-    // The click that ends a drag must not navigate to the dragged card.
-    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
-    fireEvent(link, click)
-    expect(click.defaultPrevented).toBe(true)
-    expect(screen.getByTestId('location').textContent).toBe('/products/anchor')
+  it('ignores a horizontal wheel gesture', async () => {
+    stubSimilar({ items: products(8), requests: [] })
+    setup()
+    await waitFor(() => expect(view().getAllByRole('article')).toHaveLength(8))
 
-    // A fresh tap still navigates.
-    fireEvent.pointerDown(track, { clientX: 500, clientY: 100, button: 0, pointerId: 2 })
-    fireEvent.pointerUp(track, { clientX: 500, clientY: 100, pointerId: 2 })
-    fireEvent.click(link)
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/products/similar-10'))
+    const track = section().querySelector('[data-similar-index]') as HTMLElement
+    fireEvent.wheel(track, { deltaX: 240, deltaY: 2 })
+    fireEvent.wheel(track, { deltaX: 240, deltaY: 2 })
+    expect(position()).toBe('0')
+
+    fireEvent.click(next()!)
+    await waitFor(() => expect(position()).toBe('1'))
+    fireEvent.wheel(track, { deltaX: -240, deltaY: 2 })
+    expect(position()).toBe('1')
+  })
+
+  it('keeps symmetrical reserved control areas around the track', async () => {
+    stubSimilar({ items: products(8), requests: [] })
+    setup()
+    await waitFor(() => expect(view().getAllByRole('article')).toHaveLength(8))
+
+    const row = () => section().querySelector('.items-stretch') as HTMLElement
+    const [left, , right] = Array.from(row().children) as HTMLElement[]
+    // The hidden arrow leaves a placeholder of exactly the arrow's box, so the
+    // track never shifts when an arrow appears or disappears.
+    expect(left.querySelector('[aria-hidden="true"]')?.className).toContain('h-11 w-11')
+    expect((next()!.parentElement as HTMLElement).className).toBe('p-1.5')
+    expect(right.querySelector('.h-11.w-11')).toBeNull()
+
+    for (let step = 0; step < 4; step += 1) fireEvent.click(next()!)
+    await waitFor(() => expect(position()).toBe('4'))
+    expect(next()).toBeNull()
+
+    const mirror = Array.from(row().children) as HTMLElement[]
+    expect(mirror[2].querySelector('.h-11.w-11')?.getAttribute('aria-hidden')).toBe('true')
+    expect((previous()!.parentElement as HTMLElement).className).toBe('p-1.5')
   })
 
   it('keeps card navigation and the cart action working', async () => {
