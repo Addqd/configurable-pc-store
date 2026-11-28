@@ -73,11 +73,16 @@
         theme image is scaled/offset by the transparent margin of its own PNG, so
         both approved assets render at the same size in the same place. The
         artwork itself is never clipped, stretched or recoloured.
+
+        The whole composition (logo, spinner, message) is reduced to 2/3 of the
+        approved frame around the same optical centre; the background keeps
+        covering the viewport. Only the individual sizes and gaps are reduced —
+        no transformed or magnified wrapper is involved.
       */
       #boot-splash .boot-logo {
         position: relative;
         flex: none;
-        width: min(71.4vh, 40.2vw);
+        width: min(47.6vh, 26.8vw);
         aspect-ratio: 2020 / 447;
       }
 
@@ -116,9 +121,9 @@
       #boot-splash .boot-spinner {
         display: block;
         flex: none;
-        width: min(9.78vh, 5.5vw);
-        height: min(9.78vh, 5.5vw);
-        margin-top: 5.47vh;
+        width: min(6.52vh, 3.6667vw);
+        height: min(6.52vh, 3.6667vw);
+        margin-top: 3.6467vh;
         transform: rotate(269deg);
         animation: boot-splash-spin 0.9s linear infinite;
       }
@@ -144,9 +149,9 @@
 
       #boot-splash .boot-message {
         flex: none;
-        margin: 4.85vh 0 0;
+        margin: 3.2333vh 0 0;
         font-family: inherit;
-        font-size: min(3.25vh, 1.83vw);
+        font-size: min(2.1667vh, 1.22vw);
         font-weight: 400;
         line-height: 1;
         color: #42506b;
