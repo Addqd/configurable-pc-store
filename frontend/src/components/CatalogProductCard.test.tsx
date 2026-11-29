@@ -70,6 +70,42 @@ const hasClass = (node: Element | null | undefined, name: string) =>
 const nameOf = (card: HTMLElement) =>
   [...card.querySelectorAll('p')].find((node) => hasClass(node, 'line-clamp-2')) as HTMLElement | undefined
 
+/** The single flexible distribution column of the card. */
+function groupOf(content: HTMLElement): HTMLElement {
+  const group = [...content.children].find((node) => hasClass(node, 'justify-between'))
+  if (!group) throw new Error('distribution group missing')
+  return group as HTMLElement
+}
+
+/** The block that holds the two characteristic lines. */
+function charsOf(card: HTMLElement): HTMLElement {
+  const block = card.querySelector('.min-h-\\[2rem\\]')
+  if (!block) throw new Error('characteristics block missing')
+  return block as HTMLElement
+}
+
+function ratingOf(content: HTMLElement): HTMLElement {
+  const rating = [...content.querySelectorAll('div')].find((node) => hasClass(node, 'min-h-5') && node.textContent?.includes('★'))
+  if (!rating) throw new Error('rating row missing')
+  return rating
+}
+
+function priceOf(content: HTMLElement): HTMLElement {
+  const price = [...content.querySelectorAll('p')].find((node) => hasClass(node, 'text-sm') && hasClass(node, 'font-bold'))
+  if (!price) throw new Error('price row missing')
+  return price
+}
+
+/** Describes what the flexible column is made of, independently of class names. */
+function columnStructure(group: HTMLElement): string[] {
+  return [...group.children].map((node) => {
+    if ([...node.classList].includes('line-clamp-2')) return 'title'
+    if ([...node.classList].includes('min-h-[2rem]')) return 'characteristics'
+    if ([...node.classList].includes('min-h-5')) return 'rating'
+    return `other:${node.tagName}`
+  })
+}
+
 beforeEach(() => {
   useAccountStore.setState({ accounts: {}, activeAccountId: null })
   useUIStore.setState({ authModalOpen: false })
@@ -80,43 +116,69 @@ afterEach(async () => {
 })
 
 describe('CatalogProductCard — catalogue layout', () => {
-  it('puts the name and the characteristics in one justify-between group and keeps the rating below it', () => {
+  it('keeps the title, the characteristics and the rating in one flexible column, in that order', () => {
     const card = product({ name: 'AMD Ryzen 5 7600X', characteristics: [characteristic('socket', 'AM5'), characteristic('cores', '6 ядер')] })
     const { container } = renderCard(<CatalogProductCard product={card} />)
     const article = container.querySelector('article') as HTMLElement
     const content = contentOf(article)
-    const group = [...content.children].find((node) => hasClass(node, 'justify-between')) as HTMLElement
+    const group = groupOf(content)
 
-    // The distribution group owns the name and the characteristics …
-    expect(group).toBeTruthy()
+    // One flex column owns all three rows and distributes the free space between them.
     expect(hasClass(group, 'flex-col')).toBe(true)
     expect(hasClass(group, 'flex-1')).toBe(true)
-    const name = nameOf(group)
-    expect(name?.textContent).toBe('AMD Ryzen 5 7600X')
-    expect(group.textContent).toContain('AM5')
-    expect(group.textContent).toContain('6 ядер')
+    const children = [...group.children]
+    expect(children).toHaveLength(3)
+    expect(children[0]).toBe(nameOf(article))
+    expect(children[0].textContent).toBe('AMD Ryzen 5 7600X')
+    expect(children[1]).toBe(charsOf(article))
+    expect(children[1].textContent).toContain('AM5')
+    expect(children[1].textContent).toContain('6 ядер')
+    // The rating closes the column, so the distribution anchors it to the column's bottom edge.
+    expect(children[2]).toBe(ratingOf(content))
+    expect(children[2].textContent).toContain('★')
+    expect(hasClass(children[2], 'mt-auto')).toBe(false)
+    // No fixed title height may reserve space that the distribution is supposed to share.
+    expect(hasClass(children[0], 'line-clamp-2')).toBe(true)
+    expect([...children[0].classList].some((name) => name.startsWith('min-h-'))).toBe(false)
+    // The column itself keeps the height the name/characteristics/rating block always
+    // occupied (the title's old 2.5rem reservation moved onto the column), so the fixed
+    // price/cart rows below it keep their coordinates — verified in Chromium.
+    expect(hasClass(group, 'min-h-[6.25rem]')).toBe(true)
 
-    // … while the rating, the price and the cart action stay outside of it.
-    const rating = [...content.children].find((node) => hasClass(node, 'mt-auto')) as HTMLElement
-    expect(rating).toBeTruthy()
-    expect(group.contains(rating)).toBe(false)
-    expect(rating.textContent).toContain('★')
-    expect(content.children.length).toBe(5) // category, distribution group, rating, price, cart
-    expect([...content.children].indexOf(group)).toBe(1)
-    expect([...content.children].indexOf(rating)).toBe(2)
+    // The price and the cart action stay outside the column, after it, in their old places.
+    const price = priceOf(content)
+    const button = content.querySelector('button') as HTMLElement
+    expect(group.contains(price)).toBe(false)
+    expect(group.contains(button)).toBe(false)
+    const order = [...content.children]
+    expect(order).toHaveLength(4) // category, distribution column, price, cart
+    expect(order.indexOf(group)).toBe(1)
+    expect(order.indexOf(price)).toBe(2)
+    expect(order.indexOf(button)).toBe(3)
   })
 
-  it('reserves the same name box for a one-line and a two-line name without adding placeholder lines', () => {
+  it('leaves more free space for a one-line title than for a two-line title', () => {
     const shortName = product({ name: 'AMD Ryzen 5 7600X', characteristics: [characteristic('socket', 'AM5'), characteristic('cores', '6 ядер')] })
     const longName = product({ id: 2, slug: 'long', name: 'MSI GeForce RTX 4070 SUPER Gaming X Slim 12G', characteristics: [characteristic('gpu_model', 'GeForce RTX 4070 SUPER'), characteristic('vram_gb', '12 ГБ')] })
     const { container } = renderCard(<><CatalogProductCard product={shortName} /><CatalogProductCard product={longName} /></>)
     const [short, long] = [...container.querySelectorAll('article')] as HTMLElement[]
 
+    // Both cards distribute the same three rows, so the only difference is how much
+    // of the free space the title itself takes: none is reserved up front.
     for (const card of [short, long]) {
-      const name = nameOf(card)
-      // The two-line maximum and the reserved height that keeps the rows aligned.
+      const content = contentOf(card)
+      const group = groupOf(content)
+      const name = nameOf(card) as HTMLElement
+      expect(columnStructure(group)).toEqual(['title', 'characteristics', 'rating'])
+      expect(name).toBe(group.children[0])
+      expect(name.childElementCount).toBe(0) // a single text block, no placeholder lines
       expect(hasClass(name, 'line-clamp-2')).toBe(true)
-      expect(hasClass(name, 'min-h-[2.5rem]')).toBe(true)
+      expect([...name.classList].some((cls) => cls.startsWith('min-h-'))).toBe(false)
+      // The bottom rows keep their place in the card regardless of the title length.
+      const order = [...content.children]
+      expect(order.indexOf(group)).toBe(1)
+      expect(hasClass(order[order.length - 1], 'h-8')).toBe(true)
+      expect(hasClass(order[order.length - 2], 'whitespace-nowrap')).toBe(true)
     }
 
     // Exactly the two real characteristics — no empty rows stand in for a shorter name.
@@ -162,16 +224,18 @@ describe('CatalogProductCard — catalogue layout', () => {
     expect(lines[1].textContent).toBe(long)
     expect(lines[1].getAttribute('title')).toBe(long)
 
-    const price = [...content.querySelectorAll('p')].find((node) => hasClass(node, 'text-sm') && hasClass(node, 'font-bold')) as HTMLElement
+    const price = priceOf(content)
     const button = content.querySelector('button') as HTMLElement
-    const rating = [...content.children].find((node) => hasClass(node, 'mt-auto')) as HTMLElement
+    const rating = ratingOf(content)
     expect(hasClass(price, 'mt-1')).toBe(true)
     expect(hasClass(price, 'mb-1.5')).toBe(true)
     expect(hasClass(button, 'w-full')).toBe(true)
     expect(hasClass(button, 'h-8')).toBe(true)
-    // DOM order of the anchored bottom block never changes.
+    // DOM order of the anchored bottom block never changes: the rating closes the
+    // flexible column, the price and the cart action follow it outside the column.
     const order = [...content.children]
-    expect(order.indexOf(rating)).toBeLessThan(order.indexOf(price))
+    expect(groupOf(content).contains(rating)).toBe(true)
+    expect(order.indexOf(groupOf(content))).toBeLessThan(order.indexOf(price))
     expect(order.indexOf(price)).toBeLessThan(order.indexOf(button))
   })
 
@@ -241,6 +305,10 @@ describe('CatalogProductCard — similar-products carousel', () => {
     expect(hasClass(group, 'min-h-[2.75rem]')).toBe(true)
     expect(hasClass(group, 'mb-1.5')).toBe(true)
     expect(content.children.length).toBe(3)
+    // The rating stays outside the compact block and keeps its own `mt-auto` anchoring.
+    const rating = ratingOf(content)
+    expect(group.contains(rating)).toBe(false)
+    expect(hasClass(rating, 'mt-auto')).toBe(true)
   })
 
   it('keeps card navigation and the cart action working', () => {
