@@ -1,5 +1,13 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 
+/**
+ * Lines that are fully readable while collapsed.
+ *
+ * The text is truncated as soon as a line beyond these two exists, so a third
+ * line is the signal for the control — and that third line is the one faded out.
+ */
+const PREVIEW_LINES = 2
+
 /** Height of the collapsed region, in line boxes. Lines beyond this stay hidden. */
 const COLLAPSED_LINES = 3
 
@@ -8,9 +16,9 @@ const COLLAPSED_LINES = 3
  *
  * Line boxes rarely land on whole pixels (a 14px/1.625 body is 22.75px), and
  * `getBoundingClientRect` reports the used height. A text whose height differs
- * from three line boxes by less than this is not truncated and must not get a
- * control, so the comparison is made against a small allowance rather than
- * against exact equality.
+ * from the preview line boxes by less than this is not truncated and must not
+ * get a control, so the comparison is made against a small allowance rather
+ * than against exact equality.
  */
 const OVERFLOW_TOLERANCE_PX = 1
 
@@ -34,19 +42,22 @@ export interface ExpandableTextProps {
 }
 
 /**
- * Long text that collapses to three readable line boxes and expands on demand.
+ * Long text that collapses to three line boxes and expands on demand.
  *
  * Each instance owns its own `expanded` state, so a review body and the store
  * reply under it open and close independently.
  *
- * The truncation is real: the full text height is measured, compared against
- * three line boxes, and only then is the region clipped. While collapsed the
- * first two lines are untouched and the decorative blur covers exactly the third
- * line box.
+ * The truncation is real: the full text height is measured, compared against the
+ * two preview lines, and only then is the region clipped. A text of one or two
+ * lines therefore keeps its natural height and gets neither a blur nor a control.
+ * While collapsed the first two lines are untouched, the decorative blur covers
+ * exactly the third line box, and everything past it is clipped away.
  */
 export function ExpandableText({ text, className = '', expandLabel, collapseLabel, controlClassName = '' }: ExpandableTextProps) {
   const textRef = useRef<HTMLParagraphElement>(null)
   const [lineHeight, setLineHeight] = useState(0)
+  // Distance from this component's box to the first line box of the paragraph.
+  const [textOffsetTop, setTextOffsetTop] = useState(0)
   const [overflowing, setOverflowing] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const textId = useId()
@@ -58,8 +69,11 @@ export function ExpandableText({ text, className = '', expandLabel, collapseLabe
     if (!node) return
     const line = usedLineHeight(window.getComputedStyle(node))
     const fullHeight = node.getBoundingClientRect().height
-    const needed = line > 0 && fullHeight > line * COLLAPSED_LINES + OVERFLOW_TOLERANCE_PX
+    // A third line — not a third *readable* line — is what earns the control.
+    const needed = line > 0 && fullHeight > line * PREVIEW_LINES + OVERFLOW_TOLERANCE_PX
+    const offsetTop = node.offsetTop
     setLineHeight((current) => (current === line ? current : line))
+    setTextOffsetTop((current) => (current === offsetTop ? current : offsetTop))
     setOverflowing((current) => (current === needed ? current : needed))
   }, [])
 
@@ -88,8 +102,10 @@ export function ExpandableText({ text, className = '', expandLabel, collapseLabe
     : undefined
 
   // Strictly the third line box: never lines one or two, never anything past it.
+  // The offset is measured from the paragraph itself, so any spacing around the
+  // text cannot shift the blur onto the second line.
   const fadeStyle: CSSProperties = {
-    top: `${lineHeight * (COLLAPSED_LINES - 1)}px`,
+    top: `${textOffsetTop + lineHeight * PREVIEW_LINES}px`,
     height: `${lineHeight}px`,
     backdropFilter: 'blur(1.5px)',
     WebkitBackdropFilter: 'blur(1.5px)',

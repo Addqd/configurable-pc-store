@@ -1,8 +1,9 @@
 import { demoReviewDisplay } from '../i18n/catalogDisplay'
+import { localeDateTime } from '../i18n/format'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { FiChevronDown } from 'react-icons/fi'
-import { HiOutlineCube } from 'react-icons/hi2'
+import cubeIcon from '../assets/logo/cube.png'
 import { ReviewForm, type NewReview } from './ReviewForm'
 import { StarRating } from './StarRating'
 import { ExpandableText } from './ExpandableText'
@@ -95,50 +96,60 @@ export function ProductReviews({ reviews, rating, reviewCount, sort, onSortChang
             !error && <p className="py-5 text-sm text-text-muted">{t('product.reviews.empty')}</p>
           ) : (
             <div className={error ? 'mt-4 space-y-4' : 'space-y-4'}>
-              {reviews.map(review => (
-                <article key={review.id} className="border-b border-border pb-4 last:border-0 last:pb-0">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-light text-sm font-semibold text-primary">
-                      {initials(review.author)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-text-primary">{review.author}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <StarRating rating={review.rating} />
-                      <span className="hidden text-xs text-text-muted sm:block">{review.date}</span>
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    {/* The customer's own words: only this body expands here. */}
-                    <ExpandableText
-                      text={demoReviewDisplay(review.text)}
-                      className="text-sm leading-relaxed text-text-secondary"
-                      expandLabel={t('product.reviews.expand')}
-                      collapseLabel={t('product.reviews.collapse')}
-                      controlClassName="mt-1.5"
-                    />
-                  </div>
-                  {replyText(review) && (
-                    // The store answer is a compact indented note, not a second card.
-                    // The public contract exposes the reply text only, so no reply
-                    // author or timestamp is invented for it.
-                    <div className="mt-3 ml-2 flex gap-2.5 border-l-2 border-primary pl-3">
-                      <HiOutlineCube aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+              {reviews.map(review => {
+                // The API's `displayed_at` is the date the store presents publicly;
+                // it is shown in Moscow time, never as a raw ISO timestamp.
+                const displayedDate = localeDateTime(review.date)
+                return (
+                  <article key={review.id} className="border-b border-border pb-4 last:border-0 last:pb-0">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-light text-sm font-semibold text-primary">
+                        {initials(review.author)}
+                      </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-text-primary">{t('product.reviews.store_reply')}</p>
-                        <ExpandableText
-                          text={replyText(review)}
-                          className="mt-1 text-sm leading-relaxed text-text-secondary"
-                          expandLabel={t('product.reviews.expand')}
-                          collapseLabel={t('product.reviews.collapse')}
-                          controlClassName="mt-1.5"
-                        />
+                        <p className="truncate text-sm font-semibold text-text-primary">{review.author}</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <StarRating rating={review.rating} />
+                        {displayedDate && <span className="hidden text-xs text-text-muted sm:block">{displayedDate}</span>}
                       </div>
                     </div>
-                  )}
-                </article>
-              ))}
+                    <div className="mt-3">
+                      {/* The customer's own words: only this body expands here. */}
+                      <ExpandableText
+                        text={demoReviewDisplay(review.text)}
+                        className="text-sm leading-relaxed text-text-secondary"
+                        expandLabel={t('product.reviews.expand')}
+                        collapseLabel={t('product.reviews.collapse')}
+                        controlClassName="mt-1.5"
+                      />
+                    </div>
+                    {replyText(review) && (
+                      // The store answer is a compact indented note, not a second card.
+                      // The public contract exposes the reply text only, so no reply
+                      // author or timestamp is invented for it.
+                      <div className="mt-3 ml-2 flex gap-2.5 border-l-2 border-primary pl-3">
+                        <img src={cubeIcon} alt="" aria-hidden="true" className="mt-0.5 h-[18px] w-[18px] shrink-0 object-contain" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-text-primary">{t('product.reviews.store_reply')}</p>
+                          {/* The gap under the label belongs to this wrapper, never to the
+                              measured paragraph: a margin on the text would shift it away
+                              from the blur that covers its third line. */}
+                          <div className="mt-1">
+                            <ExpandableText
+                              text={replyText(review)}
+                              className="text-sm leading-relaxed text-text-secondary"
+                              expandLabel={t('product.reviews.expand')}
+                              collapseLabel={t('product.reviews.collapse')}
+                              controlClassName="mt-1.5"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
             </div>
           )}
           {hasMore && (

@@ -138,8 +138,56 @@ describe('ProductReviews store replies', () => {
     expect(block.className).not.toContain('bg-surface')
     expect(block.className).not.toContain('rounded-2xl')
     expect(block.className).not.toContain('border-border')
-    // The small icon is decorative and the label is text.
-    expect(block.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('marks the reply with the approved decorative cube asset instead of an icon font glyph', () => {
+    render(<ProductReviews {...base} reviews={[repliedReview(1, 'Спасибо за отзыв!')]} />)
+
+    const block = replyBlockOf(screen.getAllByRole('article')[0]) as HTMLElement
+    const icon = block.querySelector('img') as HTMLImageElement
+    expect(icon).toBeTruthy()
+    // The approved project asset, not a generic icon component.
+    expect(icon.getAttribute('src')).toContain('cube')
+    // Decorative: it carries no information the label does not already state.
+    expect(icon.getAttribute('alt')).toBe('')
+    expect(icon.getAttribute('aria-hidden')).toBe('true')
+    expect(icon.className).toContain('object-contain')
+    expect(icon.className).toContain('shrink-0')
+    expect(block.querySelector('svg')).toBeNull()
+  })
+
+  it('never puts a layout-changing margin on the measured reply paragraph', () => {
+    render(<ProductReviews {...base} reviews={[repliedReview(1, 'Спасибо за отзыв!')]} />)
+
+    const block = replyBlockOf(screen.getAllByRole('article')[0]) as HTMLElement
+    const replyParagraph = Array.from(block.querySelectorAll('p'))
+      .find(node => node.textContent === 'Спасибо за отзыв!') as HTMLElement
+    expect(replyParagraph).toBeTruthy()
+    // The paragraph is measured for the blur; a top margin would shift the text
+    // away from the overlay that is positioned from the same origin.
+    expect(replyParagraph.className).not.toMatch(/(^|\s)m[trblxy]?-/)
+    expect(replyParagraph.className).not.toContain('mt-1')
+    // The gap under the label is owned by the wrapper around the expandable body.
+    const wrapper = replyParagraph.parentElement?.parentElement?.parentElement as HTMLElement
+    expect(wrapper.className).toContain('mt-1')
+  })
+
+  it('shows the review date formatted in Moscow time, never the raw timestamp', () => {
+    render(<ProductReviews {...base} reviews={[{ ...review(1), date: '2026-10-12T10:00:00Z' }]} />)
+
+    const article = screen.getAllByRole('article')[0]
+    // 10:00 UTC is 13:00 in Moscow; the ISO string, `T`, `Z` and seconds never render.
+    expect(article.textContent).toContain('12.10.2026, 13:00')
+    expect(article.textContent).not.toContain('2026-10-12T10:00:00Z')
+    expect(article.textContent).not.toContain(':00:00')
+  })
+
+  it('omits the date instead of printing an unparsable timestamp', () => {
+    render(<ProductReviews {...base} reviews={[{ ...review(1), date: 'не время' }]} />)
+
+    const article = screen.getAllByRole('article')[0]
+    expect(article.textContent).not.toContain('не время')
+    expect(article.textContent).toContain('Клиент 1')
   })
 
   it('never renders an author, a timestamp or content that the API does not expose', () => {

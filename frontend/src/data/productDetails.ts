@@ -6,6 +6,11 @@ export interface Review {
   author: string
   /** Stable ID for a signed-in demo review. Historical and guest reviews omit it. */
   authorId?: string
+  /**
+   * ISO timestamp the public API reports for this review (`displayed_at`, with
+   * `created_at` as fallback). Kept raw here; the interface formats it in
+   * Moscow time through `localeDateTime` and never prints it verbatim.
+   */
   date: string
   rating: number
   text: string

@@ -8,7 +8,10 @@ import { ExpandableText } from './ExpandableText'
  * node (`getBoundingClientRect`) and the real computed line-height.
  */
 const LINE_HEIGHT = 20
-const COLLAPSED_HEIGHT = LINE_HEIGHT * 3
+/** One and two lines fit without any control. */
+const TWO_LINES = LINE_HEIGHT * 2
+/** The collapsed region: three line boxes, the third one faded. */
+const THREE_LINES = LINE_HEIGHT * 3
 
 let textHeight = LINE_HEIGHT
 let resizeCallbacks: Array<() => void> = []
@@ -68,19 +71,22 @@ const overlay = () => document.querySelector('span[aria-hidden="true"]') as HTML
 const control = () => screen.queryByRole('button')
 
 describe('ExpandableText', () => {
-  it('shows no control and no blur when the text fits three lines', () => {
-    textHeight = COLLAPSED_HEIGHT
+  it.each([
+    ['a single line', LINE_HEIGHT],
+    ['exactly two lines', TWO_LINES],
+  ])('shows %s in full, with no control and no blur', (_label, height) => {
+    textHeight = height
     setup()
 
     expect(control()).toBeNull()
     expect(overlay()).toBeNull()
     expect(clipOf(paragraph()).style.maxHeight).toBe('')
-    // No clipping at all: the paragraph is never cut down to the collapsed height.
+    // No clipping at all: the paragraph keeps its natural height.
     expect(clipOf(paragraph()).style.overflow).toBe('')
   })
 
-  it('collapses text longer than three lines and offers the expand control', () => {
-    textHeight = COLLAPSED_HEIGHT + 20
+  it('collapses an exactly three-line text and offers the expand control', () => {
+    textHeight = THREE_LINES
     setup()
 
     const button = control() as HTMLButtonElement
@@ -90,22 +96,24 @@ describe('ExpandableText', () => {
     expect(button.getAttribute('aria-expanded')).toBe('false')
     expect(button.getAttribute('aria-controls')).toBe(paragraph().id)
 
-    expect(clipOf(paragraph()).style.maxHeight).toBe(`${COLLAPSED_HEIGHT}px`)
+    // The clip keeps the three readable line boxes: two clear, the third faded.
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${THREE_LINES}px`)
     expect(clipOf(paragraph()).style.overflow).toBe('hidden')
     expect(overlay()).toBeTruthy()
   })
 
-  it('limits the clip to exactly three line boxes', () => {
-    textHeight = COLLAPSED_HEIGHT * 2
+  it('clips text longer than three lines to the same three line boxes', () => {
+    // Five lines: the threshold is two, the clip remains three.
+    textHeight = LINE_HEIGHT * 5
     setup()
 
-    // Lines four and beyond are hidden by the clip, not by the paragraph itself.
     expect(clipOf(paragraph()).style.maxHeight).toBe('60px')
     expect(paragraph().style.maxHeight).toBe('')
+    expect(control()).toBeTruthy()
   })
 
   it('positions the blur over the third line only, never the first two', () => {
-    textHeight = COLLAPSED_HEIGHT + 20
+    textHeight = THREE_LINES
     setup()
 
     const fade = overlay()!
@@ -122,8 +130,18 @@ describe('ExpandableText', () => {
     expect(fade.style.background).toContain('gradient')
   })
 
-  it('expands to the complete text and collapses back', () => {
-    textHeight = COLLAPSED_HEIGHT + 20
+  it('positions the blur from the measured text origin, not from the wrapper top', () => {
+    // Any spacing above the paragraph (a margin on it, padding on the box) moves
+    // the text down; the blur has to move with the text, not stay at 2 lines.
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(4)
+    textHeight = THREE_LINES
+    setup()
+
+    expect(overlay()!.style.top).toBe(`${4 + LINE_HEIGHT * 2}px`)
+  })
+
+  it('expands to the complete text and collapses back to the exact preview', () => {
+    textHeight = THREE_LINES
     setup()
 
     fireEvent.click(control()!)
@@ -139,10 +157,12 @@ describe('ExpandableText', () => {
     fireEvent.click(control()!)
     expect((control() as HTMLButtonElement).textContent?.trim()).toBe('Развернуть')
     expect(overlay()).toBeTruthy()
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${THREE_LINES}px`)
+    expect(overlay()!.style.top).toBe(`${LINE_HEIGHT * 2}px`)
   })
 
   it('keeps the collapsed text and the expanded text independent per instance', () => {
-    textHeight = COLLAPSED_HEIGHT + 20
+    textHeight = THREE_LINES
     render(
       <>
         <ExpandableText text="Первый отзыв" className="text-sm" expandLabel="Развернуть" collapseLabel="Свернуть" />
@@ -159,41 +179,50 @@ describe('ExpandableText', () => {
     // The second body is untouched by the first one's state.
     expect(buttons[1].textContent?.trim()).toBe('Развернуть')
     expect(buttons[1].getAttribute('aria-expanded')).toBe('false')
+
+    // Expanding the reply leaves the review's own state alone as well.
+    fireEvent.click(buttons[1])
+    fireEvent.click(buttons[0])
+    expect(buttons[0].getAttribute('aria-expanded')).toBe('false')
+    expect(buttons[1].getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('re-measures when the width change re-wraps the text', () => {
-    textHeight = COLLAPSED_HEIGHT
+  it('re-measures when a width change re-wraps a two-line text onto a third line', () => {
+    textHeight = TWO_LINES
     setup()
     expect(control()).toBeNull()
 
-    // A narrower container wraps the same text onto more lines.
-    textHeight = COLLAPSED_HEIGHT * 2
+    // A narrower container wraps the same text onto a third line.
+    textHeight = THREE_LINES
     act(() => { resizeCallbacks.forEach(report => report()) })
 
     expect(control()).toBeTruthy()
     expect(overlay()).toBeTruthy()
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${THREE_LINES}px`)
 
     // Widening it again removes the control and the decoration.
-    textHeight = COLLAPSED_HEIGHT
+    textHeight = TWO_LINES
     act(() => { resizeCallbacks.forEach(report => report()) })
 
     expect(control()).toBeNull()
     expect(overlay()).toBeNull()
+    expect(clipOf(paragraph()).style.maxHeight).toBe('')
   })
 
   it('re-measures when the text itself changes', () => {
-    textHeight = COLLAPSED_HEIGHT
+    textHeight = TWO_LINES
     const { rerender } = setup('Короткий текст')
     expect(control()).toBeNull()
 
-    textHeight = COLLAPSED_HEIGHT * 2
+    textHeight = LINE_HEIGHT * 4
     rerender(<ExpandableText text="Совсем другой, гораздо более длинный текст" className="text-sm" expandLabel="Развернуть" collapseLabel="Свернуть" />)
 
     expect(control()).toBeTruthy()
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${THREE_LINES}px`)
   })
 
   it('disconnects its observer on unmount', () => {
-    textHeight = COLLAPSED_HEIGHT + 20
+    textHeight = THREE_LINES
     const { unmount } = setup()
     unmount()
     expect(disconnect).toHaveBeenCalled()
