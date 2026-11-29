@@ -57,6 +57,26 @@ describe('FavoritesFilterDrawer', () => {
     expect(radio.name).toBe('favorites-sort')
   })
 
+  it('keeps every available category selectable while dependent groups narrow', () => {
+    const nested: FilterOptionsOut = {
+      categories: [
+        { id: 1, slug: 'gpu', name: 'Видеокарты', sort_order: 1 },
+        { id: 4, slug: 'cpu', name: 'Процессоры', sort_order: 2 },
+      ],
+      types: [{ id: 2, category_id: 1, slug: 'gaming', name: 'Игровая' }],
+      colors: ['Чёрный'],
+      manufacturers: [{ id: 3, slug: 'gainward', name: 'Gainward' }],
+    }
+    // One category is already chosen: the whole point of the full category pool is
+    // that a second favourite category can still be added to the same draft.
+    renderDrawer({ options: nested, filters: { ...DEFAULT_FILTERS, categories: ['Видеокарты'] } })
+    const dialog = screen.getByRole('dialog', { name: 'Фильтры' })
+    const cpu = within(dialog).getByRole('checkbox', { name: 'Процессоры' }) as HTMLInputElement
+    expect(cpu.checked).toBe(false)
+    expect(cpu.disabled).toBe(false)
+    expect((within(dialog).getByRole('checkbox', { name: 'Видеокарты' }) as HTMLInputElement).checked).toBe(true)
+  })
+
   it('resets dependent selections when a parent filter changes', () => {
     const filters: FilterState = { ...DEFAULT_FILTERS, types: ['Игровая'], colors: ['Чёрный'], manufacturers: ['Gainward'] }
     const { onFiltersChange } = renderDrawer({ filters })

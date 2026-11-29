@@ -14,7 +14,7 @@ import { FavoriteProductCard } from '../components/favorites/FavoriteProductCard
 import { FavoritesFilterDrawer } from '../components/favorites/FavoritesFilterDrawer'
 import { FavoritesGridSkeleton } from '../components/favorites/FavoritesGridSkeleton'
 import { FavoritesPagination } from '../components/favorites/FavoritesPagination'
-import { readFilters, writeFilters, getPageNumbers, DEFAULT_FILTERS, type FilterState } from '../data/catalogModel'
+import { readFilters, writeFilters, getPageNumbers, type FilterState } from '../data/catalogModel'
 import { resolveCatalogQuery, productFromSummary } from '../api/catalogAdapter'
 import { primaryQueryErrorStatus } from '../api/errorStatus'
 import { useAccountStore } from '../stores/accountStore'
@@ -39,6 +39,10 @@ function favoritesHref(filters: FilterState, query: string, page: number): strin
  * visual piece is a favorites-specific component and the data comes from the
  * private `/api/v1/favorites/products` endpoint, so a catalog change can never
  * accidentally alter this page or expose another account's data.
+ *
+ * The route owns the favorites query, so a fullscreen error (403/404/429/500/503) can
+ * replace the entire route: the existing error page renders without Header, Footer or
+ * any favorites element around it, exactly like `OrdersPage` and `SavesPage`.
  */
 export function FavoritesPage() {
   const { t } = useTranslation()
@@ -59,6 +63,13 @@ export function FavoritesPage() {
   }, [])
   useEffect(() => check(), [check])
   if (accountId !== null && session !== 'ready') setSession('ready')
+  // The data layer belongs to the route owner: a fullscreen error has to replace the
+  // whole route, not sit inside the Header and the Footer. Requests stay disabled
+  // until an account is known, so a guest never touches a private endpoint.
+  const catalog = useFavoritesCatalog(accountId !== null)
+  // 403/404/429/500/503 render the existing error page as the entire route content:
+  // no Header, Footer, back button, title, toolbar, grid or pagination survives it.
+  if (catalog.errorStatus) return <ErrorPage status={catalog.errorStatus} />
   const waitingForSession = session === 'checking' && accountId === null
   const sessionUnavailable = session === 'unavailable' && accountId === null
   return <div className="flex min-h-screen flex-col bg-surface-2">
@@ -77,7 +88,7 @@ export function FavoritesPage() {
           ? <GuestPanel />
           // A different account must never inherit another account's open drawer,
           // page or selection state.
-          : <FavoritesContent key={accountId} />}
+          : <FavoritesContent key={accountId} catalog={catalog} />}
     <Footer />
   </div>
 }
@@ -114,11 +125,33 @@ function GuestRetry({ onRetry }: { onRetry: () => void }) {
   </GuestCard>
 }
 
-function FavoritesContent() {
-  const { t } = useTranslation()
-  const [searchParams, setSearchParams] = useSearchParams()
+/**
+ * The server state of the signed-in favorites route.
+ *
+ * It is called once by the route owner so the page can decide about the fullscreen
+ * error before any of the storefront shell exists. The product request never waits
+ * for filter metadata: the favorites grid must load even when `/favorites/filters`
+ * is unavailable, and selections that cannot be turned into API slugs yet are left
+ * out of the request and reported instead.
+ */
+function useFavoritesCatalog(enabled: boolean) {
+  const [searchParams] = useSearchParams()
   const applied = useMemo(() => readFilters(searchParams), [searchParams])
   const query = searchParams.get('q') || ''
+  const rawPage = Number(searchParams.get('page') || 1)
+  const requestedPage = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
+  const allOptions = useGetFavoriteFilterOptionsApiV1FavoritesFiltersGet(undefined, { query: { enabled, retry: false } })
+  const { params, unresolved } = resolveCatalogQuery(applied, query, requestedPage, allOptions.data)
+  const products = useGetFavoriteProductsApiV1FavoritesProductsGet(params, { query: { enabled, retry: false } })
+  return { applied, query, unresolved, allOptions, products, errorStatus: primaryQueryErrorStatus(products) }
+}
+
+type FavoritesCatalog = ReturnType<typeof useFavoritesCatalog>
+
+function FavoritesContent({ catalog }: { catalog: FavoritesCatalog }) {
+  const { t } = useTranslation()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { applied, query, unresolved, products, allOptions } = catalog
   const urlKey = searchParams.toString()
   // The draft belongs to one concrete favorites URL: a navigation (pagination,
   // Back/Forward, header link) always ends drawer editing and the checkboxes are
@@ -133,19 +166,13 @@ function FavoritesContent() {
   const filtersOpen = editing !== null
   const draft = editing ?? applied
   const openButtonRef = useRef<HTMLButtonElement>(null)
-  const allOptions = useGetFavoriteFilterOptionsApiV1FavoritesFiltersGet(undefined, { query: { retry: false } })
-  const rawPage = Number(searchParams.get('page') || 1)
-  const requestedPage = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
-  // Product parameters never wait for filter metadata: the favorites grid must
-  // load even when `/favorites/filters` is unavailable. Selections that cannot be
-  // turned into API slugs yet are left out of the request and reported.
-  const { params, unresolved } = resolveCatalogQuery(applied, query, requestedPage, allOptions.data)
   const notApplied = [
     unresolved.categories.length ? t('catalog.filter.categories') : null,
     unresolved.types.length ? t('catalog.filter.types') : null,
     unresolved.manufacturers.length ? t('catalog.filter.manufacturers') : null,
   ].filter((label): label is string => label !== null)
-  const products = useGetFavoriteProductsApiV1FavoritesProductsGet(params, { query: { retry: false } })
+  const rawPage = Number(searchParams.get('page') || 1)
+  const requestedPage = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1
   const draftParams = allOptions.data ? resolveCatalogQuery(draft, '', 1, allOptions.data).params : undefined
   const filteredOptions = useGetFavoriteFilterOptionsApiV1FavoritesFiltersGet(draftParams && {
     categories: draftParams.categories, types: draftParams.types,
@@ -154,7 +181,12 @@ function FavoritesContent() {
   const currentPage = Math.min(requestedPage, totalPages)
   const pageProducts = products.data?.items.map(productFromSummary) ?? []
   const pagination = getPageNumbers(currentPage, totalPages)
-  const filterOptions = filteredOptions.data ?? allOptions.data
+  // Dependent metadata narrows types, colors and manufacturers; it must never shrink
+  // the category pool to the current selection, or the user could not add a second
+  // favourite category to the same draft.
+  const filterOptions = filteredOptions.data && allOptions.data
+    ? { ...filteredOptions.data, categories: allOptions.data.categories }
+    : filteredOptions.data ?? allOptions.data
   const optionsLoading = filterOptions === undefined && (
     allOptions.isPending || (filtersOpen && !!draftParams && filteredOptions.isPending)
   )
@@ -163,9 +195,11 @@ function FavoritesContent() {
     void allOptions.refetch()
     if (filtersOpen && draftParams) void filteredOptions.refetch()
   }
+  // Only real filters and the search term count: sorting is not filtering, so a
+  // favorites collection that is simply empty keeps the approved empty state.
   const filtersActive = applied.categories.length > 0 || applied.types.length > 0 ||
     applied.colors.length > 0 || applied.manufacturers.length > 0 || applied.saleOnly ||
-    applied.sort !== DEFAULT_FILTERS.sort || query.trim().length > 0
+    query.trim().length > 0
   // Zero favorites with nothing filtered out is not a filtered empty result: the
   // approved empty state replaces the toolbar, the grid and the pagination.
   const noFavorites = products.data !== undefined && products.data.total === 0 && !filtersActive
@@ -195,11 +229,6 @@ function FavoritesContent() {
     setSearchParams(writeFilters(applied, query, page))
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
-  // The product list is the page itself: a failure that left no data replaces the
-  // page instead of leaving an empty shell. Filter metadata, retained products after
-  // a failed background refetch and a successful empty answer all stay as they are.
-  const errorStatus = primaryQueryErrorStatus(products)
-  if (errorStatus) return <ErrorPage status={errorStatus} />
 
   return <main className="w-full flex-1 pt-[64px]">
     <div className="mx-auto max-w-[1320px] px-4 pt-4"><BackButton /></div>
@@ -223,7 +252,7 @@ function FavoritesContent() {
             ? <div className="py-20 text-center" role="status">
               <h2 className="pc-favorites-empty-title mb-3">{t('favorites.empty_title')}</h2>
               <p className="pc-favorites-empty-text mx-auto max-w-xl text-sm text-text-muted">{t('favorites.empty_desc')}</p>
-              <Link to="/catalog" className="pc-favorites-empty-text mt-6 inline-flex h-11 items-center justify-center rounded-lg bg-primary px-6 text-sm font-semibold text-white transition-colors hover:bg-primary-hover dark:text-[#08090C]">{t('favorites.empty_cta')}</Link>
+              <Link to="/catalog" className="pc-favorites-empty-text mt-6 inline-block text-sm font-medium text-primary hover:underline">{t('favorites.empty_cta')}</Link>
             </div>
             : pageProducts.length
               ? <>

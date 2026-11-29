@@ -41,10 +41,27 @@ const summary = (id: number) => ({
 })
 
 const filterOptions = {
-  categories: [{ id: 1, slug: 'gpu', name: 'Видеокарты', sort_order: 0 }],
+  categories: [
+    { id: 1, slug: 'gpu', name: 'Видеокарты', sort_order: 0 },
+    { id: 2, slug: 'cpu', name: 'Процессоры', sort_order: 1 },
+  ],
   types: [{ id: 1, category_id: 1, slug: 'gaming', name: 'Игровая' }],
-  colors: ['Чёрный'],
+  colors: ['Белый', 'Чёрный'],
   manufacturers: [{ id: 1, slug: 'gainward', name: 'Gainward' }],
+}
+
+/**
+ * Dependent metadata of the mocked endpoint: types and colors narrow with the
+ * selected categories. Categories narrow too, exactly like a page that trusted the
+ * dependent answer blindly — the page itself has to keep the complete pool.
+ */
+function dependentOptions(slugs: string[]) {
+  if (!slugs.length) return filterOptions
+  return {
+    ...filterOptions,
+    categories: filterOptions.categories.filter(category => slugs.includes(category.slug)),
+    colors: slugs.includes('gpu') ? ['Чёрный'] : ['Белый'],
+  }
 }
 
 const json = (data: unknown, status = 200) =>
@@ -74,7 +91,8 @@ function mockFavoritesFetch({ total = 51, items = 49, failProducts = false, prod
     }
     if (url.pathname === '/api/v1/favorites/filters') {
       if (failFilters) return json({ detail: 'boom' }, 500)
-      return json(filterOptions)
+      const selected = (url.searchParams.get('categories') || '').split(',').filter(Boolean)
+      return json(dependentOptions(selected))
     }
     if (url.pathname === '/api/v1/cart') return json({ id: 1, items: [], item_count: 0 })
     if (url.pathname === '/api/v1/cart/products') return json({ id: 1, items: [], item_count: 1 })
@@ -89,12 +107,17 @@ const favoritesCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
     .map(([url]) => String(url))
     .filter(url => url.includes('/api/v1/favorites/products'))
 
+/** The `categories` query parameter of every favorites products request. */
+const requestedCategories = (fetchMock: ReturnType<typeof vi.fn>) =>
+  favoritesCalls(fetchMock).map(url => new URL(url, 'http://localhost').searchParams.get('categories'))
+
 function renderPage(path = '/account/favorites', client?: QueryClient) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/account/favorites" element={<FavoritesPage />} />
         <Route path="/catalog" element={<div data-testid="catalog-page" />} />
+        <Route path="/" element={<div data-testid="home-page" />} />
       </Routes>
     </MemoryRouter>,
     client ? { client } : undefined,
@@ -215,6 +238,9 @@ describe('favorites page — states', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('Не удалось загрузить данные')
     expect(screen.queryByText('Вы ещё не добавили товары в избранное')).toBeNull()
+    // The storefront chrome belongs to the normal favorites route.
+    expect(screen.getByTestId('header')).toBeTruthy()
+    expect(screen.getByTestId('footer')).toBeTruthy()
 
     recover()
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
@@ -231,12 +257,119 @@ describe('favorites page — states', () => {
     expect(screen.queryByText('Вы ещё не добавили товары в избранное')).toBeNull()
   })
 
+  it('keeps every favourite category selectable while the dependent metadata narrows', async () => {
+    signIn()
+    const { fetchMock } = mockFavoritesFetch()
+    renderPage()
+
+    await screen.findByTestId('favorites-grid')
+    fireEvent.click(screen.getByRole('button', { name: 'Фильтры' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Фильтры' })
+    const category = (name: string) =>
+      within(screen.getByRole('dialog', { name: 'Фильтры' })).getByRole('checkbox', { name }) as HTMLInputElement
+
+    // Step 1: GPUs are selected; the dependent request answers with a narrower
+    // category list and narrower colors.
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Видеокарты' }))
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Белый' })).toBeNull())
+
+    // Step 2: the CPU category is still offered and selectable.
+    expect(category('Процессоры').checked).toBe(false)
+    expect(category('Процессоры').disabled).toBe(false)
+
+    // Step 3: both categories selected and applied.
+    fireEvent.click(category('Процессоры'))
+    fireEvent.click(screen.getByRole('button', { name: 'Применить' }))
+    await waitFor(() => expect(requestedCategories(fetchMock)).toContain('gpu,cpu'))
+  })
+
+  it('keeps the approved empty state when only the sorting changed', async () => {
+    signIn()
+    const { fetchMock } = mockFavoritesFetch({ total: 0, items: 0 })
+    renderPage('/account/favorites?sort=price_asc')
+
+    expect(await screen.findByText('Вы ещё не добавили товары в избранное')).toBeTruthy()
+    expect(screen.getByText('Перейдите в каталог и найдите там понравившийся товар, чтобы добавить его в избранное.')).toBeTruthy()
+    // Sorting is not filtering: no «Ничего не найдено», no reset, no toolbar.
+    expect(screen.queryByText('Ничего не найдено')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Фильтры' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Сбросить' })).toBeNull()
+    const first = favoritesCalls(fetchMock)[0]
+    expect(new URL(first, 'http://localhost').searchParams.get('sort')).toBe('price_asc')
+  })
+
+  it('renders the empty-state call to action as a plain text link', async () => {
+    signIn()
+    mockFavoritesFetch({ total: 0, items: 0 })
+    renderPage()
+
+    const cta = await screen.findByRole('link', { name: 'Перейти в каталог' })
+    expect(cta.getAttribute('href')).toBe('/catalog')
+    // Inter interface text in the theme-aware link colour, underlined on hover.
+    expect(cta.className).toContain('pc-favorites-empty-text')
+    expect(cta.className).toContain('text-primary')
+    expect(cta.className).toContain('hover:underline')
+    // Not a filled primary button: no background, no button box, no icon.
+    for (const filled of ['bg-primary', 'rounded-lg', 'px-6', 'h-11', 'text-white']) {
+      expect(cta.className).not.toContain(filled)
+    }
+    expect(cta.querySelector('svg')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Перейти в каталог' })).toBeNull()
+  })
+
   it('keeps the grid when only the filter metadata fails', async () => {
     signIn()
     mockFavoritesFetch({ failFilters: true })
     renderPage()
     expect(await screen.findByTestId('favorites-grid')).toBeTruthy()
     expect((await screen.findByRole('alert')).textContent).toContain('Фильтры недоступны')
+  })
+})
+
+describe('favorites page — fullscreen errors', () => {
+  const statuses: [number, string][] = [
+    [403, 'Доступ запрещён'],
+    [404, 'Страница не найдена'],
+    [429, 'Слишком много запросов'],
+    [500, 'Внутренняя ошибка сервера'],
+    [503, 'Сервис временно недоступен'],
+  ]
+
+  it.each(statuses)('replaces the whole favorites route for %i', async (status, title) => {
+    signIn()
+    mockFavoritesFetch({ failProducts: true, productErrorStatus: status })
+    renderPage()
+
+    // The existing, unchanged error page renders its heading, its status title and
+    // its numeric code.
+    expect(await screen.findByText('Приносим извинения')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: title })).toBeTruthy()
+    expect(screen.getByText(String(status))).toBeTruthy()
+
+    // No storefront chrome around the fullscreen error.
+    expect(screen.queryByTestId('header')).toBeNull()
+    expect(screen.queryByTestId('footer')).toBeNull()
+
+    // No normal favorites UI either: no title, back button, toolbar, grid or pager.
+    expect(screen.queryByRole('heading', { level: 1, name: 'Моё избранное' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Фильтры' })).toBeNull()
+    expect(screen.queryByTestId('favorites-grid')).toBeNull()
+    expect(screen.queryByTestId('favorites-pagination')).toBeNull()
+    expect(screen.queryByTestId('favorites-grid-skeleton')).toBeNull()
+    // The only «Назад» left is the error page's own action.
+    expect(screen.getAllByRole('button', { name: 'Назад' })).toHaveLength(1)
+  })
+
+  it('leaves the other routes intact after a fullscreen error', async () => {
+    signIn()
+    mockFavoritesFetch({ failProducts: true, productErrorStatus: 500 })
+    renderPage()
+
+    await screen.findByText('Приносим извинения')
+    fireEvent.click(screen.getByRole('link', { name: 'На главную' }))
+
+    expect(await screen.findByTestId('home-page')).toBeTruthy()
+    expect(screen.queryByText('Приносим извинения')).toBeNull()
   })
 })
 

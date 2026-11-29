@@ -7,7 +7,7 @@ through the existing `test_engine` fixture.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from secrets import token_hex
 
@@ -66,7 +66,7 @@ def make_products(
             color=colors[index % len(colors)] if colors else None,
             on_sale=on_sale,
             is_active=True,
-            listed_at=date(2026, 1, 1 + index),
+            listed_at=date(2026, 1, 1) + timedelta(days=index),
         )
         db.add(product)
         products.append(product)
@@ -326,14 +326,99 @@ def test_filters_search_and_combinations(
     ).json()
     assert (empty["total"], empty["total_pages"], empty["items"]) == (0, 1, [])
 
-    # Filter metadata narrows to the same favorite set, never to the whole catalog.
+    # Filter metadata stays scoped to the same favorite set, never to the whole
+    # catalog. Dependent groups narrow, the category list never does: the drawer has
+    # to keep offering every favourited category for a multi-selection.
     narrowed = api_client.get(
         FILTERS, headers=headers, params={"categories": cpu_category}
     ).json()
     assert {item["name"] for item in narrowed["categories"]} == {
-        cpus[0].product_type.category.name
+        gpus[0].product_type.category.name,
+        cpus[0].product_type.category.name,
+    }
+    assert {item["name"] for item in narrowed["types"]} == {cpus[0].product_type.name}
+    assert {item["name"] for item in narrowed["manufacturers"]} == {
+        cpus[0].manufacturer.name
     }
     assert set(narrowed["colors"]) == {"Белый"}
+
+
+def test_category_options_stay_complete_and_selectable(
+    api_client: TestClient, registered_user: dict, test_db_session: Session
+):
+    """Selecting one favourite category never removes the other ones.
+
+    The drawer offers a multi-selection: after picking GPUs the CPU checkbox is still
+    there, applying both sends both category slugs, dependent groups keep narrowing,
+    and no category of another account or of the public catalog appears.
+    """
+    gpus = make_products(test_db_session, 1, prefix="poolgpu", colors=["Чёрный"])
+    cpus = make_products(test_db_session, 1, prefix="poolcpu", colors=["Белый"])
+    favourite(test_db_session, registered_user["id"], gpus + cpus)
+    headers = registered_user["headers"]
+    gpu_category = gpus[0].product_type.category.slug
+    cpu_category = cpus[0].product_type.category.slug
+    both_names = {
+        gpus[0].product_type.category.name,
+        cpus[0].product_type.category.name,
+    }
+
+    offered = api_client.get(FILTERS, headers=headers).json()
+    assert {item["name"] for item in offered["categories"]} == both_names
+
+    # Selecting GPUs must not hide the favourited CPU category.
+    after_gpu = api_client.get(
+        FILTERS, headers=headers, params={"categories": gpu_category}
+    ).json()
+    assert {item["name"] for item in after_gpu["categories"]} == both_names
+    assert {item["name"] for item in after_gpu["types"]} == {gpus[0].product_type.name}
+    assert set(after_gpu["colors"]) == {"Чёрный"}
+
+    # Both categories selected together stay available.
+    after_both = api_client.get(
+        FILTERS,
+        headers=headers,
+        params={"categories": f"{gpu_category},{cpu_category}"},
+    ).json()
+    assert {item["name"] for item in after_both["categories"]} == both_names
+    assert {item["name"] for item in after_both["types"]} == {
+        gpus[0].product_type.name,
+        cpus[0].product_type.name,
+    }
+
+    # Applying both categories returns the favourites of both.
+    applied = api_client.get(
+        PRODUCTS,
+        headers=headers,
+        params={"categories": f"{gpu_category},{cpu_category}"},
+    ).json()
+    assert applied["total"] == 2
+    assert {item["name"] for item in applied["items"]} == {
+        gpus[0].name,
+        cpus[0].name,
+    }
+
+    # Another account sees neither the categories nor the products.
+    other = create_account(api_client)
+    assert api_client.get(FILTERS, headers=other["headers"]).json()["categories"] == []
+    assert (
+        api_client.get(
+            FILTERS, headers=other["headers"], params={"categories": gpu_category}
+        ).json()["categories"]
+        == []
+    )
+    assert (
+        api_client.get(
+            PRODUCTS, headers=other["headers"], params={"categories": gpu_category}
+        ).json()["total"]
+        == 0
+    )
+
+    # A public catalog category the account never favourited is not offered either.
+    public_only = api_client.get(
+        FILTERS, headers=headers, params={"categories": "monitor"}
+    ).json()
+    assert {item["name"] for item in public_only["categories"]} == both_names
 
 
 def test_removing_a_favorite_updates_list_and_profile_count(

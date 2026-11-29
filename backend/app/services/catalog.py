@@ -652,9 +652,9 @@ def get_filter_options(
     return _scoped_filter_options(db, filtered, get_categories(db))
 
 
-def _favorite_categories(db: Session, filtered) -> list[CategoryOut]:
-    """Categories that occur in the filtered favorite products."""
-    ids = filtered.with_only_columns(Product.id).order_by(None).subquery()
+def _favorite_categories(db: Session, favorites) -> list[CategoryOut]:
+    """Categories that occur in the given favorites statement."""
+    ids = favorites.with_only_columns(Product.id).order_by(None).subquery()
     rows = db.scalars(
         select(Category)
         .where(
@@ -677,8 +677,13 @@ def get_favorite_filter_options(
     manufacturers=None,
     colors=None,
 ) -> FilterOptionsOut:
-    """Filter metadata limited to one account's available favorites."""
-    filtered = _apply_filters(
-        _favorites_stmt(user_id), categories, types, manufacturers, colors
-    )
-    return _scoped_filter_options(db, filtered, _favorite_categories(db, filtered))
+    """Filter metadata limited to one account's available favorites.
+
+    Categories come from the complete owner-scoped favorites set, so selecting one
+    category can never hide the other categories the account favourited: the drawer
+    has to offer a multi-selection. Types, colors and manufacturers still narrow with
+    the selected parents, exactly like the public catalog drawer.
+    """
+    owned = _favorites_stmt(user_id)
+    filtered = _apply_filters(owned, categories, types, manufacturers, colors)
+    return _scoped_filter_options(db, filtered, _favorite_categories(db, owned))
