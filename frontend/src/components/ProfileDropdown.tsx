@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useUIStore } from '../stores/uiStore'
 import { useThemeStore } from '../stores/themeStore'
 import { useAccountStore, reloadAfterAuthChange } from '../stores/accountStore'
-import { FiUser, FiBox, FiFileText, FiGrid, FiLogOut } from 'react-icons/fi'
+import { FiUser, FiBox, FiFileText, FiGrid, FiLogOut, FiHeart } from 'react-icons/fi'
 import { HiMiniMoon, HiMiniSun } from 'react-icons/hi2'
 import { Link } from 'react-router'
 import { useState } from 'react'
@@ -50,6 +50,10 @@ export function ProfileDropdown({ user, onLogout, adminLink = false }: ProfileDr
         to="/builds" onClick={closeProfile}
         className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-text-primary hover:bg-surface-3 hover:text-primary transition-colors"
       ><FiBox className="w-5 h-5 text-text-muted" /><span>{t('saved_builds.title')}</span></Link>
+      <Link
+        to="/account/favorites" onClick={closeProfile}
+        className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-text-primary hover:bg-surface-3 hover:text-primary transition-colors"
+      ><FiHeart className="w-5 h-5 text-text-muted" /><span>{t('account.favorites')}</span></Link>
       {MENU_ITEMS.slice(1).map((item) => (
         <Link
           key={item.labelKey} to={item.to} onClick={closeProfile}

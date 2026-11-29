@@ -3,6 +3,7 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { ProfileDropdown } from './ProfileDropdown'
 import { useThemeStore } from '../stores/themeStore'
+import { useUIStore } from '../stores/uiStore'
 
 /** The reload helper is the observable success boundary of a completed logout. */
 const reloadAfterAuthChange = vi.hoisted(() => vi.fn())
@@ -16,6 +17,7 @@ vi.mock('react-icons/fi', () => ({
   FiUser: () => <div data-testid="fi-user" />,
   FiBox: () => <div data-testid="fi-box" />,
   FiFileText: () => <div data-testid="fi-file" />,
+  FiHeart: () => <div data-testid="fi-heart" />,
   FiLogOut: () => <div data-testid="fi-logout" />,
 }))
 
@@ -79,7 +81,29 @@ describe('ProfileDropdown component', () => {
       </MemoryRouter>
     )
     const targets = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
-    expect(targets).toEqual(['/account', '/builds', '/account/orders'])
+    expect(targets).toEqual(['/account', '/builds', '/account/favorites', '/account/orders'])
+  })
+
+  it('shows the favorites entry with its own icon and label', () => {
+    render(
+      <MemoryRouter>
+        <ProfileDropdown user={mockUser} />
+      </MemoryRouter>
+    )
+    const link = screen.getByRole('link', { name: 'Избранное' })
+    expect(link.getAttribute('href')).toBe('/account/favorites')
+    expect(link.querySelector('[data-testid="fi-heart"]')).toBeTruthy()
+  })
+
+  it('closes the profile menu through closeProfile when favorites is chosen', () => {
+    useUIStore.setState({ profileOpen: true })
+    render(
+      <MemoryRouter>
+        <ProfileDropdown user={mockUser} />
+      </MemoryRouter>
+    )
+    fireEvent.click(screen.getByRole('link', { name: 'Избранное' }))
+    expect(useUIStore.getState().profileOpen).toBe(false)
   })
 
   it('renders dark theme toggle', () => {

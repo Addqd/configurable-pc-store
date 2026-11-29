@@ -83,6 +83,8 @@ import type {
   CartAddProductRequest,
   CartUpdateQuantityRequest,
   GetComparisonTimelineApiV1AdminStatsTimelineGetParams,
+  GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams,
+  GetFavoriteProductsApiV1FavoritesProductsGetParams,
   GetFilterOptionsApiV1ProductsFiltersGetParams,
   GetOverviewApiV1AdminStatsOverviewGetParams,
   GetProductReviewsApiV1ProductsProductIdReviewsGetParams,
@@ -3938,6 +3940,270 @@ export const useRemoveFavoriteApiV1FavoritesProductIdDelete = <TError = HTTPVali
       > => {
       return useMutation(getRemoveFavoriteApiV1FavoritesProductIdDeleteMutationOptions(options), queryClient);
     }
+
+export const getGetFavoriteProductsApiV1FavoritesProductsGetUrl = (params?: GetFavoriteProductsApiV1FavoritesProductsGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/favorites/products?${stringifiedParams}` : `/api/v1/favorites/products`
+}
+
+/**
+ * Complete catalog products the authenticated account favorited.
+ *
+ * The account comes from the bearer token only; no request parameter can select
+ * another account's favorites. The literal path is declared before
+ * `/favorites/{product_id}` so `products` is never parsed as a product id.
+ * @summary Get Favorite Products
+ */
+export const getFavoriteProductsApiV1FavoritesProductsGet = async (params?: GetFavoriteProductsApiV1FavoritesProductsGetParams, options?: Parameters<typeof apiFetch>[1]): Promise<PaginatedProductsOut> => {
+
+  return apiFetch<PaginatedProductsOut>(getGetFavoriteProductsApiV1FavoritesProductsGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: PaginatedProductsOut
+  }
+);}
+
+
+
+
+
+export const getGetFavoriteProductsApiV1FavoritesProductsGetQueryKey = (params?: GetFavoriteProductsApiV1FavoritesProductsGetParams,) => {
+    return [
+    `/api/v1/favorites/products`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetFavoriteProductsApiV1FavoritesProductsGetQueryOptions = <TData = Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError = HTTPValidationError>(params?: GetFavoriteProductsApiV1FavoritesProductsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetFavoriteProductsApiV1FavoritesProductsGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>> = ({ signal }) => getFavoriteProductsApiV1FavoritesProductsGet(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetFavoriteProductsApiV1FavoritesProductsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>>
+export type GetFavoriteProductsApiV1FavoritesProductsGetQueryError = HTTPValidationError
+
+
+/**
+ * Complete catalog products the authenticated account favorited.
+ *
+ * The account comes from the bearer token only; no request parameter can select
+ * another account's favorites. The literal path is declared before
+ * `/favorites/{product_id}` so `products` is never parsed as a product id.
+ * @summary Get Favorite Products
+ */
+export function useGetFavoriteProductsApiV1FavoritesProductsGet<TData = Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError = HTTPValidationError>(
+ params: undefined |  GetFavoriteProductsApiV1FavoritesProductsGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Complete catalog products the authenticated account favorited.
+ *
+ * The account comes from the bearer token only; no request parameter can select
+ * another account's favorites. The literal path is declared before
+ * `/favorites/{product_id}` so `products` is never parsed as a product id.
+ * @summary Get Favorite Products
+ */
+export function useGetFavoriteProductsApiV1FavoritesProductsGet<TData = Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError = HTTPValidationError>(
+ params?: GetFavoriteProductsApiV1FavoritesProductsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Complete catalog products the authenticated account favorited.
+ *
+ * The account comes from the bearer token only; no request parameter can select
+ * another account's favorites. The literal path is declared before
+ * `/favorites/{product_id}` so `products` is never parsed as a product id.
+ * @summary Get Favorite Products
+ */
+export function useGetFavoriteProductsApiV1FavoritesProductsGet<TData = Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError = HTTPValidationError>(
+ params?: GetFavoriteProductsApiV1FavoritesProductsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Complete catalog products the authenticated account favorited.
+ *
+ * The account comes from the bearer token only; no request parameter can select
+ * another account's favorites. The literal path is declared before
+ * `/favorites/{product_id}` so `products` is never parsed as a product id.
+ * @summary Get Favorite Products
+ */
+export function useGetFavoriteProductsApiV1FavoritesProductsGet<TData = Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError = HTTPValidationError>(
+ params?: GetFavoriteProductsApiV1FavoritesProductsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteProductsApiV1FavoritesProductsGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetFavoriteProductsApiV1FavoritesProductsGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetFavoriteFilterOptionsApiV1FavoritesFiltersGetUrl = (params?: GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/favorites/filters?${stringifiedParams}` : `/api/v1/favorites/filters`
+}
+
+/**
+ * Filter options that actually occur in the caller's favorites.
+ * @summary Get Favorite Filter Options
+ */
+export const getFavoriteFilterOptionsApiV1FavoritesFiltersGet = async (params?: GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams, options?: Parameters<typeof apiFetch>[1]): Promise<FilterOptionsOut> => {
+
+  return apiFetch<FilterOptionsOut>(getGetFavoriteFilterOptionsApiV1FavoritesFiltersGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: FilterOptionsOut
+  }
+);}
+
+
+
+
+
+export const getGetFavoriteFilterOptionsApiV1FavoritesFiltersGetQueryKey = (params?: GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams,) => {
+    return [
+    `/api/v1/favorites/filters`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetFavoriteFilterOptionsApiV1FavoritesFiltersGetQueryOptions = <TData = Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError = HTTPValidationError>(params?: GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetFavoriteFilterOptionsApiV1FavoritesFiltersGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>> = ({ signal }) => getFavoriteFilterOptionsApiV1FavoritesFiltersGet(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetFavoriteFilterOptionsApiV1FavoritesFiltersGetQueryResult = NonNullable<Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>>
+export type GetFavoriteFilterOptionsApiV1FavoritesFiltersGetQueryError = HTTPValidationError
+
+
+/**
+ * Filter options that actually occur in the caller's favorites.
+ * @summary Get Favorite Filter Options
+ */
+export function useGetFavoriteFilterOptionsApiV1FavoritesFiltersGet<TData = Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError = HTTPValidationError>(
+ params: undefined |  GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>,
+          TError,
+          Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Filter options that actually occur in the caller's favorites.
+ * @summary Get Favorite Filter Options
+ */
+export function useGetFavoriteFilterOptionsApiV1FavoritesFiltersGet<TData = Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError = HTTPValidationError>(
+ params?: GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>,
+          TError,
+          Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Filter options that actually occur in the caller's favorites.
+ * @summary Get Favorite Filter Options
+ */
+export function useGetFavoriteFilterOptionsApiV1FavoritesFiltersGet<TData = Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError = HTTPValidationError>(
+ params?: GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Filter options that actually occur in the caller's favorites.
+ * @summary Get Favorite Filter Options
+ */
+export function useGetFavoriteFilterOptionsApiV1FavoritesFiltersGet<TData = Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError = HTTPValidationError>(
+ params?: GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFavoriteFilterOptionsApiV1FavoritesFiltersGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetFavoriteFilterOptionsApiV1FavoritesFiltersGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getIsFavoritedApiV1FavoritesProductIdIsFavoritedGetUrl = (productId: number,) => {
 

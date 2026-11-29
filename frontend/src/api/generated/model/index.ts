@@ -78,6 +78,8 @@ export * from './favoriteListOut.zod';
 export * from './favoriteOut.zod';
 export * from './filterOptionsOut.zod';
 export * from './getComparisonTimelineApiV1AdminStatsTimelineGetParams.zod';
+export * from './getFavoriteFilterOptionsApiV1FavoritesFiltersGetParams.zod';
+export * from './getFavoriteProductsApiV1FavoritesProductsGetParams.zod';
 export * from './getFilterOptionsApiV1ProductsFiltersGetParams.zod';
 export * from './getOverviewApiV1AdminStatsOverviewGetParams.zod';
 export * from './getProductImagesApiV1ProductsProductIdImagesGet200.zod';

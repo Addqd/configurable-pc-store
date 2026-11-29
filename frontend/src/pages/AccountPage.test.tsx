@@ -1,5 +1,5 @@
 import { render } from '../test-utils'
-import { act, cleanup, fireEvent, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
 import { AccountPage } from './AccountPage'
@@ -41,6 +41,54 @@ describe('account page session isolation', () => {
     expect((screen.getByLabelText('Текущий пароль') as HTMLInputElement).value).toBe('')
     expect(screen.queryByRole('button', { name: 'Да, удалить' })).toBeNull()
     expect(screen.queryByDisplayValue('Unsaved secret name')).toBeNull()
+  })
+})
+
+describe('account page statistics cards', () => {
+  const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
+
+  const renderWithServer = (stats: Record<string, number> | null) => {
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/v1/profile')) {
+        return stats ? json({ ...account, ...stats }) : json({ detail: 'boom' }, 500)
+      }
+      if (url.includes('/api/v1/cart/orders')) return json([])
+      if (url.includes('/api/v1/cart')) return json({ id: 1, items: [], item_count: 0 })
+      return json({ detail: 'Not found' }, 404)
+    })
+    vi.stubGlobal('fetch', mock)
+    act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
+    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    return mock
+  }
+
+  it('orders the statistics as Favorites, Purchases, Reviews', async () => {
+    renderWithServer({ order_count: 4, review_count: 6, favorite_count: 51 })
+    const favorites = await screen.findByRole('link', { name: /Избранное/ })
+    const purchases = screen.getByRole('link', { name: /Покупок/ })
+    const reviews = screen.getByText('Отзывов')
+    expect(favorites.getAttribute('href')).toBe('/account/favorites')
+    expect(purchases.getAttribute('href')).toBe('/account/orders')
+    // Reviews stays a plain card: not a navigation target in this task.
+    expect(reviews.closest('a')).toBeNull()
+    expect(favorites.compareDocumentPosition(purchases) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(purchases.compareDocumentPosition(reviews) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows the favorites count served by the backend profile endpoint', async () => {
+    const mock = renderWithServer({ order_count: 4, review_count: 6, favorite_count: 51 })
+    const favorites = await screen.findByRole('link', { name: /Избранное/ })
+    await waitFor(() => expect(favorites.textContent).toContain('51'))
+    expect(mock.mock.calls.some(([url]) => String(url).includes('/api/v1/profile'))).toBe(true)
+  })
+
+  it('does not invent a favorites count when the profile request fails', async () => {
+    renderWithServer(null)
+    const favorites = await screen.findByRole('link', { name: /Избранное/ })
+    await waitFor(() => expect(favorites.textContent).toContain('—'))
+    expect(favorites.textContent).not.toMatch(/\d/)
   })
 })
 

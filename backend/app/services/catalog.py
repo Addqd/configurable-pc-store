@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import case, func, literal, or_, select, text
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.models import Category, Manufacturer, Product, ProductType, Review
+from app.models import Category, Favorite, Manufacturer, Product, ProductType, Review
 from app.schemas.catalog import (
     CategoryOut,
     CharacteristicValueOut,
@@ -283,8 +283,23 @@ def _sorted(stmt, sort: str, relevance=None):
     return stmt.order_by(Product.id.desc())
 
 
-def list_products(
+def _favorites_stmt(user_id: int):
+    """Active catalog products one account favourited.
+
+    Ownership is part of the SQL statement itself: the caller's id comes from the
+    authenticated dependency and never from a request parameter, so a joined
+    `favorites` row can only belong to that account.
+    """
+    return (
+        _base_stmt()
+        .join(Favorite, Favorite.product_id == Product.id)
+        .where(Favorite.user_id == user_id)
+    )
+
+
+def _paginated_products(
     db: Session,
+    stmt,
     page: int = 1,
     page_size: int = 49,
     categories: Sequence[str] | None = None,
@@ -295,9 +310,13 @@ def list_products(
     sort: str = "newest",
     q: str | None = None,
 ) -> PaginatedProductsOut:
-    stmt = _apply_filters(
-        _base_stmt(), categories, types, manufacturers, colors, sale_only
-    )
+    """Filter, sort, count and slice one product statement.
+
+    Shared by the public catalog and the private favorites catalog, so both apply
+    the same filters, the same deterministic ordering and the same count-before-
+    pagination rule. The only difference is the statement they are given.
+    """
+    stmt = _apply_filters(stmt, categories, types, manufacturers, colors, sale_only)
     relevance = None
     if q and q.strip():
         predicate, relevance = _search_expressions(q.strip())
@@ -342,6 +361,67 @@ def list_products(
         page=page,
         page_size=page_size,
         total_pages=max(1, (total + page_size - 1) // page_size),
+    )
+
+
+def list_products(
+    db: Session,
+    page: int = 1,
+    page_size: int = 49,
+    categories: Sequence[str] | None = None,
+    types: Sequence[str] | None = None,
+    manufacturers: Sequence[str] | None = None,
+    colors: Sequence[str] | None = None,
+    sale_only: bool = False,
+    sort: str = "newest",
+    q: str | None = None,
+) -> PaginatedProductsOut:
+    return _paginated_products(
+        db,
+        _base_stmt(),
+        page,
+        page_size,
+        categories,
+        types,
+        manufacturers,
+        colors,
+        sale_only,
+        sort,
+        q,
+    )
+
+
+def list_favorite_products(
+    db: Session,
+    user_id: int,
+    page: int = 1,
+    page_size: int = 49,
+    categories: Sequence[str] | None = None,
+    types: Sequence[str] | None = None,
+    manufacturers: Sequence[str] | None = None,
+    colors: Sequence[str] | None = None,
+    sale_only: bool = False,
+    sort: str = "newest",
+    q: str | None = None,
+) -> PaginatedProductsOut:
+    """One account's favorites as complete catalog products.
+
+    Only active products, because the shared base statement already requires
+    `is_active`. Ordering and pagination are identical to the public catalog, so a
+    favorite never moves between pages between two requests.
+    """
+    return _paginated_products(
+        db,
+        _favorites_stmt(user_id),
+        page,
+        page_size,
+        categories,
+        types,
+        manufacturers,
+        colors,
+        sale_only,
+        sort,
+        q,
     )
 
 
@@ -513,10 +593,15 @@ def get_manufacturers(db: Session) -> list[ManufacturerOut]:
     ]
 
 
-def get_filter_options(
-    db: Session, categories=None, types=None, manufacturers=None, colors=None
+def _scoped_filter_options(
+    db: Session, filtered, categories: list[CategoryOut]
 ) -> FilterOptionsOut:
-    filtered = _apply_filters(_base_stmt(), categories, types, manufacturers, colors)
+    """Types, colors and manufacturers that actually occur in `filtered`.
+
+    `categories` is passed in because the public catalog lists every category,
+    while the private favorites drawer lists only the categories that occur in that
+    account's favorites.
+    """
     ids = filtered.with_only_columns(Product.id).order_by(None).subquery()
     available_colors = list(
         db.scalars(
@@ -553,8 +638,47 @@ def get_filter_options(
         ).all()
     )
     return FilterOptionsOut(
-        categories=get_categories(db),
+        categories=categories,
         types=[_serialize_type(t) for t in available_types],
         colors=[c for c in available_colors if c],
         manufacturers=[_serialize_manufacturer(m) for m in available_manufacturers],
     )
+
+
+def get_filter_options(
+    db: Session, categories=None, types=None, manufacturers=None, colors=None
+) -> FilterOptionsOut:
+    filtered = _apply_filters(_base_stmt(), categories, types, manufacturers, colors)
+    return _scoped_filter_options(db, filtered, get_categories(db))
+
+
+def _favorite_categories(db: Session, filtered) -> list[CategoryOut]:
+    """Categories that occur in the filtered favorite products."""
+    ids = filtered.with_only_columns(Product.id).order_by(None).subquery()
+    rows = db.scalars(
+        select(Category)
+        .where(
+            Category.id.in_(
+                select(ProductType.category_id)
+                .join(Product, Product.product_type_id == ProductType.id)
+                .where(Product.id.in_(select(ids.c.id)))
+            )
+        )
+        .order_by(Category.sort_order, Category.id)
+    ).all()
+    return [_serialize_category(category) for category in rows]
+
+
+def get_favorite_filter_options(
+    db: Session,
+    user_id: int,
+    categories=None,
+    types=None,
+    manufacturers=None,
+    colors=None,
+) -> FilterOptionsOut:
+    """Filter metadata limited to one account's available favorites."""
+    filtered = _apply_filters(
+        _favorites_stmt(user_id), categories, types, manufacturers, colors
+    )
+    return _scoped_filter_options(db, filtered, _favorite_categories(db, filtered))
