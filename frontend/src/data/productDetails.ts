@@ -9,6 +9,13 @@ export interface Review {
   date: string
   rating: number
   text: string
+  /**
+   * The store's public answer to this review, when one exists.
+   *
+   * The public review endpoint exposes the reply text only — there is no reply
+   * author or timestamp — so the block shows the text and nothing invented.
+   */
+  storeReply?: string | null
 }
 
 export interface DetailedSpec {

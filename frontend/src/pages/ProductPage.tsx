@@ -36,6 +36,7 @@ import {
 const asReview = (item: ReviewResponse): Review => ({
   id: item.id, author: item.reviewer_name, authorId: String(item.user_id),
   date: item.created_at, rating: item.rating, text: item.body,
+  storeReply: item.store_reply,
 })
 
 export function ProductPage() {

@@ -97,7 +97,22 @@ export function Header() {
           <FiMenu className="w-5 h-5" />
         </button>
         <Link to="/" className="shrink-0 flex items-center gap-2" onClick={() => { closeNav(); closeProfile() }}>
-          <img src={isDark ? darkLogo : lightLogo} alt="PC Builder" className="h-9 w-auto" />
+          {/* The two approved PNGs carry different transparent padding and artwork
+              proportions, so equal image heights cannot align their visible pixels.
+              A fixed 108x36 box plus a dark-only translate/scale correction from the
+              measured alpha bounds aligns the visible artwork of both themes. */}
+          <span className="relative block h-9 w-[108px] shrink-0 overflow-hidden">
+            <img
+              src={isDark ? darkLogo : lightLogo}
+              alt="PC Builder"
+              className="absolute left-0 top-0 h-9 w-auto max-w-none"
+              style={isDark ? {
+                transformOrigin: 'left center',
+                transform:
+                  'translate(1.931979px, -0.930461px) scale(1.10782941)',
+              } : undefined}
+            />
+          </span>
         </Link>
         <div className="flex-1 relative min-w-0">
           <div className="relative">
