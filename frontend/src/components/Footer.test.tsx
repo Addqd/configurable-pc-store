@@ -270,7 +270,20 @@ describe('Footer component', () => {
     const logo = footerLogo()
     expect(logo.getAttribute('src')).toBe('mock-logo-light.png')
     expect(logo.getAttribute('alt')).toBe('PC Builder')
-    expect(logo.className).toBe('h-8 w-auto')
+    expect(logo.className).toBe('absolute left-0 top-0 h-8 w-auto max-w-none')
+    // The light PNG needs no correction at all.
+    expect(logo.style.transform).toBe('')
+    expect(logo.style.transformOrigin).toBe('')
+  })
+
+  it('gives the footer logo a fixed 96x32 box that clips only its transparent padding', () => {
+    renderFooter()
+    const box = footerLogo().parentElement as HTMLElement
+    expect(box.tagName).toBe('DIV')
+    expect(box.className).toContain('h-8')
+    expect(box.className).toContain('w-24')
+    expect(box.className).toContain('overflow-hidden')
+    expect(box.className).toContain('relative')
   })
 
   it('renders the dark logo in dark theme', () => {
@@ -279,16 +292,27 @@ describe('Footer component', () => {
     expect(footerLogo().getAttribute('src')).toBe('mock-logo-dark.png')
   })
 
+  it('applies the measured dark-only correction for the dark logo', () => {
+    useThemeStore.setState({ isDark: true })
+    renderFooter()
+    // Footer constants differ from the header ones: the box is 32 px tall.
+    expect(footerLogo().style.transform).toBe('translate(1.717315px, -0.827076px) scale(1.10782941)')
+    expect(footerLogo().style.transformOrigin).toBe('left center')
+  })
+
   it('swaps the logo as soon as the theme store changes, without remounting', () => {
     renderFooter()
     const before = footerLogo()
     expect(before.getAttribute('src')).toBe('mock-logo-light.png')
+    expect(before.style.transform).toBe('')
     act(() => { useThemeStore.getState().toggle() })
     expect(footerLogo().getAttribute('src')).toBe('mock-logo-dark.png')
     // Same DOM node: the footer logo is updated in place, not re-rendered from scratch.
     expect(footerLogo()).toBe(before)
+    expect(footerLogo().style.transform).toBe('translate(1.717315px, -0.827076px) scale(1.10782941)')
     act(() => { useThemeStore.getState().toggle() })
     expect(footerLogo().getAttribute('src')).toBe('mock-logo-light.png')
+    expect(footerLogo().style.transform).toBe('')
   })
 })
 

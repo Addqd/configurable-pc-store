@@ -6,9 +6,21 @@ export interface Review {
   author: string
   /** Stable ID for a signed-in demo review. Historical and guest reviews omit it. */
   authorId?: string
+  /**
+   * ISO timestamp the public API reports for this review (`displayed_at`, with
+   * `created_at` as fallback). Kept raw here; the interface formats it in
+   * Moscow time through `localeDateTime` and never prints it verbatim.
+   */
   date: string
   rating: number
   text: string
+  /**
+   * The store's public answer to this review, when one exists.
+   *
+   * The public review endpoint exposes the reply text only — there is no reply
+   * author or timestamp — so the block shows the text and nothing invented.
+   */
+  storeReply?: string | null
 }
 
 export interface DetailedSpec {

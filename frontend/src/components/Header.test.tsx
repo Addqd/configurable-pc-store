@@ -97,7 +97,20 @@ describe('Header', () => {
     renderHeader()
     expect(logoImage().getAttribute('src')).toBe('mock-logo-light.png')
     expect(logoImage().getAttribute('alt')).toBe('PC Builder')
-    expect(logoImage().className).toBe('h-9 w-auto')
+    expect(logoImage().className).toBe('absolute left-0 top-0 h-9 w-auto max-w-none')
+    // The light PNG needs no correction at all.
+    expect(logoImage().style.transform).toBe('')
+    expect(logoImage().style.transformOrigin).toBe('')
+  })
+
+  it('gives the logo a fixed 108x36 box that clips only its transparent padding', () => {
+    renderHeader()
+    const box = logoImage().parentElement as HTMLElement
+    expect(box.tagName).toBe('SPAN')
+    expect(box.className).toContain('h-9')
+    expect(box.className).toContain('w-[108px]')
+    expect(box.className).toContain('overflow-hidden')
+    expect(box.className).toContain('relative')
   })
 
   it('renders the dark logo in dark theme', () => {
@@ -106,17 +119,31 @@ describe('Header', () => {
     expect(logoImage().getAttribute('src')).toBe('mock-logo-dark.png')
   })
 
+  it('applies the measured dark-only correction for the dark logo', () => {
+    useThemeStore.setState({ isDark: true })
+    renderHeader()
+    // The two PNGs carry different transparent padding, so the dark artwork is
+    // scaled and shifted to land on the light artwork's visible pixels.
+    expect(logoImage().style.transform).toBe('translate(1.931979px, -0.930461px) scale(1.10782941)')
+    expect(logoImage().style.transformOrigin).toBe('left center')
+    expect(logoImage().className).toBe('absolute left-0 top-0 h-9 w-auto max-w-none')
+  })
+
   it('swaps the logo as soon as the theme store changes, without remounting', () => {
     renderHeader()
     const before = logoImage()
     expect(before.getAttribute('src')).toBe('mock-logo-light.png')
+    expect(before.style.transform).toBe('')
     act(() => { useThemeStore.getState().toggle() })
     expect(useThemeStore.getState().isDark).toBe(true)
     expect(logoImage().getAttribute('src')).toBe('mock-logo-dark.png')
     // Same DOM node: the header is updated in place, not re-rendered from scratch.
     expect(logoImage()).toBe(before)
+    expect(logoImage().style.transform).toBe('translate(1.931979px, -0.930461px) scale(1.10782941)')
     act(() => { useThemeStore.getState().toggle() })
     expect(logoImage().getAttribute('src')).toBe('mock-logo-light.png')
+    // The correction belongs to the dark artwork only; it is removed again.
+    expect(logoImage().style.transform).toBe('')
   })
 
   it('keeps the logo linked to the home page', () => {

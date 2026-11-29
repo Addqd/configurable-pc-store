@@ -17,7 +17,12 @@ interface ReviewRow {
   id: number
   reviewer_name: string
   rating: number
-  displayed_at: string
+  /** `null` models a review the API has no public date for. */
+  displayed_at: string | null
+  /** Stored creation time, reported by the API separately from `displayed_at`. */
+  created_at?: string
+  /** The public API's reply field; absent means the store has not answered. */
+  store_reply?: string | null
 }
 
 /** Reviews as the API returns them, newest first unless a test reorders them. */
@@ -30,8 +35,8 @@ const reviewRows = (count: number): ReviewRow[] => Array.from({ length: count },
 }))
 const apiReview = (row: ReviewRow) => ({
   ...row, product_id: PRODUCT_ID, user_id: 100 + row.id, source: 'user',
-  author_name: null, body: `Текст отзыва ${row.id}`, is_published: true, store_reply: null,
-  created_at: row.displayed_at, updated_at: row.displayed_at,
+  author_name: null, body: `Текст отзыва ${row.id}`, is_published: true, store_reply: row.store_reply ?? null,
+  created_at: row.created_at ?? row.displayed_at, updated_at: row.displayed_at,
 })
 
 interface ReviewsServer {
@@ -51,9 +56,10 @@ function stubReviews(server: ReviewsServer) {
   const catalogFetch = vi.mocked(fetch)
   const responseFor = (page: number, pageSize: number, sort: string) => {
     const ordered = [...server.rows]
-    if (sort === 'newest') ordered.sort((a, b) => b.displayed_at.localeCompare(a.displayed_at) || b.id - a.id)
-    if (sort === 'oldest') ordered.sort((a, b) => a.displayed_at.localeCompare(b.displayed_at) || a.id - b.id)
-    if (sort === 'rating') ordered.sort((a, b) => b.rating - a.rating || b.displayed_at.localeCompare(a.displayed_at) || b.id - a.id)
+    const at = (row: ReviewRow) => row.displayed_at ?? ''
+    if (sort === 'newest') ordered.sort((a, b) => at(b).localeCompare(at(a)) || b.id - a.id)
+    if (sort === 'oldest') ordered.sort((a, b) => at(a).localeCompare(at(b)) || a.id - b.id)
+    if (sort === 'rating') ordered.sort((a, b) => b.rating - a.rating || at(b).localeCompare(at(a)) || b.id - a.id)
     const totalPages = Math.max(1, Math.ceil(ordered.length / pageSize))
     return new Response(JSON.stringify({
       items: ordered.slice((page - 1) * pageSize, page * pageSize).map(apiReview),
@@ -115,6 +121,64 @@ beforeEach(() => {
   useUIStore.setState({ authModalOpen: false })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+describe('public store replies', () => {
+  it('renders the reply the public review API returns, under its own review', async () => {
+    const rows = reviewRows(2)
+    rows[0].store_reply = 'Спасибо за отзыв! Рады, что всё подошло.'
+    stubReviews({ rows, requests: [] })
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(2))
+    const articles = reviewsSection().getAllByRole('article')
+
+    // `store_reply` from the API is the reply that is shown, and only on its review.
+    expect(articles[0].textContent).toContain('Ответ магазина')
+    expect(articles[0].textContent).toContain('Спасибо за отзыв! Рады, что всё подошло.')
+    expect(articles[1].textContent).not.toContain('Ответ магазина')
+  })
+
+  it('renders no reply block for a null or whitespace-only API reply', async () => {
+    const rows = reviewRows(2)
+    rows[0].store_reply = null
+    rows[1].store_reply = '   '
+    stubReviews({ rows, requests: [] })
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(2))
+    expect(reviewsSection().queryByText('Ответ магазина')).toBeNull()
+    expect(reviewsSection().getAllByRole('article').every(article => article.querySelector('.border-l-2') === null)).toBe(true)
+  })
+})
+
+describe('public review dates', () => {
+  it('shows displayed_at in Moscow time instead of the stored created_at', async () => {
+    const rows = reviewRows(1)
+    rows[0].displayed_at = '2026-10-12T10:00:00Z'
+    // The stored creation time is deliberately different: the API's public date wins.
+    rows[0].created_at = '2025-03-04T06:00:00Z'
+    stubReviews({ rows, requests: [] })
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toHaveLength(1))
+    const article = reviewsSection().getAllByRole('article')[0]
+    // 10:00 UTC is 13:00 in Moscow; seconds and the ISO form never appear.
+    expect(article.textContent).toContain('12.10.2026, 13:00')
+    expect(article.textContent).not.toContain('2025-03-04')
+    expect(article.textContent).not.toContain('04.03.2025')
+    expect(article.textContent).not.toContain('10:00:00')
+  })
+
+  it('falls back to created_at only when displayed_at is absent', async () => {
+    const row = reviewRows(1)[0]
+    stubReviews({ rows: [{ ...row, displayed_at: null, created_at: '2026-05-06T07:00:00Z', reviewer_name: 'Клиент без даты' }], requests: [] })
+    setup()
+
+    await waitFor(() => expect(revealedNames()).toEqual(['Клиент без даты']))
+    // 07:00 UTC is 10:00 in Moscow.
+    expect(reviewsSection().getAllByRole('article')[0].textContent).toContain('06.05.2026, 10:00')
+  })
+})
 
 describe('server-paginated product reviews', () => {
   it('requests only the first page of five reviews and hides the control when they are all', async () => {
@@ -369,8 +433,7 @@ describe('server-paginated product reviews', () => {
     expect(requests.map(params => params.get('page'))).toEqual(['1', '2'])
   })
 
-  it('keeps a cached page visible while the same reviews refetch in the background', async () => {
-    const client = createTestQueryClient()
+  it('keeps a cached page visible while the same reviews refetch in the background', async () => {    const client = createTestQueryClient()
     stubReviews({ rows: reviewRows(6), requests: [] })
     render(
       <MemoryRouter initialEntries={[`/products/${PRODUCT_SLUG}`]}>

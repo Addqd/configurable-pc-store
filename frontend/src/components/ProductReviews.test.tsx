@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { render } from '../test-utils'
+import { i18n } from '../i18n'
 import { ProductReviews } from './ProductReviews'
 import type { Review } from '../data/productDetails'
 
@@ -92,5 +93,199 @@ describe('ProductReviews reveal control', () => {
     // A failed request never claims the product has no reviews.
     expect(screen.queryByText('Отзывов пока нет. Вы можете оставить первый.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy()
+  })
+})
+
+const repliedReview = (id: number, storeReply: string | null | undefined): Review => ({
+  ...review(id), storeReply,
+})
+
+/** The store-reply block of one article, found by its own label. */
+const replyBlockOf = (article: HTMLElement) => article.querySelector('.border-l-2')
+
+describe('ProductReviews store replies', () => {
+  it('renders the reply under its own review only', () => {
+    render(
+      <ProductReviews
+        {...base}
+        reviews={[repliedReview(1, 'Спасибо за отзыв!'), review(2), repliedReview(3, 'Отвечаем по существу.')]}
+      />,
+    )
+
+    const articles = screen.getAllByRole('article')
+    expect(articles).toHaveLength(3)
+
+    const first = replyBlockOf(articles[0])
+    expect(first).toBeTruthy()
+    expect(first?.textContent).toContain('Ответ магазина')
+    expect(first?.textContent).toContain('Спасибо за отзыв!')
+
+    // A review without a reply gets no block, no border and no empty label.
+    expect(replyBlockOf(articles[1])).toBeNull()
+    expect(articles[1].textContent).not.toContain('Ответ магазина')
+
+    expect(replyBlockOf(articles[2])?.textContent).toContain('Отвечаем по существу.')
+  })
+
+  it('styles the reply as a compact note with a thin accent border, not a card', () => {
+    render(<ProductReviews {...base} reviews={[repliedReview(1, 'Спасибо за отзыв!')]} />)
+
+    const block = replyBlockOf(screen.getAllByRole('article')[0]) as HTMLElement
+    expect(block.className).toContain('border-l-2')
+    expect(block.className).toContain('border-primary')
+    expect(block.className).toContain('pl-3')
+    // No card chrome: the reply is marked by its border, not a surface of its own.
+    expect(block.className).not.toContain('bg-surface')
+    expect(block.className).not.toContain('rounded-2xl')
+    expect(block.className).not.toContain('border-border')
+  })
+
+  it('marks the reply with the approved decorative cube asset instead of an icon font glyph', () => {
+    render(<ProductReviews {...base} reviews={[repliedReview(1, 'Спасибо за отзыв!')]} />)
+
+    const block = replyBlockOf(screen.getAllByRole('article')[0]) as HTMLElement
+    const icon = block.querySelector('img') as HTMLImageElement
+    expect(icon).toBeTruthy()
+    // The approved project asset, not a generic icon component.
+    expect(icon.getAttribute('src')).toContain('cube')
+    // Decorative: it carries no information the label does not already state.
+    expect(icon.getAttribute('alt')).toBe('')
+    expect(icon.getAttribute('aria-hidden')).toBe('true')
+    expect(icon.className).toContain('object-contain')
+    expect(icon.className).toContain('shrink-0')
+    expect(block.querySelector('svg')).toBeNull()
+  })
+
+  it('never puts a layout-changing margin on the measured reply paragraph', () => {
+    render(<ProductReviews {...base} reviews={[repliedReview(1, 'Спасибо за отзыв!')]} />)
+
+    const block = replyBlockOf(screen.getAllByRole('article')[0]) as HTMLElement
+    const replyParagraph = Array.from(block.querySelectorAll('p'))
+      .find(node => node.textContent === 'Спасибо за отзыв!') as HTMLElement
+    expect(replyParagraph).toBeTruthy()
+    // The paragraph is measured for the blur; a top margin would shift the text
+    // away from the overlay that is positioned from the same origin.
+    expect(replyParagraph.className).not.toMatch(/(^|\s)m[trblxy]?-/)
+    expect(replyParagraph.className).not.toContain('mt-1')
+    // The gap under the label is owned by the wrapper around the expandable body.
+    const wrapper = replyParagraph.parentElement?.parentElement?.parentElement as HTMLElement
+    expect(wrapper.className).toContain('mt-1')
+  })
+
+  it('shows the review date formatted in Moscow time, never the raw timestamp', () => {
+    render(<ProductReviews {...base} reviews={[{ ...review(1), date: '2026-10-12T10:00:00Z' }]} />)
+
+    const article = screen.getAllByRole('article')[0]
+    // 10:00 UTC is 13:00 in Moscow; the ISO string, `T`, `Z` and seconds never render.
+    expect(article.textContent).toContain('12.10.2026, 13:00')
+    expect(article.textContent).not.toContain('2026-10-12T10:00:00Z')
+    expect(article.textContent).not.toContain(':00:00')
+  })
+
+  it('omits the date instead of printing an unparsable timestamp', () => {
+    render(<ProductReviews {...base} reviews={[{ ...review(1), date: 'не время' }]} />)
+
+    const article = screen.getAllByRole('article')[0]
+    expect(article.textContent).not.toContain('не время')
+    expect(article.textContent).toContain('Клиент 1')
+  })
+
+  it('never renders an author, a timestamp or content that the API does not expose', () => {
+    render(<ProductReviews {...base} reviews={[repliedReview(1, 'Спасибо за отзыв!')]} />)
+
+    const block = replyBlockOf(screen.getAllByRole('article')[0]) as HTMLElement
+    // Only the label and the reply text: the public contract has no reply date or author.
+    expect(block.textContent).toBe('Ответ магазинаСпасибо за отзыв!')
+  })
+
+  it('treats a missing, null or whitespace-only reply as no reply', () => {
+    render(
+      <ProductReviews
+        {...base}
+        reviews={[repliedReview(1, null), repliedReview(2, undefined), repliedReview(3, ''), repliedReview(4, '   \n  ')]}
+      />,
+    )
+
+    const articles = screen.getAllByRole('article')
+    expect(articles).toHaveLength(4)
+    expect(articles.every(article => replyBlockOf(article) === null)).toBe(true)
+    expect(screen.queryByText('Ответ магазина')).toBeNull()
+  })
+
+  it('keeps review text and reply text independently expandable', () => {
+    // jsdom has no layout, so a controlled height is what makes the text overflow.
+    // Only the two measured properties are overridden; the rest of the computed
+    // style stays real, because accessible-name computation reads it.
+    const realGetComputedStyle = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element, pseudo?: string | null) => {
+      const style = realGetComputedStyle(element, pseudo ?? undefined)
+      return new Proxy(style, {
+        get(target, property) {
+          if (property === 'lineHeight') return '20px'
+          if (property === 'fontSize') return '14px'
+          const value = Reflect.get(target, property)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      }) as CSSStyleDeclaration
+    })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const height = this.tagName === 'P' ? 120 : 0
+      return { x: 0, y: 0, top: 0, left: 0, right: 600, bottom: height, width: 600, height, toJSON: () => ({}) } as DOMRect
+    })
+
+    try {
+      render(<ProductReviews {...base} reviews={[repliedReview(1, 'Длинный отзыв покупателя')]} />)
+
+      const buttons = screen.getAllByRole('button', { name: 'Развернуть' })
+      expect(buttons).toHaveLength(2)
+
+      fireEvent.click(buttons[0])
+      expect(buttons[0].textContent?.trim()).toBe('Свернуть')
+      // The reply stays collapsed: its own state, not the review's.
+      expect(buttons[1].textContent?.trim()).toBe('Развернуть')
+      expect(buttons[1].getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('shows no expansion control when neither body overflows', () => {
+    render(<ProductReviews {...base} reviews={[repliedReview(1, 'Короткий ответ.')]} />)
+    expect(screen.queryByRole('button', { name: 'Развернуть' })).toBeNull()
+  })
+
+  it('uses the English labels for the reply and the two controls', async () => {
+    await act(async () => { await i18n.changeLanguage('en') })
+
+    const realGetComputedStyle = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element, pseudo?: string | null) => {
+      const style = realGetComputedStyle(element, pseudo ?? undefined)
+      return new Proxy(style, {
+        get(target, property) {
+          if (property === 'lineHeight') return '20px'
+          if (property === 'fontSize') return '14px'
+          const value = Reflect.get(target, property)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      }) as CSSStyleDeclaration
+    })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const height = this.tagName === 'P' ? 120 : 0
+      return { x: 0, y: 0, top: 0, left: 0, right: 600, bottom: height, width: 600, height, toJSON: () => ({}) } as DOMRect
+    })
+
+    try {
+      render(<ProductReviews {...base} reviews={[repliedReview(1, 'Отзыв покупателя')]} />)
+
+      expect(screen.getByText('Store reply')).toBeTruthy()
+      expect(screen.queryByText('Ответ магазина')).toBeNull()
+      expect(screen.getAllByRole('button', { name: 'Expand' })).toHaveLength(2)
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Expand' })[0])
+      expect(screen.getAllByRole('button', { name: 'Collapse' })).toHaveLength(1)
+    } finally {
+      vi.restoreAllMocks()
+      await act(async () => { await i18n.changeLanguage('ru') })
+    }
   })
 })

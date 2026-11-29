@@ -54,17 +54,16 @@ const eventRequests = (fetchMock: ReturnType<typeof vi.fn>) =>
     .map((url) => new URL(url, 'http://localhost').searchParams)
 
 /**
- * Expected local rendering of a fixture timestamp.
+ * Expected rendering of a fixture timestamp in the journal's fixed display zone.
  *
- * The journal shows local time on purpose, so the expectation is derived from the
- * timestamp in the host's zone instead of hard-coding a date that only holds in
- * one timezone. The parts are read with `Date` getters, i.e. independently of the
- * `Intl` formatter under test.
+ * The journal always shows Moscow time (UTC+3, no daylight saving since 2014), so
+ * the expectation is derived by shifting the instant and reading the UTC parts —
+ * independently of both the host zone and the `Intl` formatter under test.
  */
 const localStamp = (iso: string, separator = '.') => {
-  const date = new Date(iso)
+  const date = new Date(new Date(iso).getTime() + 3 * 60 * 60 * 1000)
   const pad = (value: number) => String(value).padStart(2, '0')
-  return `${pad(date.getDate())}${separator}${pad(date.getMonth() + 1)}${separator}${date.getFullYear()}, ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  return `${pad(date.getUTCDate())}${separator}${pad(date.getUTCMonth() + 1)}${separator}${date.getUTCFullYear()}, ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`
 }
 
 afterEach(async () => {
@@ -95,8 +94,7 @@ describe('admin event journal', () => {
     const row = (await screen.findByText('Создал сборку #28')).closest('tr') as HTMLElement
     const occurredAt = eventsFixture.items[0].occurred_at
     const expected = localStamp(occurredAt)
-    // The host timezone decides the calendar date of a UTC timestamp: the
-    // expectation is derived from the fixture instead of assuming UTC.
+    // The journal shows Moscow time for every administrator, whatever the device zone.
     expect(row.textContent).toContain(expected)
     expect(expected).toMatch(/^\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/)
   })

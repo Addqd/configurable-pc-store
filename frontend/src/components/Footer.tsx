@@ -131,7 +131,20 @@ export function Footer() {
           <div className="border-t border-border" />
           <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-4 pt-6">
             <div className="flex items-center justify-center sm:justify-start">
-              <img src={isDark ? darkLogo : lightLogo} alt="PC Builder" className="h-8 w-auto" />
+              {/* Fixed 96x32 box + dark-only correction: see Header.tsx for why the
+                  dark PNG needs its own translate/scale to align visible artwork. */}
+              <div className="relative h-8 w-24 shrink-0 overflow-hidden">
+                <img
+                  src={isDark ? darkLogo : lightLogo}
+                  alt="PC Builder"
+                  className="absolute left-0 top-0 h-8 w-auto max-w-none"
+                  style={isDark ? {
+                    transformOrigin: 'left center',
+                    transform:
+                      'translate(1.717315px, -0.827076px) scale(1.10782941)',
+                  } : undefined}
+                />
+              </div>
             </div>
             <span className="text-sm text-text-muted text-center">
               {t('footer.copyright')}

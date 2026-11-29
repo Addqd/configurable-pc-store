@@ -3,7 +3,8 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { ProductReviewsPanel } from './ProductReviewsPanel'
 import { render } from '../../test-utils'
 import {
-  callsTo, jsonResponse, noContent, requestBody, reviewFixture, reviewsPageFixture, stubAdminFetch,
+  adminReviewFixture, callsTo, jsonResponse, noContent, requestBody, reviewFixture, reviewsPageFixture,
+  stubAdminFetch,
 } from '../../test-admin-api'
 
 function setup() {
@@ -13,9 +14,10 @@ function setup() {
     if (url.pathname === '/api/v1/admin/products/7/reviews' && method === 'POST') {
       return jsonResponse({ ...reviewFixture, id: 90, source: 'admin', user_id: null, author_name: 'Новый клиент', reviewer_name: 'Новый клиент' }, 201)
     }
-    if (url.pathname === '/api/v1/admin/reviews/1' && method === 'PATCH') {
+    const patch = /^\/api\/v1\/admin\/reviews\/(\d+)$/.exec(url.pathname)
+    if (patch && method === 'PATCH') {
       const body = requestBody(init) as Record<string, unknown>
-      return jsonResponse({ ...reviewFixture, ...body })
+      return jsonResponse({ ...(patch[1] === '5' ? adminReviewFixture : reviewFixture), ...body })
     }
     if (url.pathname === '/api/v1/admin/reviews/1' && method === 'DELETE') return noContent()
     return undefined
@@ -25,12 +27,32 @@ function setup() {
   return fetchMock
 }
 
+/**
+ * Moscow wall clock of a timestamp, computed by the test itself: the assertions
+ * below must not be derived from the helper under test.
+ */
+function moscowWallClock(value: string): { date: string; time: string } {
+  const date = new Date(value)
+  return {
+    date: new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(date),
+    time: new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(date),
+  }
+}
+
+const fieldValue = (editor: HTMLElement, label: string) =>
+  (within(editor).getByLabelText(label) as HTMLInputElement).value
+
 /** The editor is a real dialog overlay, not an inline panel above the table. */
 const editorDialog = () => screen.getByRole('dialog')
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 describe('product review administration', () => {
@@ -62,6 +84,7 @@ describe('product review administration', () => {
     fireEvent.change(within(editor).getByLabelText('Имя клиента'), { target: { value: 'Новый клиент' } })
     fireEvent.click(within(editor).getByRole('radio', { name: 'Оценка 5 из 5' }))
     fireEvent.change(within(editor).getByLabelText('Текст отзыва'), { target: { value: 'Всё отлично!' } })
+    const entered = { date: fieldValue(editor, 'Дата'), time: fieldValue(editor, 'Время') }
     fireEvent.click(within(editor).getByRole('button', { name: 'Добавить отзыв' }))
 
     expect(await screen.findByText('Отзыв добавлен')).toBeTruthy()
@@ -72,7 +95,40 @@ describe('product review administration', () => {
     expect(body.body).toBe('Всё отлично!')
     expect(body.is_published).toBe(true)
     expect(body.store_reply).toBeNull()
+    // The stored instant is exactly the Moscow wall clock that was on screen.
     expect(typeof body.displayed_at).toBe('string')
+    expect(moscowWallClock(body.displayed_at as string)).toEqual(entered)
+  })
+
+  it('starts a new review from the current Moscow date and time, not the device clock', async () => {
+    // A New York device is a different calendar day for part of every Moscow day.
+    vi.stubEnv('TZ', 'America/New_York')
+    setup()
+    await screen.findByText('Клиент 1')
+
+    const before = moscowWallClock(new Date().toISOString())
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить отзыв' }))
+    const after = moscowWallClock(new Date().toISOString())
+
+    const editor = editorDialog()
+    const shown = { date: fieldValue(editor, 'Дата'), time: fieldValue(editor, 'Время') }
+    // The minute the dialog opened is either the one before or the one after.
+    expect([before, after]).toContainEqual(shown)
+    // Control: the device clock really is offset from Moscow in this test.
+    expect(new Date().getTimezoneOffset()).not.toBe(-180)
+  })
+
+  it('opens an existing review with the Moscow date and time of its timestamp', async () => {
+    vi.stubEnv('TZ', 'America/New_York')
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+
+    const editor = editorDialog()
+    // 2026-11-17T14:30:00Z is 17:30 in Moscow and 09:30 on the stubbed device.
+    expect(fieldValue(editor, 'Дата')).toBe('2026-11-17')
+    expect(fieldValue(editor, 'Время')).toBe('17:30')
+    expect(new Date(reviewFixture.displayed_at).getHours()).toBe(9)
   })
 
   it('populates edit mode, locks customer content and keeps the stored timestamp when it was not edited', async () => {
@@ -99,7 +155,7 @@ describe('product review administration', () => {
     expect(body.is_published).toBe(true)
   })
 
-  it('sends the new timestamp when the date or time control was changed', async () => {
+  it('sends the Moscow instant when only the time control was changed', async () => {
     const fetchMock = setup()
     await screen.findByText('Клиент 1')
     fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
@@ -111,10 +167,91 @@ describe('product review administration', () => {
     await waitFor(() => expect(callsTo(fetchMock, '/api/v1/admin/reviews/1').some(([, init]) => init.method === 'PATCH')).toBe(true))
     const patch = callsTo(fetchMock, '/api/v1/admin/reviews/1').find(([, init]) => init.method === 'PATCH')
     const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
-    expect(typeof body.displayed_at).toBe('string')
-    const sent = new Date(body.displayed_at as string)
-    expect(sent.getHours()).toBe(9)
-    expect(sent.getMinutes()).toBe(15)
+    // 09:15 Moscow on the stored Moscow day (17.11.2026) is 06:15 UTC.
+    expect(body.displayed_at).toBe('2026-11-17T06:15:00.000Z')
+  })
+
+  it('sends the Moscow instant when only the date control was changed', async () => {
+    const fetchMock = setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+
+    const editor = editorDialog()
+    fireEvent.change(within(editor).getByLabelText('Дата'), { target: { value: '2026-11-18' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить изменения' }))
+
+    await waitFor(() => expect(callsTo(fetchMock, '/api/v1/admin/reviews/1').some(([, init]) => init.method === 'PATCH')).toBe(true))
+    const patch = callsTo(fetchMock, '/api/v1/admin/reviews/1').find(([, init]) => init.method === 'PATCH')
+    const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
+    // The unchanged time stays 17:30 Moscow, so the new day is 14:30 UTC.
+    expect(body.displayed_at).toBe('2026-11-18T14:30:00.000Z')
+  })
+
+  it('keeps the stored timestamp when only content, rating or publication changed', async () => {
+    const fetchMock = setup()
+    await screen.findByText('Клиент 5')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[1])
+
+    const editor = editorDialog()
+    // An administrator-authored review has editable content, but the timestamp
+    // is still only sent when its controls change.
+    expect((within(editor).getByLabelText('Имя клиента') as HTMLInputElement).disabled).toBe(false)
+    expect(fieldValue(editor, 'Время')).toBe('17:30')
+    fireEvent.change(within(editor).getByLabelText('Текст отзыва'), { target: { value: 'Обновлённый текст' } })
+    fireEvent.click(within(editor).getByRole('radio', { name: 'Оценка 3 из 5' }))
+    fireEvent.click(within(editor).getByRole('switch', { name: 'Публикация' }))
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить изменения' }))
+
+    await waitFor(() => expect(callsTo(fetchMock, '/api/v1/admin/reviews/5').some(([, init]) => init.method === 'PATCH')).toBe(true))
+    const patch = callsTo(fetchMock, '/api/v1/admin/reviews/5').find(([, init]) => init.method === 'PATCH')
+    const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
+    expect(Object.keys(body).sort()).toEqual(['author_name', 'body', 'is_published', 'rating', 'store_reply'])
+    expect(body.rating).toBe(3)
+    expect(body.is_published).toBe(false)
+  })
+
+  it('does not rewrite a stored timestamp that carries seconds', async () => {
+    const stored = { ...reviewFixture, displayed_at: '2026-11-17T14:30:47Z', created_at: '2026-11-17T14:30:47Z' }
+    const fetchMock = stubAdminFetch({
+      handler: (url, init) => {
+        const method = init.method ?? 'GET'
+        if (url.pathname === '/api/v1/admin/reviews' && method === 'GET') {
+          return jsonResponse(reviewsPageFixture([stored]))
+        }
+        if (url.pathname === '/api/v1/admin/reviews/1' && method === 'PATCH') {
+          return jsonResponse({ ...stored, ...(requestBody(init) as Record<string, unknown>) })
+        }
+        return undefined
+      },
+    })
+    render(<ProductReviewsPanel productId={7} />)
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+
+    const editor = editorDialog()
+    expect(fieldValue(editor, 'Время')).toBe('17:30')
+    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Спасибо за отзыв!' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить изменения' }))
+
+    expect(await screen.findByText('Изменения отзыва сохранены')).toBeTruthy()
+    const patch = callsTo(fetchMock, '/api/v1/admin/reviews/1').find(([, init]) => init.method === 'PATCH')
+    const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
+    // Omitting the field is what preserves the stored `:47` seconds.
+    expect('displayed_at' in body).toBe(false)
+  })
+
+  it('rejects an emptied date control instead of sending a malformed timestamp', async () => {
+    const fetchMock = setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+
+    const editor = editorDialog()
+    fireEvent.change(within(editor).getByLabelText('Дата'), { target: { value: '' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить изменения' }))
+
+    expect(within(editor).getByText('Проверьте заполнение полей.')).toBeTruthy()
+    expect(screen.getByRole('dialog')).toBe(editor)
+    expect(callsTo(fetchMock, '/api/v1/admin/reviews/1').some(([, init]) => init.method === 'PATCH')).toBe(false)
   })
 
   it('deletes only after confirming in the shared deletion modal', async () => {

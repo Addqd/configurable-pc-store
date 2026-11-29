@@ -146,6 +146,9 @@
       "note": "Reviews in the catalog are demo examples.",
       "empty": "No reviews yet. You can be the first.",
       "show_more": "Show more (+{{count}})",
+      "store_reply": "Store reply",
+      "expand": "Expand",
+      "collapse": "Collapse",
       "review_count_one": "{{count}} review",
       "review_count_other": "{{count}} reviews"
     },

@@ -35,7 +35,10 @@ import {
 
 const asReview = (item: ReviewResponse): Review => ({
   id: item.id, author: item.reviewer_name, authorId: String(item.user_id),
-  date: item.created_at, rating: item.rating, text: item.body,
+  // `displayed_at` is the date the store publishes; the stored `created_at` is
+  // only a fallback for reviews the API has not given a displayed date.
+  date: item.displayed_at ?? item.created_at, rating: item.rating, text: item.body,
+  storeReply: item.store_reply,
 })
 
 export function ProductPage() {
