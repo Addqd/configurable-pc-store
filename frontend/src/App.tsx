@@ -14,6 +14,7 @@ import { CartPage } from './pages/CartPage'
 import { ProductPage } from './pages/ProductPage'
 import { AccountPage } from './pages/AccountPage'
 import { OrdersPage } from './pages/OrdersPage'
+import { FavoritesPage } from './pages/FavoritesPage'
 import { SavesPage } from './pages/SavesPage'
 import { NotFound } from './pages/NotFound'
 import { AuthModal } from './components/AuthModal'
@@ -114,6 +115,7 @@ export default function App() {
               <Route path="/cart" element={<CartPage />} />
               <Route path="/products/:slug" element={<ProductPage />} />
               <Route path="/account" element={<AccountPage />} />
+              <Route path="/account/favorites" element={<FavoritesPage />} />
               <Route path="/account/orders" element={<OrdersPage />} />
               <Route path="/builds" element={<SavesPage />} />
               <Route path="/admin" element={<AdminGate />}>

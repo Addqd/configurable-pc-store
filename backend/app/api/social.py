@@ -1,12 +1,16 @@
 """Versioned, owner-scoped favorites, purchase-gated reviews, and profile."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.catalog import _list as _csv_slugs
 from app.api.deps import get_current_user
 from app.db.session import get_db_session
 from app.models import Product, Review, User
+from app.schemas.catalog import FilterOptionsOut, PaginatedProductsOut
 from app.schemas.social import (
     FavoriteListOut,
     FavoriteOut,
@@ -18,6 +22,10 @@ from app.schemas.social import (
 from app.services import social_service as svc
 
 router = APIRouter(prefix="/api/v1", tags=["social"])
+
+# Same sorting vocabulary as the public catalog: a favorites page and a catalog page
+# must never mean different things by the same `sort` value.
+SORT = "^(newest|oldest|rating_high|rating_low|price_asc|price_desc)$"
 
 
 def _favorite(fav) -> FavoriteOut:
@@ -75,6 +83,61 @@ def add_favorite(
         return _favorite(svc.add_favorite(db, current_user, product_id))
     except ValueError:
         raise HTTPException(status_code=404, detail="Product not found") from None
+
+
+@router.get("/favorites/products", response_model=PaginatedProductsOut)
+def get_favorite_products(
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=49)] = 49,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    categories: str | None = None,
+    types: str | None = None,
+    manufacturers: str | None = None,
+    colors: str | None = None,
+    sale: bool = False,
+    sort: Annotated[str, Query(pattern=SORT)] = "newest",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session, scope="function"),
+) -> PaginatedProductsOut:
+    """Complete catalog products the authenticated account favorited.
+
+    The account comes from the bearer token only; no request parameter can select
+    another account's favorites. The literal path is declared before
+    `/favorites/{product_id}` so `products` is never parsed as a product id.
+    """
+    return svc.get_favorite_products(
+        db,
+        current_user,
+        page,
+        page_size,
+        _csv_slugs(categories),
+        _csv_slugs(types),
+        _csv_slugs(manufacturers),
+        _csv_slugs(colors),
+        sale,
+        sort,
+        q,
+    )
+
+
+@router.get("/favorites/filters", response_model=FilterOptionsOut)
+def get_favorite_filter_options(
+    categories: str | None = None,
+    types: str | None = None,
+    manufacturers: str | None = None,
+    colors: str | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session, scope="function"),
+) -> FilterOptionsOut:
+    """Filter options that actually occur in the caller's favorites."""
+    return svc.get_favorite_filter_options(
+        db,
+        current_user,
+        _csv_slugs(categories),
+        _csv_slugs(types),
+        _csv_slugs(manufacturers),
+        _csv_slugs(colors),
+    )
 
 
 @router.delete("/favorites/{product_id}", status_code=204)

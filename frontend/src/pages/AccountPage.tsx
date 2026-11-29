@@ -7,7 +7,7 @@ import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
 import { useGetOrdersApiV1CartOrdersGet, useGetProfileApiV1ProfileGet } from '../api/generated/client'
 import { useUIStore } from '../stores/uiStore'
 import placeholder from '../assets/placeholder.jpg'
-import { FiCamera, FiCheck, FiAlertCircle, FiTrash2, FiShoppingCart, FiMessageSquare, FiEye, FiEyeOff } from 'react-icons/fi'
+import { FiCamera, FiCheck, FiAlertCircle, FiTrash2, FiShoppingCart, FiMessageSquare, FiEye, FiEyeOff, FiHeart } from 'react-icons/fi'
 import { Link } from 'react-router'
 import { AccountSkeleton, AccountStatValueSkeleton } from '../components/skeletons/StoreSkeletons'
 
@@ -118,6 +118,7 @@ function AccountContent() {
 
   const purchaseCount = orders.data?.length ?? '—'
   const reviewCount = typeof profileStats.data?.review_count === 'number' ? profileStats.data.review_count : '—'
+  const favoriteCount = typeof profileStats.data?.favorite_count === 'number' ? profileStats.data.favorite_count : '—'
 
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -182,7 +183,14 @@ function AccountContent() {
                 onChange={changeAvatar} aria-label={t('account.avatar_file')} />
               {avatarError && <p className="text-sm text-red-500 mt-2" role="alert">{avatarError}</p>}
             </div>
-            <div className="grid grid-cols-2 gap-4 w-full lg:w-auto">
+            <div className="grid grid-cols-2 gap-4 w-full lg:w-auto lg:grid-cols-3">
+              <Link to="/account/favorites" className="min-w-0 lg:w-[160px] rounded-xl border border-border bg-surface-2 p-5 hover:border-primary transition-colors">
+                <span className="flex items-center justify-center w-14 h-14 mb-3 rounded-full bg-primary/10 text-primary"><FiHeart className="w-6 h-6" /></span>
+                <span className="block text-sm text-text-muted mb-1">{t('account.favorites')}</span>
+                {profileStats.isLoading
+                  ? <AccountStatValueSkeleton />
+                  : <strong className="block text-3xl text-text-primary">{favoriteCount}</strong>}
+              </Link>
               <Link to="/account/orders" className="min-w-0 lg:w-[160px] rounded-xl border border-border bg-surface-2 p-5 hover:border-primary transition-colors">
                 <span className="flex items-center justify-center w-14 h-14 mb-3 rounded-full bg-primary/10 text-primary"><FiShoppingCart className="w-6 h-6" /></span>
                 <span className="block text-sm text-text-muted mb-1">{t('account.purchases')}</span>

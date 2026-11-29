@@ -31,3 +31,27 @@ describe('admin endpoints are session-scoped', () => {
     expect(queryClient.getQueryData(['/api/v1/products', { page: 1 }])).toEqual({ items: ['public'] })
   })
 })
+
+describe('favorites endpoints are session-scoped', () => {
+  it('marks both favorites catalog paths as private', () => {
+    expect(isPrivateEndpoint('/api/v1/favorites')).toBe(true)
+    expect(isPrivateEndpoint('/api/v1/favorites/products')).toBe(true)
+    expect(isPrivateEndpoint('/api/v1/favorites/filters')).toBe(true)
+    expect(isPrivateEndpoint('/api/v1/favorites/41')).toBe(true)
+    expect(isPrivateEndpoint('/api/v1/favorites/41/is_favorited')).toBe(true)
+  })
+
+  it('removes another account\u2019s favorites from the cache but keeps the catalog', () => {
+    queryClient.setQueryData(['/api/v1/favorites/products', { page: 1, page_size: 49 }], { items: ['user a'] })
+    queryClient.setQueryData(['/api/v1/favorites/filters', undefined], { categories: ['user a'] })
+    queryClient.setQueryData(['/api/v1/products', { page: 1, page_size: 49 }], { items: ['public'] })
+    expect(isPrivateQueryKey(['/api/v1/favorites/products'])).toBe(true)
+    expect(isPrivateQueryKey(['/api/v1/favorites/filters'])).toBe(true)
+
+    clearPrivateQueryCache()
+
+    expect(queryClient.getQueryData(['/api/v1/favorites/products', { page: 1, page_size: 49 }])).toBeUndefined()
+    expect(queryClient.getQueryData(['/api/v1/favorites/filters', undefined])).toBeUndefined()
+    expect(queryClient.getQueryData(['/api/v1/products', { page: 1, page_size: 49 }])).toEqual({ items: ['public'] })
+  })
+})

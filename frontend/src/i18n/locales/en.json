@@ -114,6 +114,14 @@
     },
     "category_empty": "No products yet"
   },
+  "favorites": {
+    "title": "My favorites",
+    "empty_title": "You haven't added any products to your favorites yet",
+    "empty_desc": "Go to the catalog and find a product you like to add it to your favorites.",
+    "empty_cta": "Go to the catalog",
+    "login_title": "Favorites",
+    "login_desc": "Sign in to your account to see your favorite products."
+  },
   "product": {
     "out_of_stock": "Out of stock",
     "not_found": "Product not found",
@@ -407,6 +415,7 @@
     "avatar_error_corrupt": "Image file is corrupted",
     "purchases": "Purchases",
     "reviews": "Reviews",
+    "favorites": "Favorites",
     "personal_data": "Personal Data",
     "name": "Name",
     "email": "Email",

@@ -9,6 +9,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import Favorite, Order, OrderItem, Product, Review, User
+from app.schemas.catalog import FilterOptionsOut, PaginatedProductsOut
+from app.services import catalog as catalog_service
 from app.services import event_service
 
 
@@ -53,6 +55,53 @@ def toggle_favorite(db: Session, user: User, product_id: int) -> Favorite:
 
 def is_favorite(db: Session, user: User, product_id: int) -> bool:
     return db.get(Favorite, (user.id, product_id)) is not None
+
+
+def get_favorite_products(
+    db: Session,
+    user: User,
+    page: int = 1,
+    page_size: int = 49,
+    categories: list[str] | None = None,
+    types: list[str] | None = None,
+    manufacturers: list[str] | None = None,
+    colors: list[str] | None = None,
+    sale_only: bool = False,
+    sort: str = "newest",
+    q: str | None = None,
+) -> PaginatedProductsOut:
+    """The caller's favorites as complete catalog products.
+
+    The account is taken from the authenticated user object only; there is no
+    parameter a client could use to read another account's favorites.
+    """
+    return catalog_service.list_favorite_products(
+        db,
+        user.id,
+        page,
+        page_size,
+        categories,
+        types,
+        manufacturers,
+        colors,
+        sale_only,
+        sort,
+        q,
+    )
+
+
+def get_favorite_filter_options(
+    db: Session,
+    user: User,
+    categories: list[str] | None = None,
+    types: list[str] | None = None,
+    manufacturers: list[str] | None = None,
+    colors: list[str] | None = None,
+) -> FilterOptionsOut:
+    """Filter metadata scoped to the caller's available favorites."""
+    return catalog_service.get_favorite_filter_options(
+        db, user.id, categories, types, manufacturers, colors
+    )
 
 
 # Sorting modes accepted by the public review list. `newest` keeps the historic
@@ -223,7 +272,10 @@ def get_profile_stats(db: Session, user: User) -> dict:
         "favorite_count": db.scalar(
             select(func.count())
             .select_from(Favorite)
-            .where(Favorite.user_id == user.id)
+            .join(Product, Product.id == Favorite.product_id)
+            # The catalog only lists active products, and so does the favorites
+            # page: the counter must not include favorites nobody can see.
+            .where(Favorite.user_id == user.id, Product.is_active.is_(True))
         )
         or 0,
     }
