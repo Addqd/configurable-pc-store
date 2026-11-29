@@ -8,7 +8,8 @@ import {
   useUpdateReviewApiV1AdminReviewsReviewIdPatch,
 } from '../../api/generated/client'
 import type { AdminReviewOut, AdminReviewUpdate } from '../../api/generated/model'
-import { adminErrorText, isoDate } from '../../admin/params'
+import { adminErrorText } from '../../admin/params'
+import { moscowFieldsFromTimestamp, moscowTimestamp } from '../../admin/moscowTime'
 import { invalidateAfterReviewChange } from '../../admin/queryInvalidation'
 import { AdminDialog, AdminDialogClose } from './AdminDialog'
 import { useDialogTitleId } from './useDialogTitleId'
@@ -36,17 +37,10 @@ interface ReviewFormState {
   storeReply: string
 }
 
-function splitLocalDate(value: string | null): { date: string; time: string } {
-  const date = value ? new Date(value) : new Date()
-  const safe = Number.isNaN(date.getTime()) ? new Date() : date
-  return {
-    date: isoDate(safe),
-    time: `${String(safe.getHours()).padStart(2, '0')}:${String(safe.getMinutes()).padStart(2, '0')}`,
-  }
-}
-
 function initialState(review: AdminReviewOut | null): ReviewFormState {
-  const { date, time } = splitLocalDate(review?.displayed_at ?? null)
+  // A new review starts from the current store-zone time, an existing one from
+  // the store-zone fields of its stored timestamp: the device clock is irrelevant.
+  const { date, time } = moscowFieldsFromTimestamp(review?.displayed_at ?? null)
   return {
     author: review?.author_name ?? review?.reviewer_name ?? '',
     rating: review?.rating ?? 0,
@@ -58,21 +52,17 @@ function initialState(review: AdminReviewOut | null): ReviewFormState {
   }
 }
 
-function combineDate(date: string, time: string): string | null {
-  if (!date || !time) return null
-  const [year, month, day] = date.split('-').map(Number)
-  const [hours, minutes] = time.split(':').map(Number)
-  const value = new Date(year, (month ?? 1) - 1, day ?? 1, hours ?? 0, minutes ?? 0)
-  return Number.isNaN(value.getTime()) ? null : value.toISOString()
-}
-
 /**
  * One reusable review form for both modes, presented as a compact dialog.
- * Creation starts from empty fields with the current local date/time and no
+ * Creation starts from empty fields with the current Moscow date/time and no
  * delete action; editing is populated from the selected review and respects
  * customer-authored content limits. The `displayed_at` timestamp is only sent
  * when the date/time controls actually changed, so editing other fields keeps
  * the stored seconds intact.
+ *
+ * The date and time controls hold Moscow wall-clock values, the same ones the
+ * public review list shows, so an administrator in any time zone edits the
+ * moment visitors actually see.
  */
 export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }: ReviewEditorProps) {
   const { t } = useTranslation()
@@ -105,7 +95,7 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
     if (!lockedContent && !form.author.trim()) next.author = t('admin.reviews.validation_author')
     if (!lockedContent && (form.rating < 1 || form.rating > 5)) next.rating = t('admin.reviews.validation_rating')
     if (!lockedContent && !form.body.trim()) next.body = t('admin.reviews.validation_body')
-    if (!form.date || !form.time || combineDate(form.date, form.time) === null) {
+    if (moscowTimestamp(form.date, form.time) === null) {
       next.date = t('admin.errors.validation')
     }
     setErrors(next)
@@ -118,7 +108,7 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
     if (!validate()) return
     try {
       if (!review) {
-        const displayedAt = combineDate(form.date, form.time)
+        const displayedAt = moscowTimestamp(form.date, form.time)
         if (!displayedAt) return
         await createReview.mutateAsync({
           productId,
@@ -147,7 +137,7 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
         data.body = form.body.trim()
       }
       if (timestampChanged) {
-        const displayedAt = combineDate(form.date, form.time)
+        const displayedAt = moscowTimestamp(form.date, form.time)
         if (!displayedAt) return
         data.displayed_at = displayedAt
       }
