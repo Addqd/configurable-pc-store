@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 import { catalogDisplay } from '../i18n/catalogDisplay'
 import { characteristicLines } from '../i18n/characteristics'
@@ -24,9 +25,11 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
   const lines = characteristicLines(product.characteristics, product.shortSpecs ?? product.specs, {
     limit: 2, language: i18n.resolvedLanguage ?? 'ru',
   })
+  // The compact card joins its (at most two) characteristics into one line.
+  const compactLine = lines.join(' • ')
   const handleAdd = () => addProduct(product.id)
   return (
-    <article className="group relative flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:border-border-hover hover:shadow-md">
+    <article className={`group relative flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:border-border-hover hover:shadow-md${compact ? ' h-full' : ''}`}>
       {/* One accessible stretched link makes the entire card a details target; the cart button stays above it. */}
       <Link to={`/products/${product.slug}`} className="absolute inset-0 z-10 rounded-lg" aria-label={t('product.details_label', { name: catalogDisplay(product.name) })} />
       <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-surface-3">
@@ -35,12 +38,29 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
       </div>
       <div className={compact ? 'flex flex-1 flex-col p-3' : 'flex flex-1 flex-col p-2.5'}>
         {!compact && <p className="mb-0.5 truncate text-[11px] text-text-muted" title={catalogDisplay(product.category)}>{catalogDisplay(product.category)}</p>}
-        <p className={compact
-          ? 'mb-1.5 min-h-[2.75rem] text-sm font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'
-          : 'mb-1 min-h-[2.5rem] text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'} title={catalogDisplay(product.name)}>{catalogDisplay(product.name)}</p>
-        {!compact && <div className="mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted">
-          {lines.map((spec,i) => <p key={`${i}-${spec}`} className="truncate" title={spec}>{spec}</p>)}
-        </div>}
+        {/* The name and the characteristics share one flex column: the catalogue card
+            distributes the remaining space between them (so a one-line and a two-line
+            name keep the characteristics in the same place above the anchored rating),
+            while the compact card uses its reserved name block for the single line. */}
+        <div className={compact
+          ? 'mb-1.5 flex min-h-[2.75rem] flex-col justify-between gap-1'
+          : 'flex flex-1 flex-col justify-between'}>
+          <p className={compact
+            ? 'text-sm font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'
+            : 'mb-1 min-h-[2.5rem] text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'} title={catalogDisplay(product.name)}>{catalogDisplay(product.name)}</p>
+          {compact
+            ? lines.length > 0 && <p className="overflow-hidden whitespace-nowrap text-[11px] leading-4 text-text-muted mask-r-from-85%" title={compactLine}>
+              {lines.map((spec, i) => (
+                <Fragment key={`${i}-${spec}`}>
+                  {i > 0 && <span className="font-bold"> • </span>}
+                  {spec}
+                </Fragment>
+              ))}
+            </p>
+            : <div className="mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted">
+              {lines.map((spec,i) => <p key={`${i}-${spec}`} className="truncate" title={spec}>{spec}</p>)}
+            </div>}
+        </div>
         <div className="mt-auto flex min-h-5 items-center gap-1 text-[11px]" aria-label={reviewCount ? t('product.rating_label', { rating, count: reviewCount }) : t('product.no_reviews')}>
           <span className="text-amber-400" aria-hidden="true">★</span>
           {reviewCount ? <><span className="text-text-secondary">{rating.toFixed(1)}</span><span className="text-text-muted">({reviewCount})</span></> : <span className="text-text-muted">{t('product.no_reviews')}</span>}

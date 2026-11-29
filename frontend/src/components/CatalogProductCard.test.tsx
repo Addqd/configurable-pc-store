@@ -1,0 +1,264 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import type { ReactElement } from 'react'
+import { render } from '../test-utils'
+import { i18n } from '../i18n'
+import { useAccountStore } from '../stores/accountStore'
+import { useUIStore } from '../stores/uiStore'
+import type { Product, ProductCharacteristic } from '../data/product'
+import { CatalogProductCard } from './CatalogProductCard'
+
+/** One structured characteristic as the catalogue card consumes it. */
+function characteristic(
+  code: string,
+  displayValue: string,
+  name = code,
+  option?: string,
+): ProductCharacteristic {
+  return {
+    code,
+    name,
+    dataType: 'string',
+    editor: 'select',
+    unit: null,
+    value: displayValue,
+    options: option ? [{ optionId: 1, value: option, quantity: 1 }] : undefined,
+    displayValue,
+    showInShort: true,
+    showInDetails: true,
+  }
+}
+
+/** A product with only the fields the card reads, so the fixture stays readable. */
+function product(overrides: Partial<Product> = {}): Product {
+  return {
+    id: 1,
+    slug: 'test-product',
+    name: 'Тестовый товар',
+    category: 'Видеокарты',
+    type: 'Игровая',
+    rating: 4.6,
+    reviewCount: 0,
+    addedAt: '2026-01-01',
+    manufacturer: 'Demo',
+    price: 100000,
+    image: '/placeholder.jpg',
+    specs: [],
+    shortSpecs: [],
+    characteristics: [],
+    ...overrides,
+  }
+}
+
+function renderCard(ui: ReactElement) {
+  return render(<MemoryRouter>{ui}</MemoryRouter>)
+}
+
+/** The card content column: the only flex column with padding inside the article. */
+function contentOf(card: HTMLElement): HTMLElement {
+  const content = [...card.children].find(
+    (node) => node.tagName === 'DIV' && /(^| )p-2\.5( |$)|(^| )p-3( |$)/.test(node.className),
+  )
+  if (!content) throw new Error('card content column missing')
+  return content as HTMLElement
+}
+
+const hasClass = (node: Element | null | undefined, name: string) =>
+  (node?.className ?? '').split(/\s+/).includes(name)
+
+const nameOf = (card: HTMLElement) =>
+  [...card.querySelectorAll('p')].find((node) => hasClass(node, 'line-clamp-2')) as HTMLElement | undefined
+
+beforeEach(() => {
+  useAccountStore.setState({ accounts: {}, activeAccountId: null })
+  useUIStore.setState({ authModalOpen: false })
+})
+afterEach(async () => {
+  cleanup()
+  await act(async () => { await i18n.changeLanguage('ru') })
+})
+
+describe('CatalogProductCard — catalogue layout', () => {
+  it('puts the name and the characteristics in one justify-between group and keeps the rating below it', () => {
+    const card = product({ name: 'AMD Ryzen 5 7600X', characteristics: [characteristic('socket', 'AM5'), characteristic('cores', '6 ядер')] })
+    const { container } = renderCard(<CatalogProductCard product={card} />)
+    const article = container.querySelector('article') as HTMLElement
+    const content = contentOf(article)
+    const group = [...content.children].find((node) => hasClass(node, 'justify-between')) as HTMLElement
+
+    // The distribution group owns the name and the characteristics …
+    expect(group).toBeTruthy()
+    expect(hasClass(group, 'flex-col')).toBe(true)
+    expect(hasClass(group, 'flex-1')).toBe(true)
+    const name = nameOf(group)
+    expect(name?.textContent).toBe('AMD Ryzen 5 7600X')
+    expect(group.textContent).toContain('AM5')
+    expect(group.textContent).toContain('6 ядер')
+
+    // … while the rating, the price and the cart action stay outside of it.
+    const rating = [...content.children].find((node) => hasClass(node, 'mt-auto')) as HTMLElement
+    expect(rating).toBeTruthy()
+    expect(group.contains(rating)).toBe(false)
+    expect(rating.textContent).toContain('★')
+    expect(content.children.length).toBe(5) // category, distribution group, rating, price, cart
+    expect([...content.children].indexOf(group)).toBe(1)
+    expect([...content.children].indexOf(rating)).toBe(2)
+  })
+
+  it('reserves the same name box for a one-line and a two-line name without adding placeholder lines', () => {
+    const shortName = product({ name: 'AMD Ryzen 5 7600X', characteristics: [characteristic('socket', 'AM5'), characteristic('cores', '6 ядер')] })
+    const longName = product({ id: 2, slug: 'long', name: 'MSI GeForce RTX 4070 SUPER Gaming X Slim 12G', characteristics: [characteristic('gpu_model', 'GeForce RTX 4070 SUPER'), characteristic('vram_gb', '12 ГБ')] })
+    const { container } = renderCard(<><CatalogProductCard product={shortName} /><CatalogProductCard product={longName} /></>)
+    const [short, long] = [...container.querySelectorAll('article')] as HTMLElement[]
+
+    for (const card of [short, long]) {
+      const name = nameOf(card)
+      // The two-line maximum and the reserved height that keeps the rows aligned.
+      expect(hasClass(name, 'line-clamp-2')).toBe(true)
+      expect(hasClass(name, 'min-h-[2.5rem]')).toBe(true)
+    }
+
+    // Exactly the two real characteristics — no empty rows stand in for a shorter name.
+    for (const card of [short, long]) {
+      const lines = [...card.querySelectorAll('p')].filter((node) => hasClass(node, 'truncate') && !hasClass(node, 'mb-0.5'))
+      expect(lines.map((node) => node.textContent)).toEqual(card === short ? ['AM5', '6 ядер'] : ['GeForce RTX 4070 SUPER', '12 ГБ'])
+      expect(lines.every((node) => node.textContent !== '')).toBe(true)
+    }
+    expect(short.textContent).not.toMatch(/^\s*$/)
+    expect(nameOf(short)?.textContent).toBe('AMD Ryzen 5 7600X')
+    expect(nameOf(long)?.textContent).toBe('MSI GeForce RTX 4070 SUPER Gaming X Slim 12G')
+  })
+
+  it('renders zero, one or two characteristics without inventing values', () => {
+    const { container } = renderCard(
+      <>
+        <CatalogProductCard product={product({ id: 1, slug: 'none' })} />
+        <CatalogProductCard product={product({ id: 2, slug: 'one', characteristics: [characteristic('socket', 'AM5')] })} />
+        <CatalogProductCard product={product({ id: 3, slug: 'two', characteristics: [characteristic('socket', 'AM5'), characteristic('cores', '6 ядер'), characteristic('threads', '12 потоков')] })} />
+      </>,
+    )
+    const [none, one, two] = [...container.querySelectorAll('article')] as HTMLElement[]
+    const blockOf = (card: HTMLElement) => card.querySelector('.min-h-\\[2rem\\]') as HTMLElement
+
+    // A product without characteristics keeps the reserved block but shows nothing.
+    expect(blockOf(none).textContent).toBe('')
+    expect(blockOf(none).querySelectorAll('p')).toHaveLength(0)
+    expect(blockOf(one).querySelectorAll('p')).toHaveLength(1)
+    // `characteristicLines(..., { limit: 2 })` never exceeds the two presented lines.
+    expect([...blockOf(two).querySelectorAll('p')].map((node) => node.textContent)).toEqual(['AM5', '6 ядер'])
+  })
+
+  it('keeps the two-line characteristic presentation and the anchored rate/price/cart structure', () => {
+    const long = 'am4, am5, LGA1150, LGA1151, LGA1155, LGA1200, LGA1700, LGA1851, LGA2011, LGA2011-v3, LGA2066'
+    const card = product({ name: 'DeepCool AK620', characteristics: [characteristic('cooling_type', 'Воздушное'), characteristic('supported_sockets', long)] })
+    const { container } = renderCard(<CatalogProductCard product={card} />)
+    const article = container.querySelector('article') as HTMLElement
+    const content = contentOf(article)
+    const lines = [...article.querySelectorAll('p')].filter((node) => hasClass(node, 'truncate') && !hasClass(node, 'mb-0.5'))
+
+    // Each characteristic stays a single truncated line carrying its full text.
+    expect(lines).toHaveLength(2)
+    expect(lines[1].textContent).toBe(long)
+    expect(lines[1].getAttribute('title')).toBe(long)
+
+    const price = [...content.querySelectorAll('p')].find((node) => hasClass(node, 'text-sm') && hasClass(node, 'font-bold')) as HTMLElement
+    const button = content.querySelector('button') as HTMLElement
+    const rating = [...content.children].find((node) => hasClass(node, 'mt-auto')) as HTMLElement
+    expect(hasClass(price, 'mt-1')).toBe(true)
+    expect(hasClass(price, 'mb-1.5')).toBe(true)
+    expect(hasClass(button, 'w-full')).toBe(true)
+    expect(hasClass(button, 'h-8')).toBe(true)
+    // DOM order of the anchored bottom block never changes.
+    const order = [...content.children]
+    expect(order.indexOf(rating)).toBeLessThan(order.indexOf(price))
+    expect(order.indexOf(price)).toBeLessThan(order.indexOf(button))
+  })
+
+  it('never applies the carousel fade to the catalogue characteristics', () => {
+    const card = product({ characteristics: [characteristic('socket', 'AM5'), characteristic('cores', '6 ядер')] })
+    const { container } = renderCard(<CatalogProductCard product={card} />)
+    expect(container.querySelector('[class*="mask-r-from"]')).toBeNull()
+  })
+})
+
+describe('CatalogProductCard — similar-products carousel', () => {
+  it('shows a single characteristic without a separator', () => {
+    const card = product({ name: 'AMD Ryzen 5 7600X', characteristics: [characteristic('socket', 'AM5')] })
+    const { container } = renderCard(<CatalogProductCard product={card} variant="carousel" />)
+    const article = container.querySelector('article') as HTMLElement
+    const line = article.querySelector('[class*="mask-r-from"]') as HTMLElement
+
+    expect(line.textContent).toBe('AM5')
+    expect(line.textContent).not.toContain('•')
+    expect(line.querySelector('span')).toBeNull()
+  })
+
+  it('joins two characteristics on one line with a bold middle bullet', () => {
+    const card = product({ name: 'AMD Ryzen 7 7800X3D', characteristics: [characteristic('cpu_description', 'Ryzen 7 7800X3D'), characteristic('gpu_model', 'RTX 4070')] })
+    const { container } = renderCard(<CatalogProductCard product={card} variant="carousel" />)
+    const article = container.querySelector('article') as HTMLElement
+    const line = article.querySelector('[class*="mask-r-from"]') as HTMLElement
+    const bullet = line.querySelector('span') as HTMLElement
+
+    expect(line.textContent).toBe('Ryzen 7 7800X3D • RTX 4070')
+    expect(bullet.textContent?.trim()).toBe('•')
+    expect(hasClass(bullet, 'font-bold')).toBe(true)
+    // One visible line: the text never wraps and is clipped instead of ellipsised.
+    expect(hasClass(line, 'whitespace-nowrap')).toBe(true)
+    expect(hasClass(line, 'overflow-hidden')).toBe(true)
+    expect(hasClass(line, 'truncate')).toBe(false)
+  })
+
+  it('clips a long line with a right-edge mask inside the card text area only', () => {
+    const long = 'am4, am5, LGA1150, LGA1151, LGA1155, LGA1200, LGA1700, LGA1851, LGA2011, LGA2011-v3, LGA2066'
+    const card = product({ name: 'DeepCool AK620', characteristics: [characteristic('cooling_type', 'Воздушное'), characteristic('supported_sockets', long)] })
+    const { container } = renderCard(<CatalogProductCard product={card} variant="carousel" />)
+    const article = container.querySelector('article') as HTMLElement
+    const line = article.querySelector('[class*="mask-r-from"]') as HTMLElement
+    const masked = [...container.querySelectorAll('[class*="mask-r-from"]')]
+
+    // The mask sits on the characteristics line itself, never on the card or its image.
+    expect(masked).toHaveLength(1)
+    expect(masked[0]).toBe(line)
+    expect(hasClass(line, 'mask-r-from-85%')).toBe(true)
+    expect(hasClass(article, 'mask-r-from-85%')).toBe(false)
+    expect(line.closest('article')).toBe(article)
+    expect(line.closest('[class*="aspect-[4/3]"]')).toBeNull()
+    expect(line.getAttribute('title')).toBe(`Воздушное • ${long}`)
+  })
+
+  it('keeps the bottom rows aligned when no characteristics exist', () => {
+    const card = product({ name: 'AMD Ryzen 5 7600X' })
+    const { container } = renderCard(<CatalogProductCard product={card} variant="carousel" />)
+    const article = container.querySelector('article') as HTMLElement
+    const content = contentOf(article)
+    const group = [...content.children].find((node) => hasClass(node, 'justify-between')) as HTMLElement
+
+    expect(container.querySelector('[class*="mask-r-from"]')).toBeNull()
+    expect(group.textContent).toBe('AMD Ryzen 5 7600X')
+    // The reserved block (and therefore the rating/price/cart rows) is unchanged.
+    expect(hasClass(group, 'min-h-[2.75rem]')).toBe(true)
+    expect(hasClass(group, 'mb-1.5')).toBe(true)
+    expect(content.children.length).toBe(3)
+  })
+
+  it('keeps card navigation and the cart action working', () => {
+    const card = product({ name: 'AMD Ryzen 5 7600X', characteristics: [characteristic('socket', 'AM5')] })
+    const { container } = renderCard(<CatalogProductCard product={card} variant="carousel" />)
+    const article = container.querySelector('article') as HTMLElement
+
+    expect(within(article).getByRole('link').getAttribute('href')).toBe('/products/test-product')
+    fireEvent.click(within(article).getByRole('button', { name: 'Добавить в корзину: AMD Ryzen 5 7600X' }))
+    expect(useUIStore.getState().authModalOpen).toBe(true)
+  })
+
+  it('renders the characteristics through the existing localization for the active language', async () => {
+    await act(async () => { await i18n.changeLanguage('en') })
+    const card = product({ name: 'Fractal Design North', characteristics: [characteristic('color', 'Чёрный', 'Цвет', 'Чёрный'), characteristic('form_factor', 'ATX')] })
+    const { container } = renderCard(<CatalogProductCard product={card} variant="carousel" />)
+    const line = container.querySelector('[class*="mask-r-from"]') as HTMLElement
+
+    expect(line.textContent).toBe('Black • ATX')
+  })
+})
