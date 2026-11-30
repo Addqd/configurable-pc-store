@@ -6,10 +6,8 @@ import { FiFilter } from 'react-icons/fi'
 // changes the storefront's global font stack.
 import '@fontsource-variable/tektur/wght.css'
 import '@fontsource-variable/inter/wght.css'
-import { Header } from '../components/Header'
-import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
+import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
-import { Footer } from '../components/Footer'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { FavoriteProductCard } from '../components/favorites/FavoriteProductCard'
 import { FavoritesFilterDrawer } from '../components/favorites/FavoritesFilterDrawer'
@@ -73,16 +71,15 @@ export function FavoritesPage() {
   if (catalog.errorStatus) return <ErrorPage status={catalog.errorStatus} />
   const waitingForSession = session === 'checking' && accountId === null
   const sessionUnavailable = session === 'unavailable' && accountId === null
-  return <div className={STOREFRONT_SHELL}>
-    <Header />
+  return <StorefrontLayout>
     {waitingForSession
-      ? <main className={`${STOREFRONT_MAIN} pt-[64px]`}>
+      ? <div className="pt-[64px]">
         {/* The page title is known before the session answer arrives, so it is
             rendered immediately: no vertical shift when the grid appears. */}
         <div className="mx-auto max-w-[1320px] px-4 pt-4"><BackButton /></div>
         <div className="mx-auto max-w-[1320px] px-4 pb-1 pt-3"><h1 className="pc-favorites-title">{t('favorites.title')}</h1></div>
         <div className="mx-auto max-w-[1320px] px-4 py-5"><FavoritesGridSkeleton /></div>
-      </main>
+      </div>
       : sessionUnavailable
         ? <GuestRetry onRetry={() => { setSession('checking'); check() }} />
         : accountId === null
@@ -90,18 +87,17 @@ export function FavoritesPage() {
           // A different account must never inherit another account's open drawer,
           // page or selection state.
           : <FavoritesContent key={accountId} catalog={catalog} />}
-    <Footer />
-  </div>
+  </StorefrontLayout>
 }
 
 /** Centred card shell of the two guest states: back button, no private data. */
 function GuestCard({ children }: { children: ReactNode }) {
-  return <main className={`${STOREFRONT_MAIN} bg-surface-2 px-4 pt-24`}>
+  return <div className="bg-surface-2 px-4 pt-24">
     <div className="mx-auto w-full max-w-[1320px]">
       <BackButton className="mb-5" />
       <div className="mx-auto h-fit w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">{children}</div>
     </div>
-  </main>
+  </div>
 }
 
 /** Existing login-required pattern: no private data, one action. */
@@ -231,7 +227,7 @@ function FavoritesContent({ catalog }: { catalog: FavoritesCatalog }) {
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
-  return <main className={`${STOREFRONT_MAIN} w-full pt-[64px]`}>
+  return <div className="w-full pt-[64px]">
     <div className="mx-auto max-w-[1320px] px-4 pt-4"><BackButton /></div>
     <div className="mx-auto max-w-[1320px] px-4 pb-1 pt-3">
       <h1 className="pc-favorites-title">{t('favorites.title')}</h1>
@@ -271,5 +267,5 @@ function FavoritesContent({ catalog }: { catalog: FavoritesCatalog }) {
     </div>
     <FavoritesFilterDrawer open={filtersOpen} filters={draft} onFiltersChange={changeDraft} onApply={apply} onClose={close}
       options={filterOptions} optionsLoading={optionsLoading} optionsError={optionsFailed} onRetryOptions={retryOptions} />
-  </main>
+  </div>
 }

@@ -4,9 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
-import { Header } from '../components/Header'
-import { Footer } from '../components/Footer'
-import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
+import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { BuilderComponentRow } from '../components/BuilderComponentRow'
 import { BuilderSidebar } from '../components/BuilderSidebar'
@@ -206,10 +204,65 @@ export function BuilderPage() {
     setConfirmAction(null)
   }
 
+  // Page chrome: the conflict list and the two dialogs stay outside the single main.
+  const overlays = (
+    <>
+      {showConflicts && <BuilderConflictsModal conflicts={conflicts} onClose={() => setConflictModalFor(null)} />}
+      {confirmAction && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmAction(null) }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="builder-confirm-title"
+            className="w-full max-w-sm rounded-xl border border-border bg-surface p-6 shadow-xl">
+            <h2 id="builder-confirm-title" className="mb-2 text-lg font-bold text-text-primary">
+              {t('builder.clear_title')}
+            </h2>
+            <p className="mb-6 text-sm text-text-muted">{t('builder.clear_desc')}</p>
+            <div className="flex gap-3">
+              <button type="button" autoFocus onClick={() => setConfirmAction(null)}
+                className="flex-1 rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-sm text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
+              <button type="button" onClick={confirmClear}
+                className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-red-700">
+                {t('builder.clear')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {saveOpen && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) setSaveOpen(false) }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="builder-save-title"
+            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
+            <h2 id="builder-save-title" className="mb-4 text-lg font-bold text-text-primary">
+              {editingBuildId !== null ? t('builder.save_changes') : t('builder.save_build')}
+            </h2>
+            <form onSubmit={submitSave} className="space-y-4" noValidate>
+              <div>
+                <label htmlFor="build-save-name" className="mb-1.5 block text-sm font-medium text-text-primary">{t('builder.save_name_label')}</label>
+                <input id="build-save-name" autoFocus value={saveName} onChange={(event) => { setSaveName(event.target.value); setSaveError('') }}
+                  maxLength={101} placeholder={t('builder.save_name_placeholder')} aria-invalid={Boolean(saveError)} aria-describedby={saveError ? "build-save-error" : undefined}
+                  className="w-full rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary" />
+                {saveError && <p id="build-save-error" role="alert" className="mt-1 text-xs text-red-500">{saveError}</p>}
+              </div>
+              <div>
+                <label htmlFor="build-save-description" className="mb-1.5 block text-sm font-medium text-text-primary">{t('builder.save_desc_label')}</label>
+                <textarea id="build-save-description" value={saveDescription} maxLength={300}
+                  onChange={(event) => setSaveDescription(event.target.value)} rows={3}
+                  className="w-full rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary" />
+              </div>
+              <div className="flex flex-wrap justify-end gap-3">
+                <button type="button" onClick={() => setSaveOpen(false)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
+                <button type="submit" disabled={saveMutation.isPending} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('builder.save')}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  )
+
   return (
-    <div className={STOREFRONT_SHELL}>
-      <Header />
-      <main className={`${STOREFRONT_MAIN} px-4 pb-12 pt-20`}>
+    <StorefrontLayout mainClassName="px-4 pb-12 pt-20" overlays={overlays}>
         <div className="mx-auto max-w-[1320px]">
           <BackButton className="mb-4" />
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(310px,366px)]">
@@ -302,60 +355,6 @@ export function BuilderPage() {
               submitting={cartSubmitting || addBuild.isPending} />
           </div>
         </div>
-      </main>
-      <Footer />
-
-      {showConflicts && <BuilderConflictsModal conflicts={conflicts} onClose={() => setConflictModalFor(null)} />}
-      {confirmAction && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmAction(null) }}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="builder-confirm-title"
-            className="w-full max-w-sm rounded-xl border border-border bg-surface p-6 shadow-xl">
-            <h2 id="builder-confirm-title" className="mb-2 text-lg font-bold text-text-primary">
-              {t('builder.clear_title')}
-            </h2>
-            <p className="mb-6 text-sm text-text-muted">{t('builder.clear_desc')}</p>
-            <div className="flex gap-3">
-              <button type="button" autoFocus onClick={() => setConfirmAction(null)}
-                className="flex-1 rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-sm text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
-              <button type="button" onClick={confirmClear}
-                className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-red-700">
-                {t('builder.clear')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {saveOpen && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setSaveOpen(false) }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="builder-save-title"
-            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
-            <h2 id="builder-save-title" className="mb-4 text-lg font-bold text-text-primary">
-              {editingBuildId !== null ? t('builder.save_changes') : t('builder.save_build')}
-            </h2>
-            <form onSubmit={submitSave} className="space-y-4" noValidate>
-              <div>
-                <label htmlFor="build-save-name" className="mb-1.5 block text-sm font-medium text-text-primary">{t('builder.save_name_label')}</label>
-                <input id="build-save-name" autoFocus value={saveName} onChange={(event) => { setSaveName(event.target.value); setSaveError('') }}
-                  maxLength={101} placeholder={t('builder.save_name_placeholder')} aria-invalid={Boolean(saveError)} aria-describedby={saveError ? "build-save-error" : undefined}
-                  className="w-full rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary" />
-                {saveError && <p id="build-save-error" role="alert" className="mt-1 text-xs text-red-500">{saveError}</p>}
-              </div>
-              <div>
-                <label htmlFor="build-save-description" className="mb-1.5 block text-sm font-medium text-text-primary">{t('builder.save_desc_label')}</label>
-                <textarea id="build-save-description" value={saveDescription} maxLength={300}
-                  onChange={(event) => setSaveDescription(event.target.value)} rows={3}
-                  className="w-full rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary" />
-              </div>
-              <div className="flex flex-wrap justify-end gap-3">
-                <button type="button" onClick={() => setSaveOpen(false)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
-                <button type="submit" disabled={saveMutation.isPending} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('builder.save')}</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-    </div>
+    </StorefrontLayout>
   )
 }

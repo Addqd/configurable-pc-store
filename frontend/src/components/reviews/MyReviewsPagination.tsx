@@ -8,6 +8,12 @@ interface MyReviewsPaginationProps {
   onPageChange: (page: number) => void
   onPageSizeChange: (size: number) => void
   pageSizeOptions?: readonly number[]
+  /**
+   * `page`, `pageSize`, `total` and `totalPages` always describe the response that is
+   * rendered. While a new response is in flight that is the previous answer, so the
+   * controls stay readable but inactive instead of requesting a third page.
+   */
+  disabled?: boolean
 }
 
 /** Page numbers with an ellipsis for the gaps, exactly like the admin pagination. */
@@ -41,6 +47,7 @@ export function MyReviewsPagination({
   onPageChange,
   onPageSizeChange,
   pageSizeOptions = [10, 20, 50],
+  disabled = false,
 }: MyReviewsPaginationProps) {
   const { t } = useTranslation()
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1
@@ -50,14 +57,15 @@ export function MyReviewsPagination({
     'flex h-9 min-w-9 items-center justify-center rounded-lg border px-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40'
 
   return (
-    <div className="flex flex-col gap-4 border-t border-border pt-5 lg:flex-row lg:items-center lg:justify-between" data-testid="my-reviews-pagination">
+    <div className="flex flex-col gap-4 border-t border-border pt-5 lg:flex-row lg:items-center lg:justify-between" data-testid="my-reviews-pagination" aria-busy={disabled}>
       <label className="flex items-center gap-2 text-sm text-text-primary">
         <span className="whitespace-nowrap">{t('my_reviews.page_size')}</span>
         <span className="relative inline-flex">
           <select
             value={pageSize}
             onChange={(event) => onPageSizeChange(Number(event.target.value))}
-            className="pc-field h-9 w-16 appearance-none rounded-lg border border-border bg-surface pl-4 pr-6 text-sm text-text-primary transition-colors hover:border-border-hover focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/25"
+            disabled={disabled}
+            className="pc-field h-9 w-16 appearance-none rounded-lg border border-border bg-surface pl-4 pr-6 text-sm text-text-primary transition-colors hover:border-border-hover focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
             aria-label={t('my_reviews.page_size')}
           >
             {pageSizeOptions.map((size) => (
@@ -77,7 +85,7 @@ export function MyReviewsPagination({
         <button
           type="button"
           onClick={() => onPageChange(page - 1)}
-          disabled={page <= 1}
+          disabled={disabled || page <= 1}
           className={`${buttonClass} border-border text-text-primary hover:bg-surface-3`}
           aria-label={t('my_reviews.prev_page')}
         >
@@ -91,6 +99,7 @@ export function MyReviewsPagination({
               key={value}
               type="button"
               onClick={() => onPageChange(value)}
+              disabled={disabled}
               aria-label={t('my_reviews.page', { page: value })}
               aria-current={value === page ? 'page' : undefined}
               className={`${buttonClass} ${
@@ -106,7 +115,7 @@ export function MyReviewsPagination({
         <button
           type="button"
           onClick={() => onPageChange(page + 1)}
-          disabled={page >= safeTotalPages}
+          disabled={disabled || page >= safeTotalPages}
           className={`${buttonClass} border-border text-text-primary hover:bg-surface-3`}
           aria-label={t('my_reviews.next_page')}
         >

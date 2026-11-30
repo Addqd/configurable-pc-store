@@ -1,10 +1,8 @@
 import { useTranslation } from 'react-i18next'
-import { Header } from '../components/Header'
+import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { PromotionalBanner } from '../components/PromotionalBanner'
 import { ProductSection } from '../components/ProductSection'
 import { WhyChooseUs } from '../components/WhyChooseUs'
-import { Footer } from '../components/Footer'
-import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
 import { useListProductsApiV1ProductsGet } from '../api/generated/client'
 import { productFromSummary } from '../api/catalogAdapter'
 import catalogBg from '../assets/home/home-hero-catalog-bg.png'
@@ -19,11 +17,8 @@ export function HomePage() {
   const mobos = useListProductsApiV1ProductsGet({ category: 'mobo', page_size: 6 })
 
   return (
-    <div className={STOREFRONT_SHELL}>
-      <Header />
-
-      <main className={`${STOREFRONT_MAIN} pt-20 px-4`}>
-        <div className="max-w-[1320px] mx-auto">
+    <StorefrontLayout mainClassName="pt-20 px-4">
+      <div className="max-w-[1320px] mx-auto">
           {/* Banner 1 - Catalog */}
           <div className="mt-4 mb-6">
             <PromotionalBanner
@@ -103,13 +98,6 @@ export function HomePage() {
             <WhyChooseUs />
           </div>
         </div>
-      </main>
-
-      {/* The Footer belongs to the page shell, not to the main region: it follows the
-          content in normal flow. Its own `mt-12` is the 48px gap the collapsed
-          `mt-8` wrapper used to produce, and the shared Footer already centres its
-          card in the same 1320px column as the content above. */}
-      <Footer />
-    </div>
+    </StorefrontLayout>
   )
 }

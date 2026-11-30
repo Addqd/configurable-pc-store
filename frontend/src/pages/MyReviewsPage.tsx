@@ -5,9 +5,7 @@ import { useTranslation } from 'react-i18next'
 // changes the storefront's global font stack.
 import '@fontsource-variable/tektur/wght.css'
 import '@fontsource-variable/inter/wght.css'
-import { Header } from '../components/Header'
-import { Footer } from '../components/Footer'
-import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
+import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { MyReviewCard } from '../components/reviews/MyReviewCard'
@@ -48,15 +46,15 @@ function readPageSize(searchParams: URLSearchParams): number {
  */
 function useMyReviews(enabled: boolean, accountId: string | null) {
   const [searchParams] = useSearchParams()
-  const pageSize = readPageSize(searchParams)
+  const requestedPageSize = readPageSize(searchParams)
   const requestedPage = readPage(searchParams)
   const query = useGetMyReviewsApiV1ProfileReviewsGet(
-    { page: requestedPage, page_size: pageSize },
+    { page: requestedPage, page_size: requestedPageSize },
     {
       query: {
         enabled,
         retry: false,
-        queryKey: [...getGetMyReviewsApiV1ProfileReviewsGetQueryKey({ page: requestedPage, page_size: pageSize }), accountId] as const,
+        queryKey: [...getGetMyReviewsApiV1ProfileReviewsGetQueryKey({ page: requestedPage, page_size: requestedPageSize }), accountId] as const,
         // Keep the current page on screen while the next page of the same account is
         // in flight, so the list never collapses to a skeleton between two pages.
         // Another account's response is never reused as a placeholder: the guard
@@ -66,19 +64,30 @@ function useMyReviews(enabled: boolean, accountId: string | null) {
       },
     },
   )
-  // Only a response that belongs to the requested query may be treated as the
-  // truth: a placeholder still carries the metadata of the previous page size.
+  // The response that is actually on screen owns the numbers — including while it is
+  // placeholder data of the previous query. The rendered slice cannot be described
+  // with the metadata of a request that has not answered yet: reviews 21–30 of a
+  // page-3/ten-per-page response must never be labelled "Показано 1–41 из 41" only
+  // because fifty per page was requested in the meantime.
+  const displayedPage = query.data?.page ?? requestedPage
+  const displayedPageSize = query.data?.page_size ?? requestedPageSize
+  const displayedTotal = query.data?.total ?? 0
+  const displayedTotalPages = Math.max(1, query.data?.total_pages ?? 1)
+  const currentPage = Math.min(displayedPage, displayedTotalPages)
+  // Only an answer to the requested query is the truth: placeholder metadata still
+  // carries the previous page size.
   const authoritative = query.data !== undefined && !query.isPlaceholderData
-  const totalPages = query.data?.total_pages ?? 1
-  const currentPage = Math.min(requestedPage, totalPages)
   return {
     query,
-    pageSize,
+    requestedPage,
+    requestedPageSize,
     currentPage,
-    totalPages,
+    pageSize: displayedPageSize,
+    total: displayedTotal,
+    totalPages: displayedTotalPages,
     // An out-of-range page is repaired in the URL instead of showing an empty list,
     // but only once the data for the requested page has actually arrived.
-    outOfRange: authoritative && currentPage !== requestedPage,
+    outOfRange: authoritative && requestedPage > displayedTotalPages,
     errorStatus: primaryQueryErrorStatus(query),
   }
 }
@@ -120,9 +129,7 @@ export function MyReviewsPage() {
   const sessionUnavailable = session === 'unavailable' && accountId === null
 
   return (
-    <div className={STOREFRONT_SHELL}>
-      <Header />
-      <main className={`${STOREFRONT_MAIN} flex flex-col pt-[64px]`}>
+    <StorefrontLayout mainClassName="flex flex-col pt-[64px]">
         <div className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col px-4 pb-10">
           <div className="pt-4"><BackButton /></div>
           <header className="pb-1 pt-3">
@@ -139,9 +146,7 @@ export function MyReviewsPage() {
                 // page size or revealed text.
                 : <MyReviewsContent key={accountId} state={state} />}
         </div>
-      </main>
-      <Footer />
-    </div>
+    </StorefrontLayout>
   )
 }
 
@@ -189,9 +194,14 @@ function SessionRetry({ onRetry }: { onRetry: () => void }) {
 function MyReviewsContent({ state }: { state: MyReviewsState }) {
   const { t } = useTranslation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { query, pageSize, currentPage, totalPages, outOfRange } = state
-  const total = query.data?.total ?? 0
+  const { query, requestedPageSize, currentPage, pageSize, total, totalPages, outOfRange } = state
   const items = query.data?.items ?? []
+  // While another page or page size is in flight, the visible list is still the
+  // previous response: its own numbers are displayed, and the controls that would
+  // ask for yet another page stay disabled until the authoritative answer arrives.
+  // A finished but failed request leaves them enabled, so a failed page-size change
+  // can be retried instead of leaving the pager locked.
+  const pendingDisplay = query.isPlaceholderData && query.isFetching
 
   // The URL is the single source of page state, so an out-of-range page is repaired
   // in place instead of leaving an empty list under a valid-looking URL. Placeholder
@@ -208,7 +218,7 @@ function MyReviewsContent({ state }: { state: MyReviewsState }) {
   }, [currentPage, query.data, query.isPlaceholderData, searchParams, setSearchParams])
 
   const changePage = (page: number) => {
-    if (page === currentPage || page < 1 || page > totalPages) return
+    if (pendingDisplay || page === currentPage || page < 1 || page > totalPages) return
     const next = new URLSearchParams(searchParams)
     next.set('page', String(page))
     next.set('page_size', String(pageSize))
@@ -217,7 +227,7 @@ function MyReviewsContent({ state }: { state: MyReviewsState }) {
   }
 
   const changePageSize = (size: number) => {
-    if (size === pageSize) return
+    if (pendingDisplay || size === requestedPageSize) return
     const next = new URLSearchParams(searchParams)
     next.set('page_size', String(size))
     // A different page size starts a new sequence: page 1 of the new size.
@@ -267,6 +277,12 @@ function MyReviewsContent({ state }: { state: MyReviewsState }) {
               last card and the pager, then the Footer follows immediately. With a
               long list there is no free space and the pager simply follows the
               last card. */}
+          {/* The pager belongs to the bottom of the main area: when the list is
+              shorter than the desktop viewport the free space opens between the
+              last card and the pager, then the Footer follows immediately. With a
+              long list there is no free space and the pager simply follows the
+              last card. Its controls describe the list that is rendered, so they
+              must not start another request on top of a pending one. */}
           <div className="mt-auto pt-10">
             <MyReviewsPagination
               page={currentPage}
@@ -276,6 +292,7 @@ function MyReviewsContent({ state }: { state: MyReviewsState }) {
               onPageChange={changePage}
               onPageSizeChange={changePageSize}
               pageSizeOptions={PAGE_SIZE_OPTIONS}
+              disabled={pendingDisplay}
             />
           </div>
         </>

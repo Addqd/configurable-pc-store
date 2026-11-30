@@ -10,6 +10,17 @@ import { QueryClient } from '@tanstack/react-query'
 import { useAccountStore } from '../stores/accountStore'
 import { useCartStore } from '../stores/cartStore'
 import { useUIStore } from '../stores/uiStore'
+// The declared baseline is the only part of the collapsed card geometry that a JSDOM
+// test can honestly check; rendered heights are measured in a real browser.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+// Vitest serves `?raw` CSS as an empty module, so the stylesheet is read from disk.
+// The documented test command runs from `frontend/`.
+const myReviewsCss = readFileSync(
+  resolve(process.cwd(), 'src/components/reviews/myReviews.css'),
+  'utf8',
+)
 
 vi.mock('../components/Header', () => ({ Header: () => <div data-testid="header" /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div data-testid="footer" /> }))
@@ -222,10 +233,18 @@ describe('my reviews page — route and structure', () => {
     expect(screen.queryByRole('combobox', { name: 'Сортировка отзывов' })).toBeNull()
   })
 
-  it('gives every collapsed card and every skeleton card the same collapsed geometry', async () => {
+  it('uses one compact collapsed baseline for real and skeleton cards (heights are measured in a browser)', async () => {
+    // jsdom has no layout engine, so this test says nothing about rendered heights. It
+    // pins the two things it can prove: real and skeleton cards share one CSS baseline
+    // of 160px (a floor, not a reservation for the tallest possible card), and no
+    // component sets an inline or fixed height of its own.
+    expect(myReviewsCss).toMatch(
+      /\.pc-my-review-card,\s*\.pc-my-review-skeleton-card\s*\{[^}]*--pc-my-review-card-height:\s*160px;[^}]*min-height:\s*var\(--pc-my-review-card-height\);/s,
+    )
+    // The former "maximum collapsed card" reservation is gone for good.
+    expect(myReviewsCss).not.toContain('307')
+
     signIn()
-    // The shared collapsed height is defined once, for the real card and for the
-    // skeleton, so a card with a store reply is exactly as tall as one without.
     const withReply = review(1)
     const withoutReply = review(2, { store_reply: null })
     mockReviewsFetch({ total: 2, reviews: [withReply, withoutReply] })
@@ -233,19 +252,27 @@ describe('my reviews page — route and structure', () => {
 
     const cards = await screen.findAllByTestId('my-review-card')
     expect(cards).toHaveLength(2)
-    for (const card of cards) expect(card.className).toContain('pc-my-review-card')
+    for (const card of cards) {
+      expect(card.className).toContain('pc-my-review-card')
+      // Content-driven height: no inline style and no height utility on the card.
+      expect(card.getAttribute('style')).toBeNull()
+      expect(card.className).not.toContain('h-[')
+    }
     expect(within(cards[0]).getByTestId('my-review-store-reply')).toBeTruthy()
     expect(within(cards[1]).queryByTestId('my-review-store-reply')).toBeNull()
     unmount()
 
-    // The loading state uses the same geometry, so the list never jumps.
+    // The loading state uses the same baseline, so the list never jumps.
     signIn()
     mockReviewsFetch({ total: 2 })
     renderPage()
     const skeleton = await screen.findByTestId('my-reviews-skeleton')
     const skeletonCards = [...skeleton.children].filter((element) => element.tagName === 'DIV')
     expect(skeletonCards).toHaveLength(4)
-    for (const card of skeletonCards) expect(card.className).toContain('pc-my-review-skeleton-card')
+    for (const card of skeletonCards) {
+      expect(card.className).toContain('pc-my-review-skeleton-card')
+      expect((card as HTMLElement).getAttribute('style')).toBeNull()
+    }
   })
 
   it('paints the store reply on surface-3 and fades its text into that same panel', async () => {
@@ -382,6 +409,9 @@ describe('my reviews page — pagination', () => {
 
     fireEvent.change(screen.getByLabelText('Показывать по'), { target: { value: '20' } })
     await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page_size')).toBe('20'))
+    // The controls stay disabled while the new response is pending, so the next
+    // navigation only becomes possible with the authoritative page.
+    expect(await screen.findByText('Показано 1–20 из 60')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Страница 2' }))
     await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page')).toBe('2'))
@@ -389,9 +419,11 @@ describe('my reviews page — pagination', () => {
     window.history.back()
     await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page')).toBe('1'))
     expect(lastReviewCall(fetchMock).searchParams.get('page_size')).toBe('20')
+    expect(await screen.findByText('Показано 1–20 из 60')).toBeTruthy()
 
     window.history.forward()
     await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page')).toBe('2'))
+    expect(await screen.findByText('Показано 21–40 из 60')).toBeTruthy()
   })
 
   it('clamps an out-of-range page to the last page instead of showing an empty list', async () => {
@@ -446,8 +478,16 @@ describe('my reviews page — pagination', () => {
     fireEvent.change(screen.getByLabelText('Показывать по'), { target: { value: '50' } })
     expect(await screen.findByText('Показано 1–41 из 41')).toBeTruthy()
 
-    // The restored page is no longer cached: Back has to fetch it again.
-    queryClient.removeQueries({ queryKey: getGetMyReviewsApiV1ProfileReviewsGetQueryKey({ page: 3, page_size: 10 }) })
+    // The restored page is no longer cached: Back has to fetch it again. The query key
+    // carries the active account id, so the removal must address that exact entry —
+    // removing only the generated prefix would leave the real entry in place.
+    const restoredKey = [
+      ...getGetMyReviewsApiV1ProfileReviewsGetQueryKey({ page: 3, page_size: 10 }),
+      '7',
+    ]
+    queryClient.removeQueries({ queryKey: restoredKey, exact: true })
+    expect(queryClient.getQueryData(restoredKey)).toBeUndefined()
+    expect(queryClient.getQueryCache().find({ queryKey: restoredKey, exact: true })).toBeUndefined()
     gate = new Promise((resolve) => { gateControl.open = resolve })
 
     window.history.back()
@@ -458,9 +498,25 @@ describe('my reviews page — pagination', () => {
     expect(window.location.search).toContain('page=3')
     expect(window.location.search).toContain('page_size=10')
 
+    // The delayed answer is genuinely delayed: the list and the pager still describe
+    // the response that is on screen (page 1 of 50), and the controls that would
+    // request another page are disabled instead of contradicting it.
+    expect(lastReviewCall(fetchMock).searchParams.get('page')).toBe('3')
+    expect(screen.queryByText('Показано 21–30 из 41')).toBeNull()
+    expect(screen.getAllByTestId('my-review-card')).toHaveLength(41)
+    expect((screen.getByLabelText('Показывать по') as HTMLSelectElement).value).toBe('50')
+    expect((screen.getByLabelText('Показывать по') as HTMLSelectElement).disabled).toBe(true)
+    expect(screen.getByText('Показано 1–41 из 41')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Следующая страница' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Предыдущая страница' }) as HTMLButtonElement).disabled).toBe(true)
+
     gateControl.open?.()
-    // The authoritative response keeps page 3: it really does exist.
+    // The authoritative response updates the list, the counter and the controls
+    // together, and page 3 really does exist.
     expect(await screen.findByText('Показано 21–30 из 41')).toBeTruthy()
+    expect(screen.getAllByTestId('my-review-card')).toHaveLength(10)
+    expect((screen.getByLabelText('Показывать по') as HTMLSelectElement).value).toBe('10')
+    expect((screen.getByLabelText('Показывать по') as HTMLSelectElement).disabled).toBe(false)
     expect(window.location.search).toContain('page=3')
     expect(window.location.search).toContain('page_size=10')
     expect(screen.getByRole('button', { current: 'page' }).textContent).toBe('3')
