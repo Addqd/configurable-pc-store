@@ -9,6 +9,9 @@
 const PRIVATE_ENDPOINT_PATTERNS: readonly RegExp[] = [
   /^\/api\/v1\/auth\/(?:me|profile|password|logout|delete)$/,
   /^\/api\/v1\/profile$/,
+  // The own-reviews list belongs to one account, so it is as private as the
+  // profile itself: a nested profile path is not covered by the exact match above.
+  /^\/api\/v1\/profile\/reviews(?:\/|$)/,
   /^\/api\/v1\/cart(?:\/|$)/,
   /^\/api\/v1\/builds(?:\/|$)/,
   /^\/api\/v1\/favorites(?:\/|$)/,

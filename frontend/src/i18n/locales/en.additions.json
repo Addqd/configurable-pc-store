@@ -111,5 +111,21 @@
     "rate_unavailable": "Exchange rates are unavailable. Prices are shown in rubles.",
     "rate_status": "CBR rate as of {{date}}",
     "rate_stale": "CBR rate as of {{date}}. The data may be out of date."
+  },
+  "my_reviews": {
+    "title": "My reviews",
+    "subtitle": "All your reviews of purchased products in one place",
+    "to_product": "View product",
+    "empty_title": "You have not written any reviews yet",
+    "empty_desc": "Reviews of purchased products will appear here.",
+    "empty_cta": "Go to the catalog",
+    "login_title": "Sign in to see your reviews",
+    "login_desc": "Reviews are visible to the account owner only.",
+    "page_size": "Show per page",
+    "pages": "Pages",
+    "prev_page": "Previous page",
+    "next_page": "Next page",
+    "page": "Page {{page}}",
+    "shown": "Showing {{from}}–{{to}} of {{total}}"
   }
 }

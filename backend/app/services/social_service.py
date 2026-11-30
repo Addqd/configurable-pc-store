@@ -6,9 +6,17 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.models import Favorite, Order, OrderItem, Product, Review, User
+from app.models import (
+    Favorite,
+    Order,
+    OrderItem,
+    Product,
+    ProductType,
+    Review,
+    User,
+)
 from app.schemas.catalog import FilterOptionsOut, PaginatedProductsOut
 from app.services import catalog as catalog_service
 from app.services import event_service
@@ -154,6 +162,56 @@ def get_product_reviews(
         "page_size": page_size,
         "total_pages": max(1, (total + page_size - 1) // page_size),
         "average_rating": float(avg or 0),
+    }
+
+
+def get_my_reviews(
+    db: Session,
+    user: User,
+    page: int = 1,
+    page_size: int = 10,
+) -> dict:
+    """The caller's own reviews, newest submitted first, one page at a time.
+
+    Ownership is part of the SQL statement: the account id comes from the
+    authenticated user object and never from a request parameter, so this query
+    cannot return another account's reviews. The predicate is exactly the one the
+    profile counter uses (`user_id`), which also excludes admin-authored reviews
+    because those have no linked account.
+
+    A review is listed for its owner regardless of `is_published`: an owner-scoped
+    view is not the public listing, and the profile counter already counts every
+    review of the account.
+
+    Ordering is `created_at DESC, id DESC` — the submission instant, with the id as
+    a total tie-breaker so equal timestamps can never move between pages — and it is
+    applied before `LIMIT/OFFSET` on the same statement the count describes.
+    """
+    owned = Review.user_id == user.id
+    total = db.scalar(select(func.count(Review.id)).where(owned)) or 0
+    reviews = list(
+        db.scalars(
+            select(Review)
+            .where(owned)
+            .options(
+                # Product, type and category in the page statement; images in one
+                # extra statement. No query is issued per review.
+                joinedload(Review.product)
+                .joinedload(Product.product_type)
+                .joinedload(ProductType.category),
+                joinedload(Review.product).selectinload(Product.images),
+            )
+            .order_by(Review.created_at.desc(), Review.id.desc())
+            .limit(page_size)
+            .offset((page - 1) * page_size)
+        ).all()
+    )
+    return {
+        "reviews": reviews,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
     }
 
 

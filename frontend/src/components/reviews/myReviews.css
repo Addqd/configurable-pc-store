@@ -1,0 +1,46 @@
+/* ==========================================================================
+   «Мои отзывы» page typography
+   --------------------------------------------------------------------------
+   Tektur is the display face of the approved reference: the page heading and the
+   empty-state heading use it, while every ordinary interface string stays in the
+   storefront's Inter stack. Font files are imported locally by the page
+   component, and no global storefront font is redefined here, so no other page
+   changes appearance.
+
+   Size follows the reference frame (a 1440 px desktop page scaled to 1672 px):
+   the heading's cap height there is ≈ 23 CSS px, i.e. a 32 px Tektur line.
+   ========================================================================== */
+
+.pc-my-reviews-title {
+  font-family: 'Tektur Variable', var(--font-sans);
+  font-weight: 700;
+  font-size: clamp(1.75rem, 2.3vw, 2.375rem);
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: var(--color-text-primary);
+}
+
+.pc-my-reviews-subtitle {
+  font-family: 'Inter Variable', var(--font-sans);
+  color: var(--color-text-muted);
+}
+
+.pc-my-reviews-empty-title {
+  font-family: 'Tektur Variable', var(--font-sans);
+  font-weight: 600;
+  font-size: clamp(1.4rem, 2.15vw, 1.95rem);
+  line-height: 1.3;
+  color: var(--color-text-primary);
+}
+
+/* Review, reply and product strings are ordinary interface text. */
+.pc-my-reviews-body {
+  font-family: 'Inter Variable', var(--font-sans);
+}
+
+/* The reference keeps every collapsed card at one height; only an expanded
+   review or reply may grow its own card, and it shrinks back when collapsed. A
+   floor rather than a fixed height: content that needs more space is never clipped. */
+.pc-my-review-card {
+  min-height: var(--pc-my-review-card-height, 160px);
+}

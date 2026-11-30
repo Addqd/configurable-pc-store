@@ -198,13 +198,15 @@ function AccountContent() {
                   ? <AccountStatValueSkeleton />
                   : <strong className="block text-3xl text-text-primary">{purchaseCount}</strong>}
               </Link>
-              <div className="min-w-0 lg:w-[160px] rounded-xl border border-border bg-surface-2 p-5">
+              {/* The reviews counter opens the own-reviews page, exactly like the
+                  favourites and purchases cards open theirs. */}
+              <Link to="/account/reviews" className="min-w-0 lg:w-[160px] rounded-xl border border-border bg-surface-2 p-5 hover:border-primary transition-colors">
                 <span className="flex items-center justify-center w-14 h-14 mb-3 rounded-full bg-primary/10 text-primary"><FiMessageSquare className="w-6 h-6" /></span>
                 <span className="block text-sm text-text-muted mb-1">{t('account.reviews')}</span>
                 {profileStats.isLoading
                   ? <AccountStatValueSkeleton />
                   : <strong className="block text-3xl text-text-primary">{reviewCount}</strong>}
-              </div>
+              </Link>
             </div>
           </div>
         </section>

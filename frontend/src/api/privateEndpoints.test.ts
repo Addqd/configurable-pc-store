@@ -32,6 +32,31 @@ describe('admin endpoints are session-scoped', () => {
   })
 })
 
+describe('own reviews are session-scoped', () => {
+  it('classifies the nested profile reviews path as private', () => {
+    expect(isPrivateEndpoint('/api/v1/profile/reviews')).toBe(true)
+    expect(isPrivateEndpoint('/api/v1/profile/reviews/')).toBe(true)
+    expect(isPrivateEndpoint('/api/v1/profile')).toBe(true)
+    // Neighbouring public paths must stay public.
+    expect(isPrivateEndpoint('/api/v1/products/12/reviews')).toBe(false)
+    expect(isPrivateEndpoint('/api/v1/profilex/reviews')).toBe(false)
+    expect(isPrivateEndpoint('/api/v1/profile/reviews-archive')).toBe(false)
+  })
+
+  it('never serves one account\u2019s reviews from another account\u2019s cache entry', () => {
+    queryClient.setQueryData(['/api/v1/profile/reviews', { page: 1, page_size: 10 }], { items: ['user a'] })
+    queryClient.setQueryData(['/api/v1/profile', undefined], { review_count: 3 })
+    queryClient.setQueryData(['/api/v1/products', { page: 1, page_size: 49 }], { items: ['public'] })
+    expect(isPrivateQueryKey(['/api/v1/profile/reviews'])).toBe(true)
+
+    clearPrivateQueryCache()
+
+    expect(queryClient.getQueryData(['/api/v1/profile/reviews', { page: 1, page_size: 10 }])).toBeUndefined()
+    expect(queryClient.getQueryData(['/api/v1/profile', undefined])).toBeUndefined()
+    expect(queryClient.getQueryData(['/api/v1/products', { page: 1, page_size: 49 }])).toEqual({ items: ['public'] })
+  })
+})
+
 describe('favorites endpoints are session-scoped', () => {
   it('marks both favorites catalog paths as private', () => {
     expect(isPrivateEndpoint('/api/v1/favorites')).toBe(true)

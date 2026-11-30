@@ -14,11 +14,15 @@ from app.schemas.catalog import FilterOptionsOut, PaginatedProductsOut
 from app.schemas.social import (
     FavoriteListOut,
     FavoriteOut,
+    MyReviewOut,
+    MyReviewProductOut,
+    PaginatedMyReviewsOut,
     PaginatedReviewsOut,
     ReviewCreate,
     ReviewOut,
     ReviewUpdate,
 )
+from app.services import catalog as catalog_service
 from app.services import social_service as svc
 
 router = APIRouter(prefix="/api/v1", tags=["social"])
@@ -59,6 +63,29 @@ def _review(r: Review) -> ReviewOut:
         is_published=r.is_published,
         store_reply=r.store_reply,
         displayed_at=r.displayed_at,
+    )
+
+
+def _my_review(r: Review) -> MyReviewOut:
+    """One own review with the product's current identity and cover image."""
+    product = r.product
+    return MyReviewOut(
+        id=r.id,
+        product_id=r.product_id,
+        rating=r.rating,
+        body=r.body,
+        created_at=r.created_at,
+        store_reply=r.store_reply,
+        product=MyReviewProductOut(
+            id=product.id,
+            slug=product.slug,
+            name=product.name,
+            category=product.product_type.category.name,
+            price=product.price,
+            # The catalog's own cover rule, so this list can never disagree with
+            # the product card about which image is the main one.
+            cover_image_url=catalog_service.cover_image_url(product),
+        ),
     )
 
 
@@ -251,6 +278,30 @@ def delete_review(
     if review is None:
         raise HTTPException(status_code=404, detail="Review not found")
     svc.delete_review(db, review, current_user)
+
+
+@router.get("/profile/reviews", response_model=PaginatedMyReviewsOut)
+def get_my_reviews(
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=50)] = 10,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session, scope="function"),
+) -> PaginatedMyReviewsOut:
+    """Every review of the authenticated account, newest submitted first.
+
+    The account comes from the bearer token only, so no parameter can select
+    another account's reviews. Each item carries the current product identity
+    (slug, name, category, price, cover image) so the list never has to fetch a
+    product per review.
+    """
+    result = svc.get_my_reviews(db, current_user, page, page_size)
+    return PaginatedMyReviewsOut(
+        items=[_my_review(review) for review in result["reviews"]],
+        total=result["total"],
+        page=result["page"],
+        page_size=result["page_size"],
+        total_pages=result["total_pages"],
+    )
 
 
 @router.get("/profile")
