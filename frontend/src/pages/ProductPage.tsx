@@ -11,6 +11,7 @@ import { ProductSpecs } from '../components/ProductSpecs'
 import { ProductReviews, type ReviewSort } from '../components/ProductReviews'
 import { SimilarProducts } from '../components/SimilarProducts'
 import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
+import { notifications } from '../lib/notifications'
 import { useUIStore } from '../stores/uiStore'
 import { useServerCart } from '../api/useServerCart'
 import { productFromDetail } from '../api/catalogAdapter'
@@ -68,7 +69,6 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   const [purchased, setPurchased] = useState(false)
   const [quantity, setQuantity] = useState(1)
   const [sort, setSort] = useState<ReviewSort>('newest')
-  const [shareCopied, setShareCopied] = useState(false)
   const [actionError, setActionError] = useState(false)
   // Reviews are paginated and sorted by the server; only the revealed slice is rendered.
   const reviews = useProductReviews(product.id, sort)
@@ -80,13 +80,35 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   const refresh = () => client.invalidateQueries()
   const reviewMutation = useMutation({ mutationFn: (review: { rating: number; text: string }) => ownQuery.data
     ? updateReviewApiV1ProductsProductIdReviewsPatch(product.id, { rating: review.rating, body: review.text })
-    : createReviewApiV1ProductsProductIdReviewsPost(product.id, { rating: review.rating, body: review.text }), onSuccess: refresh })
-  const deleteReview = useMutation({ mutationFn: () => deleteReviewApiV1ProductsProductIdReviewsDelete(product.id), onSuccess: refresh })
+    : createReviewApiV1ProductsProductIdReviewsPost(product.id, { rating: review.rating, body: review.text }),
+  // Whether this submission creates or edits the own review is decided when the
+  // operation starts, not when it settles.
+  onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null, editing: !!ownQuery.data }),
+  onSuccess: (_data, _variables, context) => {
+    void refresh()
+    // A submitted customer review may still require moderation, so the message
+    // only confirms the submission, never a publication.
+    notifications.success(context?.editing ? 'notifications.review.updated' : 'notifications.review.created', { accountId: context?.owner })
+  },
+  onError: (_error, _variables, context) => {
+    notifications.error(context?.editing ? 'notifications.review.update_failed' : 'notifications.review.create_failed', { accountId: context?.owner })
+  } })
+  const deleteReview = useMutation({ mutationFn: () => deleteReviewApiV1ProductsProductIdReviewsDelete(product.id),
+    onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
+    onSuccess: (_data, _variables, context) => { void refresh(); notifications.success('notifications.review.deleted', { accountId: context?.owner }) },
+    onError: (_error, _variables, context) => { notifications.error('notifications.review.delete_failed', { accountId: context?.owner }) } })
   const isFavorite = favorite.data?.is_favorited === true
-  const favoriteMutation = useMutation({ mutationFn: async () => {
-    if (isFavorite) await removeFavoriteApiV1FavoritesProductIdDelete(product.id)
-    else await addFavoriteApiV1FavoritesProductIdPost(product.id)
-  }, onSuccess: refresh })
+  const favoriteMutation = useMutation({ mutationFn: async (addToFavorites: boolean) => {
+    if (addToFavorites) await addFavoriteApiV1FavoritesProductIdPost(product.id)
+    else await removeFavoriteApiV1FavoritesProductIdDelete(product.id)
+  }, onMutate: (addToFavorites: boolean) => ({ owner: useAccountStore.getState().activeAccountId ?? null, addToFavorites }),
+  onSuccess: (_data, _variables, context) => {
+    void refresh()
+    notifications.success(context?.addToFavorites ? 'notifications.favorites.added' : 'notifications.favorites.removed', { accountId: context?.owner })
+  },
+  onError: (_error, _variables, context) => {
+    notifications.error(context?.addToFavorites ? 'notifications.favorites.add_failed' : 'notifications.favorites.remove_failed', { accountId: context?.owner })
+  } })
   const current = { ...product, rating: reviews.loaded ? reviews.averageRating : product.rating, reviewCount: reviews.loaded ? reviews.total : product.reviewCount }
   const requireAccount = () => { if (account) return true; openAuth('login'); return false }
   const buy = async (count: number) => {
@@ -108,24 +130,25 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
     finally { buying.current = false; setBuyPending(false) }
   }
   const share = async () => {
-    if (await copyToClipboard(`${window.location.origin}/products/${product.slug}`)) {
-      setShareCopied(true); window.setTimeout(() => setShareCopied(false), 1500)
-    }
+    // The real result of the clipboard helper decides the message: a failed copy
+    // is never reported as a success.
+    const copied = await copyToClipboard(`${window.location.origin}/products/${product.slug}`)
+    if (copied) notifications.info('notifications.clipboard.link_copied')
+    else notifications.error('notifications.clipboard.link_copy_failed')
   }
 
   // `w-full` keeps the previous content width now that main is a flex item.
   return <StorefrontLayout
     mainClassName="mx-auto w-full max-w-[1320px] px-4 pb-8 pt-24"
-    overlays={shareCopied && <div role="status" className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-text-primary px-4 py-2 text-sm font-medium text-surface shadow-lg">{t('product.link_copied')}</div>}
   >
       <BackButton className="mb-5" />
       {purchased && <p role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 text-green-700 dark:border-green-800 dark:bg-green-950/20 dark:text-green-400">{t('cart.order_success')}</p>}
-      {(actionError || cart.add.isError || favorite.isError || ownQuery.isError || favoriteMutation.isError || deleteReview.isError) && <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p>}
+      {(actionError || favorite.isError || ownQuery.isError) && <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p>}
       <div className="grid grid-cols-1 gap-6 rounded-2xl border border-border bg-surface p-4 sm:p-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
         <div className="min-w-0 lg:pr-4"><ProductGallery product={current} /></div>
         <ProductInfo product={current} quantity={quantity} isFavorite={isFavorite} buyPending={buyPending} favoriteDisabled={!!account && (!favorite.isSuccess || favoriteMutation.isPending)} onQuantityChange={setQuantity}
           onAddToCart={count => cart.addProduct(product.id, count)} onBuyNow={buy}
-          onToggleFavorite={() => { if (requireAccount()) favoriteMutation.mutate() }} onShare={share} />
+          onToggleFavorite={() => { if (requireAccount()) favoriteMutation.mutate(!isFavorite) }} onShare={share} />
       </div>
       <div className="mt-6"><ProductDescription product={current} /></div>
       <div className="mt-6"><ProductSpecs product={current} /></div>

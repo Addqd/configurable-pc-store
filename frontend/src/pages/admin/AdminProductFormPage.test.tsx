@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { act } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { createTestQueryClient, render } from '../../test-utils'
+import { notifications } from '../../lib/notifications'
 import i18n from '../../i18n'
 import { AdminProductFormPage } from './AdminProductFormPage'
 import {
@@ -182,6 +183,11 @@ describe('admin product creation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Добавить товар' }))
     expect(await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).toBeTruthy()
     expect(callsTo(fetchMock, '/api/v1/admin/products').filter(([, init]) => init.method === 'POST')).toHaveLength(1)
+    // The committed product and the failed image batch are reported separately:
+    // the creation is never claimed to be complete.
+    expect(notifiedKeys()).toContain('notifications.admin.product_created')
+    expect(notifiedKeys()).toContain('notifications.admin.images_upload_failed')
+    expect(notifiedKeys()).not.toContain('notifications.admin.images_uploaded')
 
     const banner = screen.getByText('Товар создан, но не удалось загрузить изображения: 1.').closest('[role="alert"]')
     if (!banner) throw new Error('upload failure banner missing')
@@ -207,6 +213,8 @@ describe('admin product creation', () => {
     expect(await screen.findByText('Товар создан, но порядок изображений не сохранён.')).toBeTruthy()
     // The failed ordering must not be reported as a completed creation.
     expect(screen.queryByText('EDIT PAGE')).toBeNull()
+    expect(notifiedKeys()).toContain('notifications.admin.images_uploaded')
+    expect(notifiedKeys()).toContain('notifications.admin.image_order_failed')
     expect(callsTo(fetchMock, '/api/v1/admin/products/900/images').filter(([, init]) => init.method === 'POST')).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Повторить сохранение порядка' }))
@@ -283,7 +291,7 @@ describe('admin product editing', () => {
         <Routes>
           <Route path="/admin/products/:productId/edit" element={<AdminProductFormPage />} />
         </Routes>
-      </MemoryRouter>,
+    </MemoryRouter>,
     )
 
     const price = (await screen.findByLabelText(/Цена, ₽/)) as HTMLInputElement
@@ -309,7 +317,7 @@ describe('admin product editing', () => {
     // the save goes through the shared helper that awaits them: a direct click can
     // land on a disabled button and silently send nothing.
     await submitForm()
-    expect(await screen.findByText('Изменения сохранены')).toBeTruthy()
+    await waitFor(() => expect(notifiedKeys()).toContain('notifications.admin.product_saved'))
 
     const patch = callsTo(fetchMock, '/api/v1/admin/products/7').find(([, init]) => init.method === 'PATCH')
     expect((requestBody(patch?.[1] ?? {}) as { price: string }).price).toBe('64990.00')
@@ -378,7 +386,7 @@ describe('admin product editing', () => {
         <Routes>
           <Route path="/admin/products/:productId/edit" element={<AdminProductFormPage />} />
         </Routes>
-      </MemoryRouter>,
+    </MemoryRouter>,
     )
     await screen.findByRole('heading', { name: 'Редактирование товара' })
     await waitFor(() => expect(document.querySelectorAll('[data-gallery-index]')).toHaveLength(3))
@@ -429,7 +437,7 @@ describe('admin product editing', () => {
         <Routes>
           <Route path="/admin/products/:productId/edit" element={<AdminProductFormPage />} />
         </Routes>
-      </MemoryRouter>,
+    </MemoryRouter>,
     )
     await screen.findByRole('heading', { name: 'Редактирование товара' })
     await waitFor(() => expect(document.querySelectorAll('[data-gallery-index]')).toHaveLength(2))
@@ -461,6 +469,15 @@ const submitForm = async () => {
   await screen.findByLabelText('Объём памяти')
   fireEvent.click(document.querySelector('form button[type="submit"]') as HTMLButtonElement)
 }
+
+/**
+ * Message keys of the notifications this page produced.
+ *
+ * The form is asserted through the shared notification API instead of the
+ * rendered card: the card itself is covered by the notification tests, while
+ * this file owns the product form's behaviour.
+ */
+const notifiedKeys = () => notifications.getVisible().map((item) => item.messageKey)
 
 describe('admin product price parsing', () => {
   it('reads a RU fractional price as the same amount', async () => {
@@ -843,7 +860,7 @@ describe('admin product upload retry cache refresh', () => {
           <Route path="/admin/products/new" element={<AdminProductFormPage />} />
           <Route path="/admin/products/:productId/edit" element={<div>EDIT PAGE</div>} />
         </Routes>
-      </MemoryRouter>,
+    </MemoryRouter>,
       { client },
     )
   }
@@ -981,7 +998,7 @@ describe('admin product upload invalidation and stale navigation', () => {
           <Route path="/admin/products/new" element={<AdminProductFormPage />} />
           <Route path="/admin/products/:productId/edit" element={<div>EDIT PAGE</div>} />
         </Routes>
-      </MemoryRouter>,
+    </MemoryRouter>,
       { client },
     )
   }
@@ -1204,7 +1221,7 @@ describe('admin product upload invalidation and stale navigation', () => {
           <Route path="/admin/products/:productId/edit" element={<div>EDIT PAGE</div>} />
           <Route path="/admin/products" element={<div>PRODUCTS LIST</div>} />
         </Routes>
-      </MemoryRouter>,
+    </MemoryRouter>,
       { client },
     )
 
@@ -1462,7 +1479,7 @@ describe('admin product gallery concurrency', () => {
           <Route path="/admin/products/new" element={<AdminProductFormPage />} />
           <Route path="/admin/products/:productId/edit" element={<div>EDIT PAGE</div>} />
         </Routes>
-      </MemoryRouter>,
+    </MemoryRouter>,
     )
 
     const banner = await submitCreationWithFile()
@@ -2206,7 +2223,7 @@ describe('admin product category transition', () => {
     clickSubmit()
 
     expect(await screen.findByText(/Характеристика не подходит категории/)).toBeTruthy()
-    expect(screen.queryByText('Изменения сохранены')).toBeNull()
+    expect(notifiedKeys()).not.toContain('notifications.admin.product_saved')
     expect((confirmationBox() as HTMLInputElement).checked).toBe(true)
 
     clickSubmit()
@@ -2216,7 +2233,8 @@ describe('admin product category transition', () => {
       .filter(([, init]) => init.method === 'PATCH')
     expect((requestBody(attempts[1][1]) as PatchBody).remove_characteristics?.slice().sort())
       .toEqual(['chipset', 'memory_bus', 'memory_size'])
-    expect(await screen.findByText('Изменения сохранены')).toBeTruthy()
+    // The rejected attempt never claimed success; the accepted one does.
+    await waitFor(() => expect(notifiedKeys()).toContain('notifications.admin.product_saved'))
   })
 
   it('restores numeric values, option ids and all three dimensions on the way back', async () => {

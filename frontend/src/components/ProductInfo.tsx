@@ -1,10 +1,10 @@
 import { catalogDisplay } from '../i18n/catalogDisplay'
 import { characteristicLines } from '../i18n/characteristics'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useRef, useState } from 'react'
 import type { EnrichedProduct } from '../data/productDetails'
 import { useFormatPrice } from '../utils/useFormatPrice'
 import { copyToClipboard } from '../utils/copyToClipboard'
+import { notifications } from '../lib/notifications'
 import { StarRating } from './StarRating'
 import { FiCopy, FiShare2, FiHeart } from 'react-icons/fi'
 
@@ -35,19 +35,12 @@ export function ProductInfo({
 }: ProductInfoProps) {
   const { t, i18n } = useTranslation()
   const formatPrice = useFormatPrice()
-  const [copied, setCopied] = useState(false)
-  const copyTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => () => {
-    if (copyTimeout.current !== null) clearTimeout(copyTimeout.current)
-  }, [])
 
   const handleCopy = async () => {
-    const ok = await copyToClipboard(product.article)
-    if (!ok) return
-    setCopied(true)
-    if (copyTimeout.current !== null) clearTimeout(copyTimeout.current)
-    copyTimeout.current = setTimeout(() => setCopied(false), 1200)
+    // The shared clipboard helper's real answer decides the notification.
+    const copied = await copyToClipboard(product.article)
+    if (copied) notifications.info('notifications.clipboard.article_copied')
+    else notifications.error('notifications.clipboard.article_copy_failed')
   }
 
   const specs = characteristicLines(
@@ -83,7 +76,7 @@ export function ProductInfo({
           aria-label={t('product.copy_sku', { article: product.article })}
         >
           {product.article}
-          {copied ? <span className="text-xs text-emerald-500">{t('product.copied')}</span> : <FiCopy className="h-4 w-4 text-text-muted" />}
+          <FiCopy className="h-4 w-4 text-text-muted" />
         </button>
       </div>}
 

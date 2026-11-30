@@ -6,6 +6,10 @@ import { mockCatalogFetch } from '../test-api'
 import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { ProductPage } from './ProductPage'
+import { notifications } from '../lib/notifications'
+
+/** Message keys of the notifications this page produced. */
+const notifiedKeys = () => notifications.getVisible().map((item) => item.messageKey)
 
 vi.mock('../components/Header', () => ({ Header: () => <div /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div /> }))
@@ -60,6 +64,27 @@ describe('server product page', () => {
     const button = await screen.findByRole('button', { name: /SKU-TEST-13/ })
     fireEvent.click(button)
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('SKU-TEST-13'))
+    // The real result of the clipboard helper is what the user is told.
+    await waitFor(() => expect(notifiedKeys()).toEqual(['notifications.clipboard.article_copied']))
+  })
+
+  it('never claims a copied SKU when the clipboard rejected the write', async () => {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: /SKU-TEST-13/ }))
+    await waitFor(() => expect(notifiedKeys()).toEqual(['notifications.clipboard.article_copy_failed']))
+  })
+
+  it('reports the shared product link through the global notification', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Поделиться товаром' }))
+    await waitFor(() => expect(notifiedKeys()).toEqual(['notifications.clipboard.link_copied']))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/products/cpu-ryzen-5-7600'))
   })
 
   it('uses muted availability styling when the product is out of stock', async () => {

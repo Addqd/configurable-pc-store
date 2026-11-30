@@ -34,7 +34,6 @@ export function ProductReviewsPanel({ productId }: { productId: number }) {
   const [search, setSearch] = useState('')
   const query = useDebouncedValue(search, 300)
   const [editor, setEditor] = useState<EditorState>(null)
-  const [notice, setNotice] = useState<string | null>(null)
 
   const reviews = useListReviewsApiV1AdminReviewsGet({
     product_id: productId,
@@ -53,11 +52,9 @@ export function ProductReviewsPanel({ productId }: { productId: number }) {
   const resetPage = <T,>(setter: (value: T) => void) => (value: T) => {
     setter(value)
     setPage(1)
-    setNotice(null)
   }
 
   const openEditor = (next: { mode: 'create' } | { mode: 'edit'; review: AdminReviewOut }) => {
-    setNotice(null)
     setEditor({ ...next, id: nextEditorId() })
   }
 
@@ -82,12 +79,6 @@ export function ProductReviewsPanel({ productId }: { productId: number }) {
           {t('admin.reviews.add')}
         </button>
       </div>
-
-      {notice && (
-        <p role="status" className="mt-4 rounded-lg border border-border bg-surface-3 px-3 py-2 text-sm text-text-primary">
-          <span className="mr-2 text-success" aria-hidden="true">✓</span>{notice}
-        </p>
-      )}
 
       <div className="mt-4 space-y-3">
         <div className="relative">
@@ -156,8 +147,8 @@ export function ProductReviewsPanel({ productId }: { productId: number }) {
           productId={productId}
           review={editor.mode === 'edit' ? editor.review : null}
           onClose={() => closeEditor(editor.id)}
-          onSaved={(message) => { setPage(1); setNotice(message) }}
-          onDeleted={() => { setPage(1); setNotice(t('admin.reviews.deleted')) }}
+          onSaved={() => setPage(1)}
+          onDeleted={() => setPage(1)}
         />
       )}
 

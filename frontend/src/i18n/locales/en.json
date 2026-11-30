@@ -37,6 +37,7 @@
     "search_empty": "Nothing found",
     "nav": {
       "home": "Home",
+      "catalog": "Catalog",
       "builder": "PC Configurator",
       "prebuilt": "Prebuilt PCs",
       "components": "Components",

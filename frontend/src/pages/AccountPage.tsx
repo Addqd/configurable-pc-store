@@ -3,10 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
+import { notifications } from '../lib/notifications'
 import { useGetOrdersApiV1CartOrdersGet, useGetProfileApiV1ProfileGet } from '../api/generated/client'
 import { useUIStore } from '../stores/uiStore'
 import placeholder from '../assets/placeholder.jpg'
-import { FiCamera, FiCheck, FiAlertCircle, FiTrash2, FiShoppingCart, FiMessageSquare, FiEye, FiEyeOff, FiHeart } from 'react-icons/fi'
+import { FiCamera, FiAlertCircle, FiTrash2, FiShoppingCart, FiMessageSquare, FiEye, FiEyeOff, FiHeart } from 'react-icons/fi'
 import { Link } from 'react-router'
 import { AccountSkeleton, AccountStatValueSkeleton } from '../components/skeletons/StoreSkeletons'
 
@@ -83,13 +84,11 @@ function AccountContent() {
   const [profileDraft, setProfileDraft] = useState<{
     originalName: string; originalEmail: string; name: string; email: string
   } | null>(null)
-  const [profileMessage, setProfileMessage] = useState('')
   const [profileError, setProfileError] = useState('')
   const [avatarError, setAvatarError] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [repeatPassword, setRepeatPassword] = useState('')
-  const [passwordMessage, setPasswordMessage] = useState('')
   const [passwordError, setPasswordError] = useState('')
   const [changingPassword, setChangingPassword] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
@@ -121,24 +120,33 @@ function AccountContent() {
 
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    setProfileMessage('')
     setProfileError('')
+    const owner = account?.id ?? null
     const result = await updateProfile({ displayName: name, email })
-    if (result.success) setProfileMessage(t('account.profile_saved'))
-    else setProfileError(result.error)
+    if (result.success) notifications.success('notifications.account.saved', { accountId: owner })
+    else {
+      // The server's own wording (e.g. a taken email) stays next to the fields as
+      // the actionable detail; the shared notification reports the failure.
+      setProfileError(result.error)
+      notifications.error('notifications.account.save_failed', { accountId: owner })
+    }
   }
 
   const savePassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (changingPassword) return
-    setPasswordMessage(''); setPasswordError('')
+    setPasswordError('')
     if (newPassword !== repeatPassword) { setPasswordError(t('account.passwords_mismatch')); return }
     setChangingPassword(true)
     try {
       const result = await changePassword(currentPassword, newPassword)
       if (result.success) {
         setCurrentPassword(''); setNewPassword(''); setRepeatPassword('')
-        setPasswordMessage(t('account.password_changed'))
+        // Changing a password ends the session by design, so this confirmation is
+        // deliberately session-independent: it carries no account data and must
+        // still be readable after the session it belongs to is gone. Every
+        // account-specific result stays bound to its session.
+        notifications.success('notifications.account.password_changed', { accountId: null })
         openAuthModal('login')
       } else setPasswordError(result.error)
     } catch { setPasswordError(t('account.password_change_error')) }
@@ -154,8 +162,10 @@ function AccountContent() {
     try {
       const image = await imageToAvatar(file)
       if (!uploadingFor || useAccountStore.getState().activeAccountId !== uploadingFor) return
-      if (!await setAvatar(image)) setAvatarError(t('account.avatar_error_save'))
+      if (await setAvatar(image)) notifications.success('notifications.account.avatar_updated', { accountId: uploadingFor })
+      else notifications.error('notifications.account.avatar_update_failed', { accountId: uploadingFor })
     } catch (error) {
+      // File type/size problems are form validation: they stay next to the control.
       const msg = error instanceof Error ? t(error.message) : t('account.avatar_error_load')
       setAvatarError(msg)
     }
@@ -226,7 +236,6 @@ function AccountContent() {
               </div>
             </div>
             {profileError && <p role="alert" className="text-sm text-red-500 mb-3 flex items-center gap-2"><FiAlertCircle />{profileError}</p>}
-            {profileMessage && <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400 mb-3 flex items-center gap-2"><FiCheck />{profileMessage}</p>}
             <button type="submit" className="rounded-lg px-7 py-3 bg-primary text-white dark:text-[#08090C] font-medium hover:bg-primary-hover transition-colors">{t('account.save_changes')}</button>
           </form>
         </section>
@@ -240,7 +249,6 @@ function AccountContent() {
               <PasswordField id="pwd-confirm" labelKey="account.repeat_new_password" value={repeatPassword} onChange={setRepeatPassword} />
             </div>
             {passwordError && <p role="alert" className="text-sm text-red-500 mb-3 flex items-center gap-2"><FiAlertCircle />{passwordError}</p>}
-            {passwordMessage && <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400 mb-3 flex items-center gap-2"><FiCheck />{passwordMessage}</p>}
             <button type="submit" disabled={changingPassword}
               className="rounded-lg px-7 py-3 bg-primary text-white dark:text-[#08090C] font-medium hover:bg-primary-hover disabled:opacity-50 transition-colors">{t('account.change_password')}</button>
           </form>

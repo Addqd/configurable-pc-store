@@ -7,6 +7,7 @@ import i18n from '../i18n'
 
 vi.mock('react-icons/fi', () => ({
   FiHome: () => <div data-testid="fi-home" />,
+  FiGrid: () => <div data-testid="fi-grid" />,
   FiTool: () => <div data-testid="fi-tool" />,
   FiBox: () => <div data-testid="fi-box" />,
   FiCpu: () => <div data-testid="fi-cpu" />,
@@ -23,6 +24,7 @@ vi.mock('react-icons/hi2', () => ({
 
 const APPROVED_LABELS = [
   'Главная',
+  'Каталог',
   'Конфигуратор ПК',
   'Готовые сборки',
   'Комплектующие',
@@ -35,6 +37,7 @@ const APPROVED_LABELS = [
 
 const APPROVED_HREFS = [
   '/',
+  '/catalog',
   '/builder',
   '/catalog?category=prebuilt',
   '/catalog?category=components',
@@ -54,6 +57,7 @@ const renderMenu = () =>
 
 const menuLinks = () => screen.getAllByRole('link')
 const menuHrefs = () => menuLinks().map((link) => link.getAttribute('href'))
+const separators = () => document.querySelectorAll('[role="separator"]')
 
 describe('NavigationMenu component', () => {
   afterEach(async () => {
@@ -61,13 +65,29 @@ describe('NavigationMenu component', () => {
     await act(async () => { await i18n.changeLanguage('ru') })
   })
 
-  it('renders exactly the nine approved entries in order', () => {
+  it('renders exactly the ten approved entries in order', () => {
     renderMenu()
     expect(menuLinks()).toHaveLength(APPROVED_LABELS.length)
     expect(menuLinks().map((link) => link.textContent)).toEqual(APPROVED_LABELS)
     APPROVED_LABELS.forEach(label => {
       expect(screen.getByText(label)).toBeTruthy()
     })
+  })
+
+  it('places the catalog entry between home and the configurator', () => {
+    renderMenu()
+    const [home, catalog, builder] = menuLinks()
+    expect(home.textContent).toContain('Главная')
+    expect(catalog.textContent).toContain('Каталог')
+    expect(builder.textContent).toContain('Конфигуратор ПК')
+    // No category filter: the entry opens the whole catalog.
+    expect(catalog.getAttribute('href')).toBe('/catalog')
+    expect(catalog.querySelector('[data-testid="fi-grid"]')).not.toBeNull()
+    // Same row markup, chevron and icon size as every other entry.
+    expect(catalog.className).toBe(
+      'flex items-center gap-3 px-4 py-2.5 text-sm text-text-primary hover:bg-primary-light hover:text-primary rounded-lg transition-colors',
+    )
+    expect(catalog.querySelector('[data-testid="hi-chevron"]')).not.toBeNull()
   })
 
   it('removes the sales, help and about entries', () => {
@@ -82,23 +102,26 @@ describe('NavigationMenu component', () => {
   it('keeps every destination untouched', () => {
     renderMenu()
     expect(menuHrefs()).toEqual(APPROVED_HREFS)
-    expect(menuLinks()[1].textContent).toContain('Конфигуратор ПК')
-    expect(menuHrefs()[1]).toBe('/builder')
   })
 
-  it('renders no separator inside the menu', () => {
+  it('renders exactly one separator, directly after the configurator entry', () => {
     renderMenu()
-    expect(document.querySelectorAll('.border-t')).toHaveLength(0)
-    expect(document.querySelectorAll('.my-1')).toHaveLength(0)
-    // Every entry is a direct child of the menu panel, without wrapper elements.
+    expect(separators()).toHaveLength(1)
+    const separator = separators()[0] as HTMLElement
     const panel = document.querySelector('.w-\\[280px\\]') as HTMLElement
-    expect(panel.children).toHaveLength(APPROVED_LABELS.length)
-    expect([...panel.children].every((child) => child.tagName === 'A')).toBe(true)
+    const children = [...panel.children]
+    const index = children.indexOf(separator)
+    // Rows are `A` elements with the divider between the third and fourth row.
+    expect(index).toBe(3)
+    expect(children[index - 1].textContent).toContain('Конфигуратор ПК')
+    expect(children[index + 1].textContent).toContain('Готовые сборки')
+    expect(separator.className).toBe('mx-4 my-2 border-t border-border')
+    expect(separator.getAttribute('aria-orientation')).toBe('horizontal')
   })
 
   it('keeps the approved item markup', () => {
     renderMenu()
-    const [home, configurator] = menuLinks()
+    const [home, , configurator] = menuLinks()
     expect(home.className).toBe(
       'flex items-center gap-3 px-4 py-2.5 text-sm text-text-primary hover:bg-primary-light hover:text-primary rounded-lg transition-colors',
     )
@@ -118,11 +141,13 @@ describe('NavigationMenu component', () => {
     expect(screen.getByText('Сетевое оборудование')).toBeTruthy()
 
     await act(async () => { await i18n.changeLanguage('en') })
+    expect(screen.getByText('Catalog')).toBeTruthy()
     expect(screen.getByText('Networking')).toBeTruthy()
     expect(screen.getByText('PC Configurator')).toBeTruthy()
     expect(screen.queryByText('Сетевое оборудование')).toBeNull()
     expect(menuLinks()).toHaveLength(APPROVED_LABELS.length)
     expect(menuHrefs()).toEqual(APPROVED_HREFS)
+    expect(separators()).toHaveLength(1)
   })
 
   it('calls onClose when a menu item is clicked', () => {
@@ -133,6 +158,17 @@ describe('NavigationMenu component', () => {
       </MemoryRouter>
     )
     fireEvent.click(screen.getByText('Главная'))
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('closes the menu when the catalog entry is clicked', () => {
+    const onClose = vi.fn()
+    render(
+      <MemoryRouter>
+        <NavigationMenu onClose={onClose} />
+      </MemoryRouter>
+    )
+    fireEvent.click(screen.getByText('Каталог'))
     expect(onClose).toHaveBeenCalled()
   })
 

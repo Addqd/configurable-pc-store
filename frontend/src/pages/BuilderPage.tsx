@@ -1,5 +1,4 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useAccountStore } from '../stores/accountStore'
@@ -16,6 +15,7 @@ import {
   type BuilderSelections,
 } from '../stores/builderStore'
 import { createBuildApiV1BuildsPost, updateBuildApiV1BuildsBuildIdPut, addBuildApiV1CartBuildsPost, useGetBuildApiV1BuildsBuildIdGet, checkCurrentCompatibilityApiV1BuildsCompatibilityPost } from '../api/generated/client'
+import { notifications } from '../lib/notifications'
 import type { SavedBuildOut } from '../api/generated/model'
 import {
   buildCartRequest, resolveSavedBuildIdentity, type BuildCartRequest, type BuildSelectionItem,
@@ -33,8 +33,6 @@ function selectionItems(selections: BuilderSelections): BuildSelectionItem[] {
 export function BuilderPage() {
   const { t } = useTranslation()
   const [confirmAction, setConfirmAction] = useState<'clear' | null>(null)
-  const [addedToCartFor, setAddedToCartFor] = useState<string | null>(null)
-  const [savedNotice, setSavedNotice] = useState<{ signature: string; message: string } | null>(null)
   const [conflictModalFor, setConflictModalFor] = useState<string | null>(null)
   const [cartError, setCartError] = useState('')
   // A cart submission is guarded synchronously: a second click can arrive before
@@ -70,8 +68,6 @@ export function BuilderPage() {
   const incompatible = phase === 'incompatible'
   const conflicts = incompatible ? checks.filter(item => item.status === 'incompatible') : []
   const unresolved = phase === 'unknown' ? checks.filter(item => item.status === 'unknown') : []
-  const addedToCart = addedToCartFor === signature
-  const saveNotice = savedNotice?.signature === signature ? savedNotice.message : ''
   const showConflicts = conflictModalFor === signature && incompatible && conflicts.length > 0
   const client = useQueryClient()
   const saved = useGetBuildApiV1BuildsBuildIdGet(editingBuildId ?? 0, { query: { enabled: !!activeAccountId && editingBuildId !== null, retry: false } })
@@ -95,11 +91,27 @@ export function BuilderPage() {
   const validationMessage = [
     missing.length > 0 ? t('builder.select_missing', { components: missing.map((category) => t('builder.components.' + category)).join(', ') }) : '',
   ].filter(Boolean).join(' ')
-  const addBuild = useMutation({ mutationFn: (body: BuildCartRequest) => addBuildApiV1CartBuildsPost(body), onSuccess: () => client.invalidateQueries() })
+  const addBuild = useMutation({ mutationFn: (body: BuildCartRequest) => addBuildApiV1CartBuildsPost(body),
+    onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
+    onSuccess: (_data, _variables, context) => {
+      void client.invalidateQueries()
+      notifications.success('notifications.builder.added_to_cart', {
+        accountId: context?.owner,
+        action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
+      })
+    },
+    onError: (_error, _variables, context) => {
+      notifications.error('notifications.builder.add_to_cart_failed', { accountId: context?.owner })
+    } })
   const saveMutation = useMutation({ mutationFn: async ({ name, description }: { name: string; description: string }) => {
     if (editingBuildId === null) return createBuildApiV1BuildsPost({ name, description, items })
     return updateBuildApiV1BuildsBuildIdPut(editingBuildId, { name, description, items })
-  }, onSettled: () => client.invalidateQueries() })
+  }, onMutate: () => ({
+    owner: useAccountStore.getState().activeAccountId ?? null,
+    editing: editingBuildId !== null,
+  }), onSettled: () => client.invalidateQueries(), onSuccess: (_data, _variables, context) => {
+    notifications.success(context?.editing ? 'notifications.builder.updated' : 'notifications.builder.saved', { accountId: context?.owner })
+  } })
 
   const handleAddToCart = async () => {
     // The server re-validates compatibility, stock and prices; this is only the
@@ -107,11 +119,9 @@ export function BuilderPage() {
     if (cartSubmissionRef.current || cartSubmitting || addBuild.isPending) return
     if (!complete || !compatible || checking) return
     if (!activeAccountId) { openAuthModal('login'); return }
-    // Everything the feedback describes is captured now: later edits must not be
+    // The submitted configuration is captured now: later edits must not be
     // reported as bought, and a session change must not receive this answer.
-    const submittedSignature = signature
     const submittedItems = selectionItems(selections)
-    const submittedAccountId = activeAccountId
     // The submission describes the configuration verified above: the opened saved
     // build only when its own selections are exactly these, otherwise the build is
     // sent as the direct configuration the user actually verified.
@@ -124,10 +134,11 @@ export function BuilderPage() {
     setCartSubmitting(true)
     setCartError('')
     try {
+      // The confirmation is emitted by the shared mutation callbacks: one toast
+      // per completed submission, bound to the account that started it.
       await addBuild.mutateAsync(body)
-      if (useAccountStore.getState().activeAccountId === submittedAccountId) setAddedToCartFor(submittedSignature)
     } catch {
-      if (useAccountStore.getState().activeAccountId === submittedAccountId) setCartError(t('builder.cart_error'))
+      // Reported by the mutation's error callback; nothing to keep inline.
     } finally {
       cartSubmissionRef.current = false
       setCartSubmitting(false)
@@ -186,22 +197,21 @@ export function BuilderPage() {
       // The returned row carries the name and selections this flow must use now.
       setSavedRow({ accountId: activeAccountId, build })
       setSaveOpen(false)
-      setSavedNotice({ signature, message: t('builder.save_success', { name: saveName.trim() }) })
     } catch (error) {
-      setSaveError(error instanceof ApiError && error.status === 409
-        ? t('builder.limit_reached')
-        : t('builder.save_error_account'))
+      // The save limit is an actionable form error: it stays next to the field.
+      // Every other failure is reported by the shared error notification.
+      if (error instanceof ApiError && error.status === 409) setSaveError(t('builder.limit_reached'))
+      else notifications.error(editingBuildId !== null ? 'notifications.builder.update_failed' : 'notifications.builder.save_failed', { accountId: activeAccountId })
     }
   }
 
   const confirmClear = () => {
     // Resets selections, verification and every piece of feedback for them.
     clearAll()
-    setAddedToCartFor(null)
     setConflictModalFor(null)
     setCartError('')
-    setSavedNotice(null)
     setConfirmAction(null)
+    notifications.success('notifications.builder.cleared', { accountId: activeAccountId })
   }
 
   // Page chrome: the conflict list and the two dialogs stay outside the single main.
@@ -334,18 +344,6 @@ export function BuilderPage() {
               {cartError && (
                 <div role="alert" className="mt-3 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-500">
                   {cartError}
-                </div>
-              )}
-              {saveNotice && (
-                <div role="status" className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-text-primary">
-                  <FiCheckCircle className="text-emerald-500" />{saveNotice}
-                  <Link to="/builds" className="font-semibold text-primary hover:underline">{t('builder.saved_builds')}</Link>
-                </div>
-              )}
-              {addedToCart && (
-                <div role="status" className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-text-primary">
-                  <FiCheckCircle className="text-emerald-500" /> {t('builder.added_to_cart')}
-                  <Link to="/cart" className="font-semibold text-primary hover:underline">{t('builder.view_cart')}</Link>
                 </div>
               )}
             </section>

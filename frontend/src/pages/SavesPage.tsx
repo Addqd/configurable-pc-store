@@ -2,7 +2,7 @@ import { relativeSavedDate } from '../i18n/format'
 import { buildSlotLabel } from '../i18n/characteristics'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
 import {
@@ -15,11 +15,12 @@ import { productFromDetail } from '../api/catalogAdapter'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
+import { notifications } from '../lib/notifications'
 import { primaryQueryErrorStatus } from '../api/errorStatus'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { useFormatPrice } from '../utils/useFormatPrice'
 import placeholder from '../assets/placeholder.jpg'
-import { FiBox, FiPlus, FiShoppingCart, FiTrash2, FiFolder, FiCheckCircle } from 'react-icons/fi'
+import { FiBox, FiPlus, FiShoppingCart, FiTrash2, FiFolder } from 'react-icons/fi'
 import { SavedBuildsSkeleton, SavedBuildCompatibilitySkeleton } from '../components/skeletons/StoreSkeletons'
 
 interface SavedBuildsQueryState {
@@ -129,15 +130,28 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
   const { t } = useTranslation()
   const account = useAccountStore(selectActiveAccount)
   const client = useQueryClient()
-  const addBuild = useMutation({ mutationFn: (id: number) => addBuildApiV1CartBuildsPost({ saved_build_id: id, quantity: 1 }), onSuccess: () => client.invalidateQueries() })
-  const deleteBuild = useMutation({ mutationFn: (id: number) => deleteBuildApiV1BuildsBuildIdDelete(id), onSuccess: () => client.invalidateQueries() })
+  const addBuild = useMutation({ mutationFn: (id: number) => addBuildApiV1CartBuildsPost({ saved_build_id: id, quantity: 1 }),
+    onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
+    onSuccess: (_data, _variables, context) => {
+      void client.invalidateQueries()
+      notifications.success('notifications.builder.added_to_cart', {
+        accountId: context?.owner,
+        action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
+      })
+    },
+    onError: (_error, _variables, context) => { notifications.error('notifications.builder.add_to_cart_failed', { accountId: context?.owner }) } })
+  const deleteBuild = useMutation({ mutationFn: (id: number) => deleteBuildApiV1BuildsBuildIdDelete(id),
+    onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
+    onSuccess: (_data, _variables, context) => {
+      void client.invalidateQueries()
+      notifications.success('notifications.saved_builds.deleted', { accountId: context?.owner })
+    },
+    onError: (_error, _variables, context) => { notifications.error('notifications.saved_builds.delete_failed', { accountId: context?.owner }) } })
   const startNewBuild = useBuilderStore((state) => state.startNewBuild)
   const openAuthModal = useUIStore((state) => state.openAuthModal)
   const navigate = useNavigate()
   const [pendingDelete, setPendingDelete] = useState<SavedBuildOut | null>(null)
   const [confirmNew, setConfirmNew] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
 
   useEffect(() => {
     if (!pendingDelete && !confirmNew) return
@@ -177,7 +191,6 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
     else startFresh()
   }
   const openBuild = async (build: SavedBuildOut) => {
-    setError('')
     try {
       const selections = emptyBuilderSelections()
       await Promise.all((build.items ?? []).map(async item => {
@@ -190,16 +203,19 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
       // Restoring a saved configuration always starts an unverified draft.
       useBuilderStore.getState().openSavedBuild(selections, build.id)
       navigate('/builder')
-    } catch { setError(t('saved_builds.restore_error', { name: build.name })) }
+    } catch {
+      // Restoring the configuration failed before anything was applied; the
+      // shared notification reports it and the page keeps its list.
+      notifications.error('notifications.saved_builds.load_failed', { accountId: account.id })
+    }
   }
   const addToCart = async (build: SavedBuildOut) => {
-    try { await addBuild.mutateAsync(build.id); setError(''); setMessage(t('saved_builds.add_success', { name: build.name })) }
-    catch { setError(t('saved_builds.add_error')) }
+    // Confirmation and error come from the mutation callbacks above.
+    try { await addBuild.mutateAsync(build.id) } catch { /* reported by the mutation */ }
   }
   const confirmDelete = async () => {
     if (!pendingDelete) return
-    try { await deleteBuild.mutateAsync(pendingDelete.id); setError(''); setMessage(t('saved_builds.delete_success')) }
-    catch { setError(t('saved_builds.delete_account_error')) }
+    try { await deleteBuild.mutateAsync(pendingDelete.id) } catch { /* reported by the mutation */ }
     setPendingDelete(null)
   }
 
@@ -213,8 +229,6 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
             <FiPlus /> {t('saved_builds.create')}
           </button>
         </div>
-        {error && <p role="alert" className="mb-4 text-sm text-red-500">{error}</p>}
-        {message && <p role="status" className="mb-4 flex flex-wrap items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400"><FiCheckCircle />{message} <Link to="/cart" className="text-primary hover:underline">{t('saved_builds.open_cart')}</Link></p>}
         {savedBuilds.isError && !savedBuilds.data ? <p role="alert">{t('common.load_error')}</p> : savedBuilds.isLoading ? <SavedBuildsSkeleton /> : builds.length === 0 ? (
           <div className="rounded-xl border border-border bg-surface p-12 text-center">
             <FiBox className="mx-auto mb-4 h-14 w-14 text-text-muted" />

@@ -71,7 +71,6 @@ export function ProductCard({ product }: ProductCardProps) {
         >
           <FiShoppingCart className="h-4 w-4" />
         </button>
-        {add.isError && <p role="alert" className="text-xs text-red-500">{t('common.load_error')}</p>}
       </div>
     </div>
   )

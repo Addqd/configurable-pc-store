@@ -2,12 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
+import type { QueryClient } from '@tanstack/react-query'
 import { render, createTestQueryClient } from '../test-utils'
 import { BuilderPage } from './BuilderPage'
 import { useBuilderStore, emptyBuilderSelections, selectionSignature, BUILDER_CATEGORIES, type BuilderSelections } from '../stores/builderStore'
 import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { i18n } from '../i18n'
+import { Toaster } from '../components/ui/sonner'
 
 vi.mock('../components/Header', () => ({ Header: () => <div /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div /> }))
@@ -42,6 +44,10 @@ const complete = (): BuilderSelections => ({
 const selectAll = () => act(() => useBuilderStore.setState({ selections: complete() }))
 const createButton = (name: RegExp = /Создать сборку/i) => screen.getByRole('button', { name }) as HTMLButtonElement
 const cartButton = () => screen.getByRole('button', { name: /Добавить сборку в корзину/i }) as HTMLButtonElement
+/** The page together with the one global notification surface it reports through. */
+const renderBuilder = () => render(<MemoryRouter><BuilderPage /><Toaster /></MemoryRouter>)
+/** Same page and notification surface, with an existing cache for cache assertions. */
+const renderBuilderWith = (client: QueryClient) => render(<MemoryRouter><BuilderPage /><Toaster /></MemoryRouter>, { client })
 
 const socketConflict = {
   build_id: 0,
@@ -112,7 +118,7 @@ describe('explicit compatibility check', () => {
   it('never requests compatibility on mount or when components are selected', async () => {
     const fetchMock = stubCompatibility(() => verdict('compatible'))
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     await act(async () => { await Promise.resolve() })
     selectAll()
     await act(async () => { await Promise.resolve() })
@@ -123,7 +129,7 @@ describe('explicit compatibility check', () => {
 
   it('keeps Create disabled until all eight components are selected', () => {
     vi.stubGlobal('fetch', stubCompatibility(() => verdict('compatible')))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     expect(createButton().disabled).toBe(true)
     act(() => useBuilderStore.setState({ selections: { ...emptyBuilderSelections(), cpu: getProductsForCategory('cpu')[0] } }))
     expect(createButton().disabled).toBe(true)
@@ -134,7 +140,7 @@ describe('explicit compatibility check', () => {
     let release!: (response: Response) => void
     const fetchMock = stubCompatibility(() => new Promise<Response>(resolve => { release = resolve }))
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     expect(createButton().disabled).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
@@ -154,7 +160,7 @@ describe('explicit compatibility check', () => {
 
   it('opens a detailed conflict modal and a red notification for incompatibilities', async () => {
     vi.stubGlobal('fetch', stubCompatibility(() => verdict('incompatible', socketConflict.items)))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
 
@@ -186,7 +192,7 @@ describe('explicit compatibility check', () => {
       ],
     }]
     vi.stubGlobal('fetch', stubCompatibility(() => verdict('unknown', unknown)))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
 
@@ -199,7 +205,7 @@ describe('explicit compatibility check', () => {
   it('reports a failed request and allows retrying through Create', async () => {
     let failing = true
     vi.stubGlobal('fetch', stubCompatibility(() => failing ? Promise.resolve(jsonResponse({ detail: 'boom' }, 500)) : verdict('compatible')))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
 
@@ -214,7 +220,7 @@ describe('explicit compatibility check', () => {
 
   it('invalidates the verdict on any component change and never restores it', async () => {
     vi.stubGlobal('fetch', stubCompatibility(() => verdict('compatible')))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     const [first, second] = getProductsForCategory('cpu')
     act(() => useBuilderStore.getState().setProduct('cpu', first))
@@ -234,7 +240,7 @@ describe('explicit compatibility check', () => {
   it('ignores a response that arrives after the selections changed', async () => {
     let release!: (response: Response) => void
     vi.stubGlobal('fetch', stubCompatibility(() => new Promise<Response>(resolve => { release = resolve })))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(screen.getByTestId('builder-compatibility-skeleton')).toBeTruthy())
@@ -252,7 +258,7 @@ describe('verification attempt identity', () => {
   it('cannot settle a newer request of the identical configuration with an older response', async () => {
     const { fetchMock, pending } = controlledCompatibility()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     const [firstCpu, secondCpu] = getProductsForCategory('cpu')
     const signatureA = selectionSignature(useBuilderStore.getState().selections)
@@ -282,7 +288,7 @@ describe('verification attempt identity', () => {
   it('cannot open the conflict modal with an outdated incompatible response', async () => {
     const { fetchMock, pending } = controlledCompatibility()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(pending).toHaveLength(1))
@@ -299,7 +305,7 @@ describe('verification attempt identity', () => {
   it('cannot replace a valid newer verdict with an older incompatible answer', async () => {
     const { fetchMock, pending } = controlledCompatibility()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     const [firstCpu, secondCpu] = getProductsForCategory('cpu')
 
@@ -326,7 +332,7 @@ describe('verification attempt identity', () => {
   it('cannot replace the current verification state with an outdated failed request', async () => {
     const { fetchMock, pending } = controlledCompatibility()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     const secondCpu = getProductsForCategory('cpu')[1]
 
@@ -349,7 +355,7 @@ describe('verification attempt identity', () => {
   it('invalidates a pending attempt when the configurator is cleared, even for an identical signature', async () => {
     const { fetchMock, pending } = controlledCompatibility()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     const signatureA = selectionSignature(useBuilderStore.getState().selections)
     fireEvent.click(createButton())
@@ -375,7 +381,7 @@ describe('verification attempt identity', () => {
   it('invalidates a pending attempt when a saved configuration with the same signature is opened', async () => {
     const { fetchMock, pending } = controlledCompatibility()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(pending).toHaveLength(1))
@@ -400,7 +406,7 @@ describe('cart integration', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -418,7 +424,7 @@ describe('cart integration', () => {
 
   it('requires authentication before adding a verified build to the cart', async () => {
     vi.stubGlobal('fetch', stubCompatibility(() => verdict('compatible')))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -431,7 +437,7 @@ describe('cart integration', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/v1/builds/compatibility'
       ? verdict('compatible')
       : jsonResponse({ detail: 'Insufficient product stock' }, 422)))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -449,7 +455,7 @@ describe('cart submission guard', () => {
     signedIn()
     const { fetchMock, requests } = controlledCart()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -480,7 +486,7 @@ describe('cart submission guard', () => {
     signedIn()
     const { fetchMock, requests } = controlledCart()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -504,7 +510,7 @@ describe('cart submission guard', () => {
     signedIn()
     const { fetchMock, requests } = controlledCart()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -530,7 +536,7 @@ describe('cart submission guard', () => {
     signedIn()
     const { fetchMock, requests } = controlledCart()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -540,8 +546,10 @@ describe('cart submission guard', () => {
     act(() => useBuilderStore.getState().setProduct('cpu', getProductsForCategory('cpu')[1]))
 
     await act(async () => { requests[0].resolve(jsonResponse(cartBody)) })
-    // The submitted configuration is no longer the current one: no purchase claim.
-    expect(screen.queryByText(/Сборка добавлена в корзину/i)).toBeNull()
+    // The completed submission is reported once; the configuration selected
+    // afterwards is still unverified, so it can neither be purchased again nor
+    // inherit that confirmation.
+    await screen.findByText(/Сборка добавлена в корзину/i)
     expect(cartButton().disabled).toBe(true)
     expect(cartCalls(fetchMock)).toHaveLength(1)
   })
@@ -550,7 +558,7 @@ describe('cart submission guard', () => {
     signedIn()
     const { fetchMock, requests } = controlledCart()
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -593,7 +601,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     await waitFor(() => expect(screen.queryByTestId('builder-saved-build-skeleton')).toBeNull())
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -618,7 +626,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     await waitFor(() => expect(screen.queryByTestId('builder-saved-build-skeleton')).toBeNull())
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -644,7 +652,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(screen.getByRole('button', { name: /Сохранить сборку/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить сборку' }))
@@ -668,7 +676,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
     fireEvent.click(cartButton())
@@ -688,7 +696,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     await waitFor(() => expect(screen.queryByTestId('builder-saved-build-skeleton')).toBeNull())
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -714,7 +722,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>, { client })
+    renderBuilderWith(client)
     await screen.findByText(/Сохранённая сборка не найдена/i)
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -744,7 +752,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(screen.getByRole('button', { name: /Сохранить сборку/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить сборку' }))
@@ -774,7 +782,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>, { client })
+    renderBuilderWith(client)
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
     fireEvent.click(cartButton())
@@ -798,7 +806,7 @@ describe('saved build identity in the cart request', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>, { client })
+    renderBuilderWith(client)
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
     fireEvent.click(cartButton())
@@ -818,7 +826,7 @@ describe('saving is independent of compatibility', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     act(() => useBuilderStore.getState().setProduct('cpu', getProductsForCategory('cpu')[0]))
     fireEvent.click(screen.getByRole('button', { name: /Сохранить сборку/i }))
     fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'My build' } })
@@ -840,7 +848,7 @@ describe('saving is independent of compatibility', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await screen.findByRole('alertdialog')
@@ -863,7 +871,7 @@ describe('saving is independent of compatibility', () => {
       return jsonResponse({ detail: 'unexpected request' }, 500)
     })
     vi.stubGlobal('fetch', fetchMock)
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     const saveButton = screen.getByRole('button', { name: /Сохранить сборку/i }) as HTMLButtonElement
     await waitFor(() => expect(saveButton.disabled).toBe(false))
     fireEvent.click(saveButton)
@@ -882,7 +890,7 @@ describe('saving is independent of compatibility', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => url === '/api/v1/builds' && init.method === 'POST'
       ? jsonResponse({ detail: 'Saved build limit of 5 reached' }, 409)
       : jsonResponse({ detail: 'unexpected request' }, 500)))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     fireEvent.click(screen.getByRole('button', { name: /Сохранить сборку/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить сборку' }))
     await screen.findByText(/Достигнут лимит сохранённых сборок \(5\)/i)
@@ -893,7 +901,7 @@ describe('saving is independent of compatibility', () => {
 describe('clearing the configurator', () => {
   it('removes selections, the verdict and every notice', async () => {
     vi.stubGlobal('fetch', stubCompatibility(() => verdict('compatible')))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton())
     await waitFor(() => expect(cartButton().disabled).toBe(false))
@@ -914,7 +922,7 @@ describe('english interface', () => {
   it('localizes the conflict modal without using server English text', async () => {
     await act(async () => { await i18n.changeLanguage('en') })
     vi.stubGlobal('fetch', stubCompatibility(() => verdict('incompatible', socketConflict.items)))
-    render(<MemoryRouter><BuilderPage /></MemoryRouter>)
+    renderBuilder()
     selectAll()
     fireEvent.click(createButton(/Create build/i))
 

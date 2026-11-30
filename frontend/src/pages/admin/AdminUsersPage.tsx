@@ -28,6 +28,9 @@ import {
   adminCard, adminControl, adminDangerOutlineButton, adminPrimaryButton, adminSecondaryButton,
   adminSelect, adminTableHead, adminTableHeadCell, adminTableCell,
 } from '../../components/admin/adminStyles'
+import { notifications } from '../../lib/notifications'
+import { userUpdateMessageKeys, type UserPatch } from '../../admin/notificationMessages'
+import { useAccountStore } from '../../stores/accountStore'
 
 const ROLES = ['all', 'user', 'admin', 'owner'] as const
 const STATUSES = ['all', 'active', 'blocked'] as const
@@ -68,7 +71,6 @@ export function AdminUsersPage() {
 
   const [editing, setEditing] = useState<AdminUserOut | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<AdminUserOut | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [roleValue, setRoleValue] = useState<'user' | 'admin'>('user')
   const [statusValue, setStatusValue] = useState<'active' | 'blocked'>('active')
@@ -95,21 +97,29 @@ export function AdminUsersPage() {
 
   const updateUser = useUpdateUserApiV1AdminUsersUserIdPatch({
     mutation: {
-      onSuccess: () => {
+      onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
+      onSuccess: (_data, variables, context) => {
         void invalidatePath(queryClient, ADMIN_USERS_PATH)
         void invalidatePath(queryClient, ADMIN_EVENTS_PATH)
         setEditing(null)
-        setNotice(t('admin.users.saved'))
+        notifications.success(userUpdateMessageKeys(variables.data).success, { accountId: context?.owner })
+      },
+      onError: (_error, variables, context) => {
+        notifications.error(userUpdateMessageKeys(variables.data).error, { accountId: context?.owner })
       },
     },
   })
   const deleteUser = useDeleteUserApiV1AdminUsersUserIdDelete({
     mutation: {
-      onSuccess: () => {
+      onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
+      onSuccess: (_data, _variables, context) => {
         void invalidatePath(queryClient, ADMIN_USERS_PATH)
         void invalidatePath(queryClient, ADMIN_EVENTS_PATH)
         setDeleteTarget(null)
-        setNotice(t('admin.users.deleted'))
+        notifications.success('notifications.admin.user_deleted', { accountId: context?.owner })
+      },
+      onError: (_error, _variables, context) => {
+        notifications.error('notifications.admin.user_delete_failed', { accountId: context?.owner })
       },
     },
   })
@@ -143,7 +153,7 @@ export function AdminUsersPage() {
       setReasonError(t('admin.users.block_reason_required'))
       return
     }
-    const data: { role?: 'user' | 'admin'; status?: 'active' | 'blocked'; blocked_reason?: string } = {}
+    const data: UserPatch = {}
     const canChangeRole = session.role === 'owner' && editing.role !== 'owner'
     if (canChangeRole && roleValue !== editing.role) data.role = roleValue
     if (statusValue !== editing.status) {
@@ -184,12 +194,6 @@ export function AdminUsersPage() {
             variant="navigation"
           />
         </div>
-
-        {notice && (
-          <p role="status" className="mt-4 rounded-lg border border-border bg-surface-3 px-3 py-2 text-sm text-text-primary">
-            <span className="mr-2 text-success" aria-hidden="true">✓</span>{notice}
-          </p>
-        )}
 
         <div className="mt-6 flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <h2 className="text-xl font-semibold text-text-primary">{t('admin.users.title')}</h2>

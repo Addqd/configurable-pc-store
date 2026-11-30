@@ -8,6 +8,8 @@ import ruAdmin from './locales/ru.admin.json'
 import enAdmin from './locales/en.admin.json'
 import ruErrors from './locales/ru.errors.json'
 import enErrors from './locales/en.errors.json'
+import ruNotifications from './locales/ru.notifications.json'
+import enNotifications from './locales/en.notifications.json'
 
 const LANG_KEY = 'pc-builder-lang'
 type I18nTree = Record<string, unknown>
@@ -32,8 +34,8 @@ function savedLanguage(): 'ru' | 'en' | undefined {
 i18n.use(initReactI18next).init({
   lng: savedLanguage() ?? 'ru', fallbackLng: 'ru', supportedLngs: ['ru', 'en'],
   resources: {
-    ru: { translation: combine(combine(combine(ru, ruAdditions), ruAdmin), ruErrors) },
-    en: { translation: combine(combine(combine(en, enAdditions), enAdmin), enErrors) },
+    ru: { translation: combine(combine(combine(combine(ru, ruAdditions), ruAdmin), ruErrors), ruNotifications) },
+    en: { translation: combine(combine(combine(combine(en, enAdditions), enAdmin), enErrors), enNotifications) },
   },
   interpolation: { escapeValue: false }, react: { useSuspense: false },
 })

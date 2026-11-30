@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+﻿import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { ProductReviewsPanel } from './ProductReviewsPanel'
 import { render } from '../../test-utils'
+import { Toaster } from '../ui/sonner'
 import {
   adminReviewFixture, callsTo, jsonResponse, noContent, requestBody, reviewFixture, reviewsPageFixture,
   stubAdminFetch,
@@ -23,7 +24,7 @@ function setup() {
     return undefined
   }
   const fetchMock = stubAdminFetch({ handler })
-  render(<ProductReviewsPanel productId={7} />)
+  render(<><ProductReviewsPanel productId={7} /><Toaster /></>)
   return fetchMock
 }
 
@@ -87,7 +88,7 @@ describe('product review administration', () => {
     const entered = { date: fieldValue(editor, 'Дата'), time: fieldValue(editor, 'Время') }
     fireEvent.click(within(editor).getByRole('button', { name: 'Добавить отзыв' }))
 
-    expect(await screen.findByText('Отзыв добавлен')).toBeTruthy()
+    expect(await screen.findByText('Отзыв создан')).toBeTruthy()
     const post = callsTo(fetchMock, '/api/v1/admin/products/7/reviews').find(([, init]) => init.method === 'POST')
     const body = requestBody(post?.[1] ?? {}) as Record<string, unknown>
     expect(body.author_name).toBe('Новый клиент')
@@ -146,7 +147,7 @@ describe('product review administration', () => {
     fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Новый ответ' } })
     fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить изменения' }))
 
-    expect(await screen.findByText('Изменения отзыва сохранены')).toBeTruthy()
+    expect(await screen.findByText('Ответ магазина сохранён')).toBeTruthy()
     const patch = callsTo(fetchMock, '/api/v1/admin/reviews/1').find(([, init]) => init.method === 'PATCH')
     const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
     // `displayed_at` is omitted so the stored seconds survive an unrelated edit.
@@ -224,16 +225,16 @@ describe('product review administration', () => {
         return undefined
       },
     })
-    render(<ProductReviewsPanel productId={7} />)
+    render(<><ProductReviewsPanel productId={7} /><Toaster /></>)
     await screen.findByText('Клиент 1')
     fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
 
     const editor = editorDialog()
     expect(fieldValue(editor, 'Время')).toBe('17:30')
-    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Спасибо за отзыв!' } })
+    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Спасибо, рады стараться!' } })
     fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить изменения' }))
 
-    expect(await screen.findByText('Изменения отзыва сохранены')).toBeTruthy()
+    expect(await screen.findByText('Ответ магазина сохранён')).toBeTruthy()
     const patch = callsTo(fetchMock, '/api/v1/admin/reviews/1').find(([, init]) => init.method === 'PATCH')
     const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
     // Omitting the field is what preserves the stored `:47` seconds.
