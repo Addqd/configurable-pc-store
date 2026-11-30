@@ -68,13 +68,25 @@ describe('account page statistics cards', () => {
     renderWithServer({ order_count: 4, review_count: 6, favorite_count: 51 })
     const favorites = await screen.findByRole('link', { name: /Избранное/ })
     const purchases = screen.getByRole('link', { name: /Покупок/ })
-    const reviews = screen.getByText('Отзывов')
+    const reviews = screen.getByRole('link', { name: /Отзывов/ })
     expect(favorites.getAttribute('href')).toBe('/account/favorites')
     expect(purchases.getAttribute('href')).toBe('/account/orders')
-    // Reviews stays a plain card: not a navigation target in this task.
-    expect(reviews.closest('a')).toBeNull()
+    // The reviews card now opens the own-reviews page, like the other two cards.
+    expect(reviews.getAttribute('href')).toBe('/account/reviews')
     expect(favorites.compareDocumentPosition(purchases) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(purchases.compareDocumentPosition(reviews) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('keeps the reviews count and the clickable card design', async () => {
+    renderWithServer({ order_count: 4, review_count: 6, favorite_count: 51 })
+    const reviews = await screen.findByRole('link', { name: /Отзывов/ })
+    await waitFor(() => expect(reviews.textContent).toContain('6'))
+    // Same card recipe as the favourites and purchases cards.
+    expect(reviews.className).toContain('rounded-xl')
+    expect(reviews.className).toContain('border-border')
+    expect(reviews.className).toContain('bg-surface-2')
+    expect(reviews.className).toContain('hover:border-primary')
+    expect(reviews.querySelector('svg')).toBeTruthy()
   })
 
   it('shows the favorites count served by the backend profile endpoint', async () => {

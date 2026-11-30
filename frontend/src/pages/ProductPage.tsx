@@ -2,9 +2,8 @@ import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
-import { Header } from '../components/Header'
 import { BackButton } from '../components/BackButton'
-import { Footer } from '../components/Footer'
+import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { ProductGallery } from '../components/ProductGallery'
 import { ProductInfo } from '../components/ProductInfo'
 import { ProductDescription } from '../components/ProductDescription'
@@ -45,13 +44,16 @@ export function ProductPage() {
   const { slug = '' } = useParams()
   const { t } = useTranslation()
   const product = useGetProductApiV1ProductsSlugGet(slug, { query: { enabled: !!slug, retry: false } })
-  if (product.isLoading) return <div className="min-h-screen bg-surface-2"><Header /><ProductPageSkeleton /><Footer /></div>
+  // Every branch below is one storefront shell with exactly one expanding main
+  // region: the shared skeleton renders its own container (not a `main`), so it is
+  // wrapped here instead of nesting a second main element.
+  if (product.isLoading) return <StorefrontLayout><ProductPageSkeleton /></StorefrontLayout>
   // The product detail is the whole page: without it there is nothing to render, so a
   // status from the approved list replaces the page instead of sitting between the
   // Header and the Footer. Retained data (a failing background refetch) keeps the page.
   const errorStatus = !product.data && product.isError ? errorPageStatus(product.error) : null
   if (errorStatus) return <ErrorPage status={errorStatus} />
-  if (!product.data) return <div className="min-h-screen bg-surface-2"><Header /><main className="pt-24 text-center" role="alert">{product.isError ? t('common.load_error') : t('product.not_found')}</main><Footer /></div>
+  if (!product.data) return <StorefrontLayout mainClassName="pt-24 text-center"><div role="alert">{product.isError ? t('common.load_error') : t('product.not_found')}</div></StorefrontLayout>
   return <ProductContent key={slug} product={productFromDetail(product.data)} />
 }
 
@@ -111,9 +113,11 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
     }
   }
 
-  return <div className="min-h-screen bg-surface-2">
-    <Header />
-    <main className="mx-auto max-w-[1320px] px-4 pb-8 pt-24">
+  // `w-full` keeps the previous content width now that main is a flex item.
+  return <StorefrontLayout
+    mainClassName="mx-auto w-full max-w-[1320px] px-4 pb-8 pt-24"
+    overlays={shareCopied && <div role="status" className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-text-primary px-4 py-2 text-sm font-medium text-surface shadow-lg">{t('product.link_copied')}</div>}
+  >
       <BackButton className="mb-5" />
       {purchased && <p role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 text-green-700 dark:border-green-800 dark:bg-green-950/20 dark:text-green-400">{t('cart.order_success')}</p>}
       {(actionError || cart.add.isError || favorite.isError || ownQuery.isError || favoriteMutation.isError || deleteReview.isError) && <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p>}
@@ -137,8 +141,5 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
         onDeleteReview={() => deleteReview.mutate()}
         onAddReview={async review => { if (!requireAccount()) throw new Error('Authentication required'); await reviewMutation.mutateAsync(review) }} /></div>
       <div className="mb-8 mt-6"><SimilarProducts productId={product.id} /></div>
-    </main>
-    <Footer />
-    {shareCopied && <div role="status" className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-xl bg-text-primary px-4 py-2 text-sm font-medium text-surface shadow-lg">{t('product.link_copied')}</div>}
-  </div>
+  </StorefrontLayout>
 }

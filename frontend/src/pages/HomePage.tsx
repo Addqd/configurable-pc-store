@@ -1,9 +1,8 @@
 import { useTranslation } from 'react-i18next'
-import { Header } from '../components/Header'
+import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { PromotionalBanner } from '../components/PromotionalBanner'
 import { ProductSection } from '../components/ProductSection'
 import { WhyChooseUs } from '../components/WhyChooseUs'
-import { Footer } from '../components/Footer'
 import { useListProductsApiV1ProductsGet } from '../api/generated/client'
 import { productFromSummary } from '../api/catalogAdapter'
 import catalogBg from '../assets/home/home-hero-catalog-bg.png'
@@ -18,11 +17,8 @@ export function HomePage() {
   const mobos = useListProductsApiV1ProductsGet({ category: 'mobo', page_size: 6 })
 
   return (
-    <div className="min-h-screen bg-surface-2">
-      <Header />
-
-      <main className="pt-20 px-4">
-        <div className="max-w-[1320px] mx-auto">
+    <StorefrontLayout mainClassName="pt-20 px-4">
+      <div className="max-w-[1320px] mx-auto">
           {/* Banner 1 - Catalog */}
           <div className="mt-4 mb-6">
             <PromotionalBanner
@@ -101,13 +97,7 @@ export function HomePage() {
           <div className="mt-8">
             <WhyChooseUs />
           </div>
-
-          {/* Footer */}
-          <div className="mt-8">
-            <Footer />
-          </div>
         </div>
-      </main>
-    </div>
+    </StorefrontLayout>
   )
 }

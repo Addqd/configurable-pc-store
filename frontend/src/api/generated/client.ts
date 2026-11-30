@@ -56,6 +56,7 @@ import {
   LogoutApiV1AuthLogoutPost200,
   ManufacturerOut,
   OrderOut,
+  PaginatedMyReviewsOut,
   PaginatedProductsOut,
   PaginatedReviewsOut,
   ProductDetailOut,
@@ -86,6 +87,7 @@ import type {
   GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams,
   GetFavoriteProductsApiV1FavoritesProductsGetParams,
   GetFilterOptionsApiV1ProductsFiltersGetParams,
+  GetMyReviewsApiV1ProfileReviewsGetParams,
   GetOverviewApiV1AdminStatsOverviewGetParams,
   GetProductReviewsApiV1ProductsProductIdReviewsGetParams,
   GetProductStatsApiV1AdminStatsProductsGetParams,
@@ -4761,6 +4763,153 @@ export function useGetMyReviewApiV1ProductsProductIdReviewsMyGet<TData = Awaited
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetMyReviewApiV1ProductsProductIdReviewsMyGetQueryOptions(productId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetMyReviewsApiV1ProfileReviewsGetUrl = (params?: GetMyReviewsApiV1ProfileReviewsGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/profile/reviews?${stringifiedParams}` : `/api/v1/profile/reviews`
+}
+
+/**
+ * Every review of the authenticated account, newest submitted first.
+ *
+ * The account comes from the bearer token only, so no parameter can select
+ * another account's reviews. Each item carries the current product identity
+ * (slug, name, category, price, cover image) so the list never has to fetch a
+ * product per review.
+ * @summary Get My Reviews
+ */
+export const getMyReviewsApiV1ProfileReviewsGet = async (params?: GetMyReviewsApiV1ProfileReviewsGetParams, options?: Parameters<typeof apiFetch>[1]): Promise<PaginatedMyReviewsOut> => {
+
+  return apiFetch<PaginatedMyReviewsOut>(getGetMyReviewsApiV1ProfileReviewsGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: PaginatedMyReviewsOut
+  }
+);}
+
+
+
+
+
+export const getGetMyReviewsApiV1ProfileReviewsGetQueryKey = (params?: GetMyReviewsApiV1ProfileReviewsGetParams,) => {
+    return [
+    `/api/v1/profile/reviews`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetMyReviewsApiV1ProfileReviewsGetQueryOptions = <TData = Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError = HTTPValidationError>(params?: GetMyReviewsApiV1ProfileReviewsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetMyReviewsApiV1ProfileReviewsGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>> = ({ signal }) => getMyReviewsApiV1ProfileReviewsGet(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetMyReviewsApiV1ProfileReviewsGetQueryResult = NonNullable<Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>>
+export type GetMyReviewsApiV1ProfileReviewsGetQueryError = HTTPValidationError
+
+
+/**
+ * Every review of the authenticated account, newest submitted first.
+ *
+ * The account comes from the bearer token only, so no parameter can select
+ * another account's reviews. Each item carries the current product identity
+ * (slug, name, category, price, cover image) so the list never has to fetch a
+ * product per review.
+ * @summary Get My Reviews
+ */
+export function useGetMyReviewsApiV1ProfileReviewsGet<TData = Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError = HTTPValidationError>(
+ params: undefined |  GetMyReviewsApiV1ProfileReviewsGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every review of the authenticated account, newest submitted first.
+ *
+ * The account comes from the bearer token only, so no parameter can select
+ * another account's reviews. Each item carries the current product identity
+ * (slug, name, category, price, cover image) so the list never has to fetch a
+ * product per review.
+ * @summary Get My Reviews
+ */
+export function useGetMyReviewsApiV1ProfileReviewsGet<TData = Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError = HTTPValidationError>(
+ params?: GetMyReviewsApiV1ProfileReviewsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>,
+          TError,
+          Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every review of the authenticated account, newest submitted first.
+ *
+ * The account comes from the bearer token only, so no parameter can select
+ * another account's reviews. Each item carries the current product identity
+ * (slug, name, category, price, cover image) so the list never has to fetch a
+ * product per review.
+ * @summary Get My Reviews
+ */
+export function useGetMyReviewsApiV1ProfileReviewsGet<TData = Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError = HTTPValidationError>(
+ params?: GetMyReviewsApiV1ProfileReviewsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Every review of the authenticated account, newest submitted first.
+ *
+ * The account comes from the bearer token only, so no parameter can select
+ * another account's reviews. Each item carries the current product identity
+ * (slug, name, category, price, cover image) so the list never has to fetch a
+ * product per review.
+ * @summary Get My Reviews
+ */
+export function useGetMyReviewsApiV1ProfileReviewsGet<TData = Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError = HTTPValidationError>(
+ params?: GetMyReviewsApiV1ProfileReviewsGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getMyReviewsApiV1ProfileReviewsGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetMyReviewsApiV1ProfileReviewsGetQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

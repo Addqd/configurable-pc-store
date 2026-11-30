@@ -95,7 +95,7 @@ export function Footer() {
   const closeInfo = useCallback(() => setInfoTitleKey(null), [])
 
   return (
-    <footer className="mt-12 pb-8">
+    <footer className="mt-12 shrink-0 pb-8">
       <div className="max-w-[1320px] mx-auto px-4">
         <div className="bg-surface rounded-2xl border border-border shadow-sm p-8">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-8">

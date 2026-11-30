@@ -71,6 +71,17 @@ def _images(product: Product) -> tuple[list[ProductImageOut], str]:
     return values, normalize_media_url(rows[0].image_url)
 
 
+def cover_image_url(product: Product) -> str:
+    """The single cover image this catalog uses for one product.
+
+    Public wrapper around the existing selection rule (lowest `sort_order`, then
+    lowest id, placeholder when nothing valid is stored), so other read models —
+    for example the private own-reviews list — show exactly the same image as the
+    catalog and never invent a second selection strategy.
+    """
+    return _images(product)[1]
+
+
 def _characteristic_rows(
     definitions: Sequence[spec_service.CharacteristicDefinition],
     values: dict[str, Any],

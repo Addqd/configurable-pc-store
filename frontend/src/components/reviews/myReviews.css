@@ -1,0 +1,62 @@
+/* ==========================================================================
+   «Мои отзывы» page typography
+   --------------------------------------------------------------------------
+   Tektur is the display face of the approved reference: the page heading and the
+   empty-state heading use it, while every ordinary interface string stays in the
+   storefront's Inter stack. Font files are imported locally by the page
+   component, and no global storefront font is redefined here, so no other page
+   changes appearance.
+
+   Size follows the reference frame (a 1440 px desktop page scaled to 1672 px):
+   the heading's cap height there is ≈ 23 CSS px, i.e. a 32 px Tektur line.
+   ========================================================================== */
+
+.pc-my-reviews-title {
+  font-family: 'Tektur Variable', var(--font-sans);
+  font-weight: 700;
+  font-size: clamp(1.75rem, 2.3vw, 2.375rem);
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: var(--color-text-primary);
+}
+
+.pc-my-reviews-subtitle {
+  font-family: 'Inter Variable', var(--font-sans);
+  color: var(--color-text-muted);
+}
+
+.pc-my-reviews-empty-title {
+  font-family: 'Tektur Variable', var(--font-sans);
+  font-weight: 600;
+  font-size: clamp(1.4rem, 2.15vw, 1.95rem);
+  line-height: 1.3;
+  color: var(--color-text-primary);
+}
+
+/* Review, reply and product strings are ordinary interface text. */
+.pc-my-reviews-body {
+  font-family: 'Inter Variable', var(--font-sans);
+}
+
+/* Every collapsed card shares one baseline height; a card with more content simply
+   grows past it, and an expanded review or reply grows only its own card and shrinks
+   back when collapsed.
+
+   160 px is the height of a compact card (product image column, rating row and a
+   one-line review with its control). It is a floor, never a reservation for the
+   tallest possible card: a one-line review without a store reply must not leave
+   room for a reply that does not exist. Free vertical space belongs to the page,
+   between the list and the pager, not to the cards. */
+.pc-my-review-card,
+.pc-my-review-skeleton-card {
+  --pc-my-review-card-height: 160px;
+  min-height: var(--pc-my-review-card-height);
+}
+
+/* The store reply is a tinted panel inside the card, so the third-line fade of its
+   text has to end in the panel colour instead of the card's surface. Scoped to the
+   panel only: the gradient's default (`var(--color-surface)`) stays untouched for
+   every other caller. */
+.pc-my-review-reply {
+  --expandable-text-fade-background: var(--color-surface-3);
+}

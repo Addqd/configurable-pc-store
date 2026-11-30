@@ -103,13 +103,18 @@ export function ExpandableText({ text, className = '', expandLabel, collapseLabe
 
   // Strictly the third line box: never lines one or two, never anything past it.
   // The offset is measured from the paragraph itself, so any spacing around the
-  // text cannot shift the blur onto the second line.
+  // text cannot shift the blur onto the second line. The gradient ends in the
+  // surface the text actually sits on: the default storefront surface, or the
+  // panel's own colour when a caller declares it through
+  // `--expandable-text-fade-background`. Callers that do not set it keep exactly
+  // the previous appearance.
   const fadeStyle: CSSProperties = {
     top: `${textOffsetTop + lineHeight * PREVIEW_LINES}px`,
     height: `${lineHeight}px`,
     backdropFilter: 'blur(1.5px)',
     WebkitBackdropFilter: 'blur(1.5px)',
-    background: 'linear-gradient(to bottom, transparent 0%, var(--color-surface) 100%)',
+    background:
+      'linear-gradient(to bottom, transparent 0%, var(--expandable-text-fade-background, var(--color-surface)) 100%)',
   }
 
   return (

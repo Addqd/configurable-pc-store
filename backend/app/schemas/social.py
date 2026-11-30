@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
@@ -57,3 +58,43 @@ class PaginatedReviewsOut(BaseModel):
     page_size: int
     total_pages: int
     average_rating: float
+
+
+# ── The signed-in account's own reviews ──────────────────────────────────────
+
+
+class MyReviewProductOut(BaseModel):
+    """Product identity of one own review, as the private list renders it.
+
+    Deliberately smaller than `ProductSummaryOut`: this list shows a cover image,
+    a category, a name, a current price and a link, not characteristics, ratings
+    or filter metadata. The values are the product's current state, not a
+    snapshot taken when the review was written.
+    """
+
+    id: int
+    slug: str
+    name: str
+    category: str
+    price: Decimal
+    cover_image_url: str
+
+
+class MyReviewOut(BaseModel):
+    """One review owned by the authenticated account, with its product."""
+
+    id: int
+    product_id: int
+    rating: int
+    body: str
+    created_at: datetime
+    store_reply: str | None = None
+    product: MyReviewProductOut
+
+
+class PaginatedMyReviewsOut(BaseModel):
+    items: list[MyReviewOut]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int

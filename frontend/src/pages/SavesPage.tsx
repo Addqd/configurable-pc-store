@@ -3,8 +3,7 @@ import { buildSlotLabel } from '../i18n/characteristics'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Header } from '../components/Header'
-import { Footer } from '../components/Footer'
+import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
 import {
   useBuilderStore, countSelected, emptyBuilderSelections, BUILDER_CATEGORIES, CATEGORY_LABELS, type BuilderCategory,
@@ -151,7 +150,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
 
   if (!account) {
     return (
-      <main className="min-h-screen bg-surface-2 px-4 pt-24">
+      <div className="bg-surface-2 px-4 pt-24">
         <div className="mx-auto max-w-[1120px]">
           <BackButton className="mb-5" />
           <div className="mx-auto max-w-md rounded-2xl border border-border bg-surface p-8 text-center">
@@ -161,7 +160,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
               className="rounded-lg bg-primary px-6 py-2.5 font-medium text-white hover:bg-primary-hover dark:text-[#08090C]">{t('saved_builds.login_btn')}</button>
           </div>
         </div>
-      </main>
+      </div>
     )
   }
 
@@ -205,7 +204,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
   }
 
   return (
-    <main className="min-h-screen bg-surface-2 px-4 pb-12 pt-24">
+    <div className="bg-surface-2 px-4 pb-12 pt-24">
       <div className="mx-auto max-w-[1120px]">
         <BackButton className="mb-5" />
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -258,7 +257,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
           </div>
         </div>
       )}
-    </main>
+    </div>
   )
 }
 
@@ -270,5 +269,5 @@ export function SavesPage() {
   // outer chrome. Per-build compatibility checks and mutations stay local.
   const errorStatus = account ? primaryQueryErrorStatus(savedBuilds) : null
   if (errorStatus) return <ErrorPage status={errorStatus} />
-  return <div className="min-h-screen bg-surface-2"><Header /><SavesContent key={accountId ?? 'guest'} savedBuilds={savedBuilds} /><Footer /></div>
+  return <StorefrontLayout><SavesContent key={accountId ?? 'guest'} savedBuilds={savedBuilds} /></StorefrontLayout>
 }

@@ -1,7 +1,7 @@
 import { BackButton } from '../components/BackButton'
 import { formatPrice } from '../utils/formatPrice'
 import { useTranslation } from 'react-i18next'
-import { Header } from '../components/Header'
+import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { ProductCartItem } from '../components/ProductCartItem'
 import { BuildCartCard } from '../components/BuildCartCard'
 import { OrderSummary } from '../components/OrderSummary'
@@ -51,10 +51,9 @@ function CartContent() {
   }
 
   return (
-    <div className="min-h-screen bg-surface-2">
-      <Header />
-
-      <main className="pt-20 px-4">
+    // The cart is the one storefront page without a Footer (an approved product
+    // decision), so it uses the shared shell without the shared Footer.
+    <StorefrontLayout showFooter={false} mainClassName="pt-20 px-4">
         <div className="max-w-[1320px] mx-auto py-8">
           <BackButton className="mb-4" />
           {cart.isError || update.isError || remove.isError || checkout.isError ? <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p> : null}
@@ -117,7 +116,6 @@ function CartContent() {
             </div>
           )}
         </div>
-      </main>
-    </div>
+    </StorefrontLayout>
   )
 }

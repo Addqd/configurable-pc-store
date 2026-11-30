@@ -13,6 +13,7 @@ import { BuilderPage } from './pages/BuilderPage'
 import { CartPage } from './pages/CartPage'
 import { ProductPage } from './pages/ProductPage'
 import { AccountPage } from './pages/AccountPage'
+import { MyReviewsPage } from './pages/MyReviewsPage'
 import { OrdersPage } from './pages/OrdersPage'
 import { FavoritesPage } from './pages/FavoritesPage'
 import { SavesPage } from './pages/SavesPage'
@@ -115,6 +116,7 @@ export default function App() {
               <Route path="/cart" element={<CartPage />} />
               <Route path="/products/:slug" element={<ProductPage />} />
               <Route path="/account" element={<AccountPage />} />
+              <Route path="/account/reviews" element={<MyReviewsPage />} />
               <Route path="/account/favorites" element={<FavoritesPage />} />
               <Route path="/account/orders" element={<OrdersPage />} />
               <Route path="/builds" element={<SavesPage />} />
