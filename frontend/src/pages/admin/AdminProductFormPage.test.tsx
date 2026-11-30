@@ -2370,3 +2370,249 @@ describe('admin image notifications and session changes', () => {
     expect(notifiedKeys()).toContain('notifications.admin.product_created')
   })
 })
+
+/* ── Product creation completion confirmations ──────────────────────────── */
+
+/**
+ * Creation flow whose uploads and orderings can be made to fail.
+ *
+ * `failFirst*` rejects only the first attempt of that family, so a successful
+ * retry is observable; a plain `false` keeps the ordinary path intact.
+ */
+const recoveryHandler = (options: { failFirstUpload?: boolean; failFirstOrder?: boolean } = {}) => {
+  let uploads = 0
+  let orders = 0
+  const handler = (url: URL, init: RequestInit) => {
+    const method = init.method ?? 'GET'
+    if (url.pathname === '/api/v1/admin/product-options') return jsonResponse(productOptionsFixture)
+    if (url.pathname === '/api/v1/products/filters') {
+      return jsonResponse({ categories: [], types: [], colors: ['Чёрный'], manufacturers: [] })
+    }
+    if (url.pathname === '/api/v1/admin/categories/8/characteristics') return jsonResponse(characteristicDefinitionsFixture)
+    if (url.pathname === '/api/v1/admin/products' && method === 'POST') {
+      return jsonResponse({ ...productDetailFixture, id: 900, images: [], review_count: 0, average_rating: 0 }, 201)
+    }
+    if (url.pathname === '/api/v1/admin/products/900/images' && method === 'POST') {
+      uploads += 1
+      if (options.failFirstUpload && uploads === 1) return jsonResponse({ detail: 'Unsupported image format' }, 400)
+      return jsonResponse(uploadedFixture(901), 201)
+    }
+    if (url.pathname === '/api/v1/admin/products/900/images/order' && method === 'PUT') {
+      orders += 1
+      if (options.failFirstOrder && orders === 1) return jsonResponse({ detail: 'Ordering failed' }, 500)
+      return jsonResponse([uploadedFixture(901)])
+    }
+    return undefined
+  }
+  return { handler, attempts: () => ({ uploads, orders }) }
+}
+
+const renderCreationFlow = () => render(
+  <MemoryRouter initialEntries={['/admin/products/new']}>
+    <Routes>
+      <Route path="/admin/products/new" element={<AdminProductFormPage />} />
+      <Route path="/admin/products/:productId/edit" element={<div>EDIT PAGE</div>} />
+    </Routes>
+  </MemoryRouter>,
+)
+
+/** Creation that expects to finish outright and reaches the editor. */
+const submitSuccessfulCreation = async () => {
+  await screen.findByRole('heading', { name: 'Добавление товара' })
+  fillRequiredFields()
+  fireEvent.change(await screen.findByLabelText('Объём памяти'), { target: { value: '12' } })
+  fireEvent.change(screen.getByLabelText('Шина памяти'), { target: { value: '22' } })
+  addGalleryFiles([tileFile('photo.png')])
+  fireEvent.click(screen.getByRole('button', { name: 'Добавить товар' }))
+}
+
+/** Delivered product-created confirmations, visible or waiting in the queue. */
+const creationConfirmations = () => notifications.getVisible()
+  .filter((item) => item.messageKey === 'notifications.admin.product_created')
+  .length
+
+describe('admin product creation completion confirmations', () => {
+  beforeEach(() => { notifications.reset() })
+
+  it('reports one confirmation for a fully successful creation', async () => {
+    stubAdminFetch({ handler: recoveryHandler().handler })
+    renderCreationFlow()
+    await submitSuccessfulCreation()
+
+    expect(await screen.findByText('EDIT PAGE')).toBeTruthy()
+    expect(creationConfirmations()).toBe(1)
+  })
+
+  it('reports no confirmation while the images are missing', async () => {
+    stubAdminFetch({ handler: recoveryHandler({ failFirstUpload: true }).handler })
+    renderCreationFlow()
+    await submitSuccessfulCreation()
+
+    expect(await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).toBeTruthy()
+    expect(creationConfirmations()).toBe(0)
+  })
+
+  it('reports one confirmation when a failed upload is retried successfully', async () => {
+    stubAdminFetch({ handler: recoveryHandler({ failFirstUpload: true }).handler })
+    renderCreationFlow()
+    await submitSuccessfulCreation()
+    const banner = (await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).closest('[role="alert"]')
+    if (!banner) throw new Error('upload failure banner missing')
+
+    fireEvent.click(within(banner as HTMLElement).getByRole('button', { name: 'Повторить загрузку' }))
+
+    expect(await screen.findByText('EDIT PAGE')).toBeTruthy()
+    expect(creationConfirmations()).toBe(1)
+  })
+
+  it('reports no confirmation when the recovered upload cannot save its order', async () => {
+    stubAdminFetch({ handler: recoveryHandler({ failFirstUpload: true, failFirstOrder: true }).handler })
+    renderCreationFlow()
+    await submitSuccessfulCreation()
+    const banner = (await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).closest('[role="alert"]')
+    if (!banner) throw new Error('upload failure banner missing')
+    notifications.reset()
+
+    fireEvent.click(within(banner as HTMLElement).getByRole('button', { name: 'Повторить загрузку' }))
+
+    expect(await screen.findByText('Товар создан, но порядок изображений не сохранён.')).toBeTruthy()
+    expect(screen.queryByText('EDIT PAGE')).toBeNull()
+    // The retry stored the images but the order is still missing: no completion.
+    expect(creationConfirmations()).toBe(0)
+  })
+
+  it('reports one confirmation when the remaining order is retried', async () => {
+    stubAdminFetch({ handler: recoveryHandler({ failFirstUpload: true, failFirstOrder: true }).handler })
+    renderCreationFlow()
+    await submitSuccessfulCreation()
+    const banner = (await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).closest('[role="alert"]')
+    if (!banner) throw new Error('upload failure banner missing')
+    fireEvent.click(within(banner as HTMLElement).getByRole('button', { name: 'Повторить загрузку' }))
+    await screen.findByText('Товар создан, но порядок изображений не сохранён.')
+    // The earlier steps of the workflow are already reported: only the completion
+    // of this retry is under test.
+    notifications.reset()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить сохранение порядка' }))
+
+    expect(await screen.findByText('EDIT PAGE')).toBeTruthy()
+    expect(creationConfirmations()).toBe(1)
+  })
+
+  it('reports no confirmation for reordering an existing product', async () => {
+    let orderAttempts = 0
+    setupEdit('64990.00', (url, init) => {
+      const method = init.method ?? 'GET'
+      if (url.pathname === '/api/v1/admin/products/7/images' && method === 'POST') {
+        return jsonResponse({ id: 73, url: '/uploaded-3.png', alt_text: null, sort_order: 2, is_cover: false }, 201)
+      }
+      if (url.pathname === '/api/v1/admin/products/7/images/order' && method === 'PUT') {
+        orderAttempts += 1
+        if (orderAttempts === 1) return jsonResponse({ detail: 'Ordering failed' }, 500)
+        return jsonResponse([])
+      }
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'Редактирование товара' })
+    await waitFor(() => expect(document.querySelectorAll('[data-gallery-index]')).toHaveLength(2))
+    addGalleryFiles([tileFile('photo-3.png')])
+    await screen.findByText('Порядок изображений не сохранён.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить сохранение порядка' }))
+    await waitFor(() => expect(screen.queryByText('Порядок изображений не сохранён.')).toBeNull())
+
+    expect(orderAttempts).toBeGreaterThanOrEqual(2)
+    expect(creationConfirmations()).toBe(0)
+  })
+
+  it('keeps one confirmation for repeated immediate retry clicks', async () => {
+    const pendingUpload = deferred<Response>()
+    let uploadCalls = 0
+    stubAdminFetch({
+      handler: (url, init) => {
+        const method = init.method ?? 'GET'
+        if (url.pathname === '/api/v1/admin/product-options') return jsonResponse(productOptionsFixture)
+        if (url.pathname === '/api/v1/products/filters') {
+          return jsonResponse({ categories: [], types: [], colors: ['Чёрный'], manufacturers: [] })
+        }
+        if (url.pathname === '/api/v1/admin/categories/8/characteristics') return jsonResponse(characteristicDefinitionsFixture)
+        if (url.pathname === '/api/v1/admin/products' && method === 'POST') {
+          return jsonResponse({ ...productDetailFixture, id: 900, images: [], review_count: 0, average_rating: 0 }, 201)
+        }
+        if (url.pathname === '/api/v1/admin/products/900/images' && method === 'POST') {
+          uploadCalls += 1
+          if (uploadCalls === 1) return jsonResponse({ detail: 'Unsupported image format' }, 400)
+          return pendingUpload.promise
+        }
+        if (url.pathname === '/api/v1/admin/products/900/images/order' && method === 'PUT') return jsonResponse([])
+        return undefined
+      },
+    })
+    renderCreationFlow()
+    await submitSuccessfulCreation()
+    const banner = (await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).closest('[role="alert"]')
+    if (!banner) throw new Error('upload failure banner missing')
+    const retry = within(banner as HTMLElement).getByRole('button', { name: 'Повторить загрузку' })
+
+    await act(async () => {
+      fireEvent.click(retry)
+      fireEvent.click(retry)
+    })
+    await act(async () => { pendingUpload.resolve(jsonResponse(uploadedFixture(901), 201)) })
+
+    expect(await screen.findByText('EDIT PAGE')).toBeTruthy()
+    expect(uploadCalls).toBe(2)
+    expect(creationConfirmations()).toBe(1)
+  })
+
+  it('reports no confirmation when the administrator leaves the incomplete workflow', async () => {
+    stubAdminFetch({ handler: recoveryHandler({ failFirstUpload: true }).handler })
+    renderCreationFlow()
+    await submitSuccessfulCreation()
+    const banner = (await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).closest('[role="alert"]')
+    if (!banner) throw new Error('upload failure banner missing')
+
+    // Opening the editor of a half-finished creation is not a completion.
+    fireEvent.click(within(banner as HTMLElement).getByRole('button', { name: 'Перейти к редактированию' }))
+
+    expect(await screen.findByText('EDIT PAGE')).toBeTruthy()
+    expect(creationConfirmations()).toBe(0)
+  })
+
+  it('reports no confirmation to a session that was invalidated before completion', async () => {
+    const pendingUpload = deferred<Response>()
+    const fetchMock = stubAdminFetch({
+      handler: (url, init) => {
+        const method = init.method ?? 'GET'
+        if (url.pathname === '/api/v1/admin/product-options') return jsonResponse(productOptionsFixture)
+        if (url.pathname === '/api/v1/products/filters') {
+          return jsonResponse({ categories: [], types: [], colors: ['Чёрный'], manufacturers: [] })
+        }
+        if (url.pathname === '/api/v1/admin/categories/8/characteristics') return jsonResponse(characteristicDefinitionsFixture)
+        if (url.pathname === '/api/v1/admin/products' && method === 'POST') {
+          return jsonResponse({ ...productDetailFixture, id: 900, images: [], review_count: 0, average_rating: 0 }, 201)
+        }
+        if (url.pathname === '/api/v1/admin/products/900/images' && method === 'POST') return pendingUpload.promise
+        if (url.pathname === '/api/v1/admin/products/900/images/order' && method === 'PUT') return jsonResponse([uploadedFixture(901)])
+        return undefined
+      },
+    })
+    renderCreationFlow()
+    await submitSuccessfulCreation()
+    await waitFor(() => expect(requestsTo(fetchMock, '/api/v1/admin/products/900/images', 'POST')).toHaveLength(1))
+    notifications.reset()
+
+    // The session ends while the upload of the last required image is running.
+    const pageFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ detail: 'Logged out' })))
+    await act(async () => { await useAccountStore.getState().logout() })
+    vi.stubGlobal('fetch', pageFetch)
+    await act(async () => { pendingUpload.resolve(jsonResponse(uploadedFixture(901), 201)) })
+
+    // The workflow may still finish its server work, but the confirmation belongs
+    // to the session that started it: nothing is reported to the session that
+    // replaced it (here: the same account after a logout and a new login).
+    expect(await screen.findByText('EDIT PAGE')).toBeTruthy()
+    expect(creationConfirmations()).toBe(0)
+  })
+})

@@ -950,6 +950,73 @@ describe('saving is independent of compatibility', () => {
   })
 })
 
+describe('builder save session ownership', () => {
+  const savedBody = { id: 42, user_id: 7, name: 'My build', description: '', version: 1, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', items: [] }
+  const keys = () => notifications.getVisible().map((item) => item.messageKey)
+
+  /** A response promise that stays pending until the test resolves it. */
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((res) => { resolve = res })
+    return { promise, resolve }
+  }
+
+  /**
+   * Ends the current login and returns to the very same account: the account id is
+   * unchanged, but the session generation is not.
+   */
+  const reloginSameAccount = async () => {
+    const pageFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ detail: 'Logged out' })))
+    await useAccountStore.getState().logout()
+    vi.stubGlobal('fetch', pageFetch)
+    signedIn()
+  }
+
+  const startSave = async (pending: Promise<Response>) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => (
+      url === '/api/v1/builds' && init.method === 'POST'
+        ? pending
+        : jsonResponse({ detail: 'unexpected request' }, 500)
+    )))
+    renderBuilder()
+    fireEvent.click(screen.getByRole('button', { name: /Сохранить сборку/i }))
+    fireEvent.change(await screen.findByLabelText('Название'), { target: { value: 'My build' } })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить сборку' }))
+    await waitFor(() => expect((screen.getByRole('dialog') as HTMLElement)).toBeTruthy())
+  }
+
+  it('does not apply a successful save of a session that already ended', async () => {
+    signedIn()
+    useBuilderStore.setState({ selections: { ...emptyBuilderSelections(), cpu: getProductsForCategory('cpu')[0] } })
+    const pending = deferred<Response>()
+    await startSave(pending.promise)
+
+    await act(async () => { await reloginSameAccount() })
+    await act(async () => { pending.resolve(jsonResponse(savedBody, 201)) })
+
+    // The dialog, the builder identity and the confirmations stay with the session
+    // that opened them: the stale save changes nothing here.
+    expect(useBuilderStore.getState().editingBuildId).toBeNull()
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(keys()).toHaveLength(0)
+  })
+
+  it('does not show a stale save failure inside the current session', async () => {
+    signedIn()
+    useBuilderStore.setState({ selections: { ...emptyBuilderSelections(), cpu: getProductsForCategory('cpu')[0] } })
+    const pending = deferred<Response>()
+    await startSave(pending.promise)
+
+    await act(async () => { await reloginSameAccount() })
+    await act(async () => { pending.resolve(jsonResponse({ detail: 'boom' }, 500)) })
+
+    expect(within(screen.getByRole('dialog')).queryByText('Не удалось сохранить сборку. Проверьте комплектующие и текущий аккаунт.')).toBeNull()
+    expect(keys()).toHaveLength(0)
+    expect(useBuilderStore.getState().editingBuildId).toBeNull()
+  })
+})
+
 describe('clearing the configurator', () => {
   it('removes selections, the verdict and every notice', async () => {
     vi.stubGlobal('fetch', stubCompatibility(() => verdict('compatible')))

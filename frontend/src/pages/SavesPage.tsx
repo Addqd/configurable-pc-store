@@ -13,7 +13,7 @@ import type { SavedBuildOut } from '../api/generated/model'
 import { useListBuildsApiV1BuildsGet, useCheckCompatibilityApiV1BuildsBuildIdCompatibilityGet, deleteBuildApiV1BuildsBuildIdDelete, addBuildApiV1CartBuildsPost, getProductApiV1ProductsSlugGet } from '../api/generated/client'
 import { productFromDetail } from '../api/catalogAdapter'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useAccountStore, selectActiveAccount, currentSessionIdentity } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { notifications } from '../lib/notifications'
 import { primaryQueryErrorStatus } from '../api/errorStatus'
@@ -202,6 +202,9 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
     else startFresh()
   }
   const openBuild = async (build: SavedBuildOut) => {
+    // Session that starts this opening: both the restored configuration and the
+    // failure report belong to it and to nobody else.
+    const session = currentSessionIdentity()
     try {
       const selections = emptyBuilderSelections()
       await Promise.all((build.items ?? []).map(async item => {
@@ -210,14 +213,22 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
         if (product.id !== item.product_id) throw new Error('Product mismatch')
         selections[item.slot as BuilderCategory] = productFromDetail(product)
       }))
-      if (useAccountStore.getState().activeAccountId !== account.id) return
+      // The account id alone cannot tell two logins of the same account apart, so
+      // the whole captured session is validated.
+      if (!isCurrentSession(session)) return
       // Restoring a saved configuration always starts an unverified draft.
       useBuilderStore.getState().openSavedBuild(selections, build.id)
       navigate('/builder')
     } catch {
+      if (!isCurrentSession(session)) return
+
       // Restoring the configuration failed before anything was applied; the
-      // shared notification reports it and the page keeps its list.
-      notifications.error('notifications.saved_builds.load_failed', { session: currentSessionIdentity() })
+      // shared notification reports it to the session that asked for it and the
+      // page keeps its list.
+      notifications.error(
+        'notifications.saved_builds.load_failed',
+        { session },
+      )
     }
   }
   const addToCart = async (build: SavedBuildOut) => {

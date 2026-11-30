@@ -1,4 +1,4 @@
-import { currentSessionIdentity, useAccountStore, type SessionIdentity } from '../stores/accountStore'
+import { currentSessionIdentity, isCurrentSession, useAccountStore, type SessionIdentity } from '../stores/accountStore'
 
 /**
  * Central notification API, lifecycle and session isolation.
@@ -123,12 +123,6 @@ const dismissListeners = new Set<(id: string) => void>()
 
 const monotonicNow = (): number =>
   typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
-
-/** True while `captured` still describes the current session. */
-function isCurrentSession(captured: SessionIdentity): boolean {
-  const current = currentSessionIdentity()
-  return captured.accountId === current.accountId && captured.generation === current.generation
-}
 
 const remainingOf = (entry: VisibleEntry, now: number): number =>
   entry.phase === 'exiting' ? 0 : Math.max(0, entry.deadline - now)

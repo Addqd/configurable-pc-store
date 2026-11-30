@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
-import { useAccountStore, selectActiveAccount, currentSessionIdentity } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { notifications } from '../lib/notifications'
 import { useGetOrdersApiV1CartOrdersGet, useGetProfileApiV1ProfileGet } from '../api/generated/client'
 import { useUIStore } from '../stores/uiStore'
@@ -160,13 +160,33 @@ function AccountContent() {
     event.target.value = ''
     if (!file) return
     setAvatarError('')
+    // Session that selected this file: neither the upload nor its confirmation may
+    // cross into another session, including a later login of the same account.
     const session = currentSessionIdentity()
     try {
       const image = await imageToAvatar(file)
-      if (!session.accountId || currentSessionIdentity().accountId !== session.accountId) return
-      if (await setAvatar(image)) notifications.success('notifications.account.avatar_updated', { session })
-      else notifications.error('notifications.account.avatar_update_failed', { session })
+
+      if (!session.accountId || !isCurrentSession(session)) return
+
+      const success = await setAvatar(image)
+
+      // The participant may have changed while the profile request was in flight.
+      if (!isCurrentSession(session)) return
+
+      if (success) {
+        notifications.success(
+          'notifications.account.avatar_updated',
+          { session },
+        )
+      } else {
+        notifications.error(
+          'notifications.account.avatar_update_failed',
+          { session },
+        )
+      }
     } catch (error) {
+      if (!isCurrentSession(session)) return
+
       // File type/size problems are form validation: they stay next to the control.
       const msg = error instanceof Error ? t(error.message) : t('account.avatar_error_load')
       setAvatarError(msg)

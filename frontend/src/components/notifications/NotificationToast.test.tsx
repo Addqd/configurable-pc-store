@@ -84,12 +84,28 @@ describe('NotificationToast', () => {
     ])
   })
 
-  it('shows the countdown bar at (almost) full width right after appearance', async () => {
+  it('shows the countdown bar at almost full width after appearance', () => {
+    vi.useFakeTimers()
+
     renderToaster()
-    act(() => { notifications.success('notifications.cart.product_added', publicOptions) })
-    await waitFor(() => expect(cards()).toHaveLength(1))
-    // The card has been on screen for a frame or two, so the bar is still at the
-    // very beginning of its five-second run.
+
+    act(() => {
+      notifications.success(
+        'notifications.cart.product_added',
+        publicOptions,
+      )
+    })
+
+    // The card has been on screen for 20 ms of its five-second run, so the one
+    // deadline makes the bar 4980 / 5000 = 0.996 full. Nothing here depends on how
+    // fast the runner renders; the fake clock drives `performance.now`, the timers
+    // and the animation frames the countdown uses.
+    flushToasts(20)
+
+    expect(cards()).toHaveLength(1)
+
+    // One frame of rendering may measure the most recent animation frame, so the
+    // approved range stays instead of an exact transform value.
     expect(progressOf()).toBeGreaterThan(0.98)
     expect(progressOf()).toBeLessThanOrEqual(1)
   })

@@ -126,6 +126,23 @@ export function currentSessionIdentity(): SessionIdentity {
   return { accountId: useAccountStore.getState().activeAccountId ?? null, generation: epoch }
 }
 
+/**
+ * Whether a session captured before an asynchronous operation is still the one
+ * that is active now.
+ *
+ * Both values have to match: the account alone cannot tell two logins of the same
+ * account apart, so a logout followed by a login into the same account makes every
+ * older capture stale. Compare the full identity, never the account id alone.
+ */
+export function isCurrentSession(captured: SessionIdentity): boolean {
+  const current = currentSessionIdentity()
+
+  return (
+    captured.accountId === current.accountId &&
+    captured.generation === current.generation
+  )
+}
+
 export const useAccountStore = create<AccountState>()((_set, get) => ({
   accounts: {}, activeAccountId: null,
   restore: async () => {

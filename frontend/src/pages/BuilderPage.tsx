@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useAccountStore, currentSessionIdentity } from '../stores/accountStore'
+import { useAccountStore, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
@@ -204,12 +204,17 @@ export function BuilderPage() {
     if (saveName.trim().length > 100) { setSaveError(t('builder.save_error_maxlen')); return }
     try {
       const build = await saveMutation.mutateAsync({ name: saveName.trim(), description: saveDescription.trim() })
-      if (currentSessionIdentity().accountId !== session.accountId) return
+      // Only the session that started this save may take over its result: a late
+      // answer must not change another session's editing identity or dialog.
+      if (!isCurrentSession(session)) return
       useBuilderStore.setState({ editingBuildId: build.id })
       // The returned row carries the name and selections this flow must use now.
       setSavedRow({ accountId: activeAccountId, build })
       setSaveOpen(false)
     } catch (error) {
+      // A failure of a session that is already gone has nothing to explain here.
+      if (!isCurrentSession(session)) return
+
       // The dialog stays open, so every unsuccessful save keeps its explanation
       // next to the fields: the save limit keeps its own message and every other
       // failure uses the generic localized one. The notification reports the

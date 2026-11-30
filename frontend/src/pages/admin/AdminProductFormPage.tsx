@@ -304,6 +304,17 @@ export function AdminProductFormPage() {
    */
   const flowTokenRef = useRef(0)
   /**
+   * Creation whose final confirmation was already reported by `flowTokenRef`.
+   *
+   * The three completion paths (initial creation, upload retry, order retry) must
+   * produce exactly one `product_created` confirmation per finished workflow. The
+   * gallery lock only serializes requests, so a second immediate retry click could
+   * reach a completion branch again; keying this guard to the creation flow and the
+   * created product makes the confirmation idempotent within one workflow without
+   * any global deduplication.
+   */
+  const reportedCreationRef = useRef<{ flowToken: number; productId: number } | null>(null)
+  /**
    * Synchronous guard for every server-side gallery mutation.
    *
    * Disabled buttons rely on asynchronous React state, which cannot stop a second
@@ -361,6 +372,7 @@ export function AdminProductFormPage() {
     previewUrlsRef.current.clear()
     uploadedIdsRef.current.clear()
     serverOrderRef.current = []
+    reportedCreationRef.current = null
     setCreatedProduct(null)
     setUploadFailures(0)
     setOrderFailed(false)
@@ -473,6 +485,24 @@ export function AdminProductFormPage() {
 
   /** True while this page still hosts the flow that started at `token`. */
   const isCurrentFlow = (token: number) => flowTokenRef.current === token
+
+  /**
+   * The one final confirmation of a completed product creation.
+   *
+   * Emitted only when the record, every required image and their order are
+   * committed, and at most once per creation flow and product. The session is the
+   * one captured before the workflow started.
+   */
+  const notifyCreationComplete = (
+    flowToken: number,
+    productId: number,
+    session: SessionIdentity,
+  ) => {
+    const reported = reportedCreationRef.current
+    if (reported && reported.flowToken === flowToken && reported.productId === productId) return
+    reportedCreationRef.current = { flowToken, productId }
+    notifications.success('notifications.admin.product_created', { session })
+  }
 
   /**
    * One aggregated report per completed upload batch.
@@ -701,6 +731,9 @@ export function AdminProductFormPage() {
           // The product row was created earlier and already invalidated the
           // catalog; this retry stored the images, so it refreshes them again.
           invalidateCatalog()
+          // A recovered creation ends exactly like a direct one: one final
+          // confirmation for the session that started the workflow.
+          notifyCreationComplete(flowToken, product.id, session)
           navigate(`/admin/products/${product.id}/edit`, { replace: true, state: { created: true } })
         }
       } catch (error) {
@@ -809,8 +842,16 @@ export function AdminProductFormPage() {
         if (orderSaved) {
           invalidateCatalog()
           if (detail.data) void detail.refetch()
-          // Only the flow that started this retry may report completion.
-          if (createdProduct && isCurrentFlow(flowToken)) {
+          // Only the flow that started this retry may report completion, and only
+          // when every required image is already accepted: an ordinary reorder of
+          // an existing product never reaches this branch.
+          if (
+            createdProduct &&
+            uploadFailures === 0 &&
+            isCurrentFlow(flowToken)
+          ) {
+            notifyCreationComplete(flowToken, createdProduct.id, session)
+
             navigate(`/admin/products/${createdProduct.id}/edit`, { replace: true, state: { created: true } })
           }
         }
@@ -1093,7 +1134,7 @@ export function AdminProductFormPage() {
       // order are all committed; a partial result keeps its recovery interface
       // instead of claiming completion.
       const complete = result.failures === 0 && result.orderSaved
-      if (complete) notifications.success('notifications.admin.product_created', { session })
+      if (complete) notifyCreationComplete(flowToken, created.id, session)
       // A continuation of a flow the administrator already left must not navigate
       // (the committed data is still refreshed above). Re-checked after the upload
       // because the page can be left while the images are still uploading.
