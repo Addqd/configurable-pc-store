@@ -19,6 +19,7 @@ import { FavoritesPage } from './pages/FavoritesPage'
 import { SavesPage } from './pages/SavesPage'
 import { NotFound } from './pages/NotFound'
 import { AuthModal } from './components/AuthModal'
+import { Toaster } from './components/ui/sonner'
 import { RouteScrollManager } from './navigation/RouteScrollManager'
 import { RouteErrorBoundary } from './components/error/ErrorBoundary'
 import { FullscreenErrorContext } from './components/error/fullscreenErrorContext'
@@ -135,6 +136,10 @@ export default function App() {
         </FullscreenErrorContext.Provider>
         <FullscreenErrorModalGuard active={fullscreenErrors > 0} />
         {fullscreenErrors === 0 && <AuthModalHost />}
+        {/* One global notification surface: mounted once inside the router (the
+            optional toast action navigates in-app) and outside every route, so it
+            stays mounted during ordinary navigation. */}
+        <Toaster />
       </BrowserRouter>
     </QueryClientProvider>
   )

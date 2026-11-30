@@ -1,10 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { render } from '../../test-utils'
+import { notifications } from '../../lib/notifications'
 import { AdminGate } from '../../admin/access'
 import { AdminUsersPage } from './AdminUsersPage'
 import { useAccountStore } from '../../stores/accountStore'
+
+/** Message keys of the notifications this page produced. */
+const notifiedKeys = () => notifications.getVisible().map((item) => item.messageKey)
 import {
   adminUserFixture, blockedUserFixture, callsTo, jsonResponse, noContent, ownerFixture,
   requestBody, stubAdminFetch, userFixture,
@@ -51,7 +55,7 @@ function setup(current: typeof ownerFixture) {
           <Route index element={<AdminUsersPage />} />
         </Route>
       </Routes>
-    </MemoryRouter>,
+</MemoryRouter>,
   )
   return fetchMock
 }
@@ -103,7 +107,8 @@ describe('admin users page', () => {
 
     fireEvent.change(screen.getByLabelText('Причина изменения'), { target: { value: 'Спам' } })
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
-    expect(await screen.findByText('Изменения пользователя сохранены')).toBeTruthy()
+    // One consolidated confirmation for the status change this save performed.
+    await waitFor(() => expect(notifiedKeys()).toContain('notifications.admin.user_blocked'))
     const patch = callsTo(fetchMock, '/api/v1/admin/users/104').find(([, init]) => init.method === 'PATCH')
     expect(requestBody(patch?.[1] ?? {})).toEqual({ status: 'blocked', blocked_reason: 'Спам' })
   })
@@ -121,7 +126,7 @@ describe('admin users page', () => {
     expect(callsTo(fetchMock, '/api/v1/admin/users/104').some(([, init]) => init.method === 'DELETE')).toBe(false)
 
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Удалить навсегда' }))
-    expect(await screen.findByText('Пользователь удалён')).toBeTruthy()
+    await waitFor(() => expect(notifiedKeys()).toContain('notifications.admin.user_deleted'))
     const deletion = callsTo(fetchMock, '/api/v1/admin/users/104').find(([, init]) => init.method === 'DELETE')
     expect(requestBody(deletion?.[1] ?? {})).toEqual({ confirm: true })
   })

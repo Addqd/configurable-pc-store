@@ -25,6 +25,8 @@ import {
 } from '../../admin/params'
 import { useSyncedDraft } from '../../utils/useSyncedDraft'
 import { invalidateAfterProductChange } from '../../admin/queryInvalidation'
+import { notifications } from '../../lib/notifications'
+import { currentSessionIdentity } from '../../stores/accountStore'
 
 const STATUSES = ['all', 'active', 'inactive'] as const
 
@@ -61,9 +63,16 @@ export function AdminProductsPage() {
   const [target, setTarget] = useState<AdminProductSummaryOut | null>(null)
   const deactivate = useDeactivateProductApiV1AdminProductsProductIdDelete({
     mutation: {
-      onSuccess: () => {
+      onMutate: () => ({ session: currentSessionIdentity() }),
+      onSuccess: (_data, _variables, context) => {
         setTarget(null)
         void invalidateAfterProductChange(queryClient)
+        if (!context?.session) return
+        notifications.success('notifications.admin.product_deactivated', { session: context.session })
+      },
+      onError: (_error, _variables, context) => {
+        if (!context?.session) return
+        notifications.error('notifications.admin.product_deactivate_failed', { session: context.session })
       },
     },
   })

@@ -1,0 +1,97 @@
+{
+  "notifications": {
+    "region": "Уведомления",
+    "close": "Закрыть уведомление",
+    "actions": {
+      "open_cart": "Открыть корзину",
+      "open_saved_builds": "Мои сборки"
+    },
+    "cart": {
+      "product_added": "Товар добавлен в корзину",
+      "product_add_failed": "Не удалось добавить товар в корзину",
+      "item_removed": "Товар удалён из корзины",
+      "item_remove_failed": "Не удалось удалить товар",
+      "build_removed": "Сборка удалена из корзины",
+      "build_remove_failed": "Не удалось удалить сборку",
+      "quantity_failed": "Не удалось изменить количество"
+    },
+    "favorites": {
+      "added": "Товар добавлен в избранное",
+      "add_failed": "Не удалось добавить товар в избранное",
+      "removed": "Товар удалён из избранного",
+      "remove_failed": "Не удалось удалить товар из избранного"
+    },
+    "clipboard": {
+      "article_copied": "Артикул скопирован",
+      "article_copy_failed": "Не удалось скопировать артикул",
+      "link_copied": "Ссылка скопирована",
+      "link_copy_failed": "Не удалось скопировать ссылку"
+    },
+    "review": {
+      "created": "Отзыв отправлен",
+      "create_failed": "Не удалось отправить отзыв",
+      "updated": "Отзыв обновлён",
+      "update_failed": "Не удалось обновить отзыв",
+      "deleted": "Отзыв удалён",
+      "delete_failed": "Не удалось удалить отзыв"
+    },
+    "builder": {
+      "saved": "Сборка сохранена",
+      "save_failed": "Не удалось сохранить сборку",
+      "updated": "Изменения сборки сохранены",
+      "update_failed": "Не удалось обновить сборку",
+      "added_to_cart": "Сборка добавлена в корзину",
+      "add_to_cart_failed": "Не удалось добавить сборку в корзину",
+      "cleared": "Конфигурация очищена"
+    },
+    "saved_builds": {
+      "deleted": "Сборка удалена",
+      "delete_failed": "Не удалось удалить сборку",
+      "load_failed": "Не удалось загрузить сборку"
+    },
+    "account": {
+      "saved": "Изменения сохранены",
+      "save_failed": "Не удалось сохранить изменения",
+      "avatar_updated": "Фото профиля обновлено",
+      "avatar_update_failed": "Не удалось обновить фото профиля",
+      "password_changed": "Пароль изменён"
+    },
+    "admin": {
+      "product_created": "Товар создан",
+      "product_create_failed": "Не удалось создать товар",
+      "product_saved": "Изменения сохранены",
+      "product_save_failed": "Не удалось сохранить изменения",
+      "product_deactivated": "Товар деактивирован",
+      "product_deactivate_failed": "Не удалось деактивировать товар",
+      "images_uploaded": "Изображения загружены",
+      "images_upload_failed": "Не удалось загрузить изображения",
+      "image_deleted": "Изображение удалено",
+      "image_delete_failed": "Не удалось удалить изображение",
+      "image_order_failed": "Не удалось сохранить порядок изображений",
+      "review_created": "Отзыв создан",
+      "review_create_failed": "Не удалось создать отзыв",
+      "review_updated": "Отзыв обновлён",
+      "review_update_failed": "Не удалось обновить отзыв",
+      "review_deleted": "Отзыв удалён",
+      "review_delete_failed": "Не удалось удалить отзыв",
+      "review_published": "Отзыв опубликован",
+      "review_publish_failed": "Не удалось опубликовать отзыв",
+      "review_hidden": "Отзыв скрыт",
+      "review_hide_failed": "Не удалось скрыть отзыв",
+      "reply_saved": "Ответ магазина сохранён",
+      "reply_save_failed": "Не удалось сохранить ответ",
+      "reply_removed": "Ответ магазина удалён",
+      "reply_remove_failed": "Не удалось удалить ответ",
+      "user_updated": "Пользователь обновлён",
+      "user_update_failed": "Не удалось обновить пользователя",
+      "role_changed": "Роль пользователя изменена",
+      "role_change_failed": "Не удалось изменить роль",
+      "user_blocked": "Пользователь заблокирован",
+      "user_block_failed": "Не удалось заблокировать пользователя",
+      "user_unblocked": "Пользователь разблокирован",
+      "user_unblock_failed": "Не удалось разблокировать пользователя",
+      "user_deleted": "Пользователь удалён",
+      "user_delete_failed": "Не удалось удалить пользователя"
+    }
+  }
+}

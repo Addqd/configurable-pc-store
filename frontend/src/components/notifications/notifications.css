@@ -1,0 +1,148 @@
+/* ==========================================================================
+   Global notifications
+   --------------------------------------------------------------------------
+   One scoped card used by every toast of the application. Colours reuse the
+   existing theme tokens wherever their values match the approved palette and
+   define notification-local variables only for the values that do not exist as
+   tokens (the two warning tones and the dark success/error tones). Nothing here
+   changes a global theme variable, so the store palette is untouched.
+
+   The progress bar has no CSS transition: its width is written every frame from
+   the single authoritative lifecycle in `lib/notifications.ts`, so the bar and
+   the dismissal can never disagree.
+   ========================================================================== */
+
+/* The Toaster list: same coordinates as the approved reference (24px from the
+   right and bottom edge, 12px between cards) and below every modal scrim of the
+   application (admin dialog 70, auth modal 120, confirm dialogs 130). */
+ol.pc-notification-list[data-sonner-toaster] {
+  z-index: 65;
+  --width: 360px;
+}
+
+.pc-notification {
+  --pc-notification-width: 360px;
+  --pc-notification-bg: var(--color-surface);
+  --pc-notification-border: var(--color-border);
+  --pc-notification-text: var(--color-text-primary);
+  --pc-notification-close: var(--color-text-muted);
+  --pc-notification-track: var(--color-border);
+
+  position: relative;
+  display: flex;
+  width: var(--pc-notification-width);
+  max-width: calc(100vw - 32px);
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  padding-bottom: 19px; /* 16px content + the 3px countdown track */
+  overflow: hidden;
+  border: 1px solid var(--pc-notification-border);
+  border-radius: 12px;
+  background-color: var(--pc-notification-bg);
+  box-shadow: 0 8px 24px var(--color-shadow-md);
+  color: var(--pc-notification-text);
+  font-family: var(--font-sans);
+}
+
+.pc-notification__icon {
+  display: flex;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  color: var(--pc-notification-accent);
+}
+
+.pc-notification__icon > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.pc-notification__content {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-notification__message {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--pc-notification-text);
+  overflow-wrap: anywhere;
+}
+
+.pc-notification__action {
+  align-self: flex-start;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.pc-notification__action:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pc-notification__close {
+  display: flex;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pc-notification-close);
+  transition: color 160ms ease;
+}
+
+.pc-notification__close:hover {
+  color: var(--pc-notification-text);
+}
+
+.pc-notification__close > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pc-notification__track {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background-color: var(--pc-notification-track);
+}
+
+.pc-notification__progress {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: var(--pc-notification-accent);
+  /* The left edge stays anchored: only the right edge travels leftwards. */
+  transform-origin: left center;
+}
+
+/* Approved light palette. */
+.pc-notification--success { --pc-notification-accent: var(--color-success); }
+.pc-notification--error { --pc-notification-accent: var(--color-danger); }
+.pc-notification--info { --pc-notification-accent: var(--color-primary); }
+.pc-notification--warning { --pc-notification-accent: #ca8a04; }
+
+/* Approved dark palette; only values that differ from the shared tokens are set here. */
+html.dark .pc-notification {
+  --pc-notification-bg: var(--color-surface-3);
+  --pc-notification-close: var(--color-text-secondary);
+}
+
+html.dark .pc-notification--success { --pc-notification-accent: #4ade80; }
+html.dark .pc-notification--error { --pc-notification-accent: #f87171; }
+html.dark .pc-notification--warning { --pc-notification-accent: #facc15; }

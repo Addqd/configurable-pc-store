@@ -5,11 +5,13 @@ import { MemoryRouter } from 'react-router'
 import { AccountPage } from './AccountPage'
 import { useAccountStore } from '../stores/accountStore'
 import { useCartStore } from '../stores/cartStore'
+import { useUIStore } from '../stores/uiStore'
+import { notifications } from '../lib/notifications'
 
 vi.mock('../components/Header', () => ({ Header: () => <div data-testid="header" /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div data-testid="footer" /> }))
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.cookie = 'csrf_token=; Max-Age=0; path=/' })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); notifications.reset(); document.cookie = 'csrf_token=; Max-Age=0; path=/' })
 beforeEach(() => {
   useAccountStore.setState({ accounts: {}, activeAccountId: null })
   useCartStore.setState({ activeAccountId: null, items: [], orders: [], favorites: [], nextOrderId: 1 })
@@ -101,6 +103,168 @@ describe('account page statistics cards', () => {
     const favorites = await screen.findByRole('link', { name: /Избранное/ })
     await waitFor(() => expect(favorites.textContent).toContain('—'))
     expect(favorites.textContent).not.toMatch(/\d/)
+  })
+})
+
+describe('account page notifications', () => {
+  const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
+
+  const stubProfileWrites = (options: { passwordStatus?: number } = {}) => {
+    const userOut = {
+      id: 1, email: account.email, username: account.username,
+      display_name: account.displayName, avatar_url: null, created_at: '2026-01-01T00:00:00Z',
+    }
+    const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/v1/auth/password') && init?.method === 'PATCH') {
+        return options.passwordStatus && options.passwordStatus >= 400
+          ? json({ detail: 'bad password' }, options.passwordStatus)
+          : json({ detail: 'changed' })
+      }
+      if (url.includes('/api/v1/auth/profile') && init?.method === 'PATCH') return json(userOut)
+      if (url.includes('/api/v1/profile')) return json({ order_count: 0, review_count: 0, favorite_count: 0 })
+      if (url.includes('/api/v1/cart/orders')) return json([])
+      if (url.includes('/api/v1/cart')) return json({ id: 1, items: [], item_count: 0 })
+      return json({ detail: 'Not found' }, 404)
+    })
+    vi.stubGlobal('fetch', mock)
+    act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
+    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    return mock
+  }
+
+  const keys = () => notifications.getVisible().map((item) => item.messageKey)
+
+  it('confirms a saved profile through the shared notification', async () => {
+    stubProfileWrites()
+    fireEvent.click(await screen.findByRole('button', { name: 'Сохранить изменения' }))
+    await waitFor(() => expect(keys()).toContain('notifications.account.saved'))
+  })
+
+  it('confirms a password change and keeps the reauthentication requirement', async () => {
+    stubProfileWrites()
+    fireEvent.change(await screen.findByLabelText('Текущий пароль'), { target: { value: 'old-password' } })
+    fireEvent.change(screen.getByLabelText('Новый пароль'), { target: { value: 'new-password' } })
+    fireEvent.change(screen.getByLabelText('Повтор нового пароля'), { target: { value: 'new-password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
+
+    await waitFor(() => expect(keys()).toContain('notifications.account.password_changed'))
+    // The session is gone by design, so the login modal keeps asking for it and the
+    // page falls back to its guest panel instead of keeping the password fields.
+    await waitFor(() => expect(useUIStore.getState().authModalOpen).toBe(true))
+    expect(screen.queryByLabelText('Текущий пароль')).toBeNull()
+    expect(screen.getByText('Войдите в аккаунт, чтобы управлять профилем и заказами.')).toBeTruthy()
+  })
+
+  it('keeps a rejected password change as an inline form error without a success message', async () => {
+    stubProfileWrites({ passwordStatus: 401 })
+    fireEvent.change(await screen.findByLabelText('Текущий пароль'), { target: { value: 'wrong' } })
+    fireEvent.change(screen.getByLabelText('Новый пароль'), { target: { value: 'new-password' } })
+    fireEvent.change(screen.getByLabelText('Повтор нового пароля'), { target: { value: 'new-password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить пароль' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy())
+    expect(keys()).not.toContain('notifications.account.password_changed')
+  })
+})
+
+describe('account avatar session ownership', () => {
+  const account = { id: '7', email: 'seven@example.test', username: 'seven', displayName: 'Seven', avatar: '', createdAt: 0 }
+  const keys = () => notifications.getVisible().map((item) => item.messageKey)
+
+  /**
+   * Controllable decoder and canvas for the avatar helper.
+   *
+   * jsdom neither decodes images nor paints a canvas, so the pipeline is replaced
+   * by a decoder the test resolves itself: that is what makes the interval between
+   * "the file was selected" and "the profile request may start" controllable.
+   */
+  function stubAvatarPipeline() {
+    let decode: (() => void) | null = null
+    class DeferredImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      naturalWidth = 200
+      naturalHeight = 200
+      set src(_value: string) { decode = () => this.onload?.() }
+    }
+    vi.stubGlobal('Image', DeferredImage)
+    Object.defineProperty(URL, 'createObjectURL', { value: vi.fn(() => 'blob:avatar'), configurable: true })
+    Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as never)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,avatar')
+    return { decode: () => decode?.() }
+  }
+
+  const stubAccountRequests = () => {
+    const patches: string[] = []
+    const userOut = {
+      id: Number(account.id), email: account.email, username: account.username,
+      display_name: account.displayName, avatar_url: 'data:image/png;base64,avatar',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/api/v1/auth/profile') && init?.method === 'PATCH') {
+        patches.push(String(init.body))
+        return json(userOut)
+      }
+      if (url.includes('/api/v1/profile')) return json({ order_count: 0, review_count: 0, favorite_count: 0 })
+      if (url.includes('/api/v1/cart/orders')) return json([])
+      if (url.includes('/api/v1/cart')) return json({ id: 1, items: [], item_count: 0 })
+      return json({ detail: 'Not found' }, 404)
+    })
+    vi.stubGlobal('fetch', mock)
+    return { mock, patches }
+  }
+
+  const selectAvatar = () => {
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const file = new File([new Uint8Array([1, 2, 3])], 'avatar.png', { type: 'image/png' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    fireEvent.change(input)
+  }
+
+  const renderAccount = () => {
+    act(() => useAccountStore.setState({ activeAccountId: account.id, accounts: { [account.id]: { account } } }))
+    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+  }
+
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('uploads the avatar and confirms it within the unchanged session', async () => {
+    const avatar = stubAvatarPipeline()
+    const { patches } = stubAccountRequests()
+    renderAccount()
+    selectAvatar()
+
+    await act(async () => { avatar.decode() })
+
+    await waitFor(() => expect(keys()).toEqual(['notifications.account.avatar_updated']))
+    expect(patches).toHaveLength(1)
+    expect(patches[0]).toContain('data:image/png;base64,avatar')
+  })
+
+  it('never submits an avatar selected in a session that already ended', async () => {
+    const avatar = stubAvatarPipeline()
+    const { patches } = stubAccountRequests()
+    renderAccount()
+    selectAvatar()
+
+    // Logout and login into the same account while the selected file is still
+    // being decoded: same account id, different session.
+    const pageFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: 'Logged out' }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+    await act(async () => { await useAccountStore.getState().logout() })
+    vi.stubGlobal('fetch', pageFetch)
+    act(() => useAccountStore.setState({ activeAccountId: account.id, accounts: { [account.id]: { account } } }))
+
+    await act(async () => { avatar.decode() })
+
+    expect(patches).toHaveLength(0)
+    expect(keys()).toHaveLength(0)
   })
 })
 

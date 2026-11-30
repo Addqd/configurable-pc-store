@@ -1,16 +1,44 @@
 import { render } from '../test-utils'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { screen, cleanup } from '@testing-library/react'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
+import { screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { ProductCard } from './ProductCard'
+import { CatalogProductCard } from './CatalogProductCard'
+import { FavoriteProductCard } from './favorites/FavoriteProductCard'
 import { mockProducts } from '../data/mockProducts'
+import { useAccountStore } from '../stores/accountStore'
+import { notifications } from '../lib/notifications'
 
 vi.mock('react-icons/fi', () => ({ FiShoppingCart: () => <div data-testid="fi-cart" /> }))
 
+const cartBody = {
+  id: 1,
+  items: [],
+  subtotal: '0.00',
+  item_count: 1,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+}
+
+beforeEach(() => {
+  useAccountStore.setState({
+    accounts: { '42': { account: { id: '42', email: 'a@example.test', username: 'a', displayName: 'A', avatar: '', createdAt: 0 } } },
+    activeAccountId: '42',
+  })
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(cartBody), {
+    status: 200, headers: { 'Content-Type': 'application/json' },
+  })))
+})
+
+afterEach(() => {
+  cleanup()
+  notifications.reset()
+  vi.unstubAllGlobals()
+  useAccountStore.setState({ accounts: {}, activeAccountId: null })
+})
+
 describe('ProductCard', () => {
   const product = mockProducts[0]
-
-  beforeEach(() => cleanup())
 
   function renderCard() {
     return render(<MemoryRouter><ProductCard product={product} /></MemoryRouter>)
@@ -40,5 +68,35 @@ describe('ProductCard', () => {
     renderCard()
     expect(screen.getByRole('button', { name: 'Добавить в корзину' })).toBeTruthy()
     expect(screen.getByRole('link').getAttribute('href')).toBe(`/products/${product.slug}`)
+  })
+
+  it('leaves the add-to-cart confirmation to the shared hook, exactly once', async () => {
+    renderCard()
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить в корзину' }))
+    await waitFor(() => expect(notifications.getVisible()).toHaveLength(1))
+    // The card itself no longer reports anything: no inline error, no second toast.
+    expect(notifications.getVisible().map((item) => item.messageKey))
+      .toEqual(['notifications.cart.product_added'])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('catalog and favorites cards', () => {
+  const product = mockProducts[0]
+
+  it.each([
+    ['catalog', () => render(<MemoryRouter><CatalogProductCard product={product} /></MemoryRouter>)],
+    ['favorites', () => render(<MemoryRouter><FavoriteProductCard product={product} /></MemoryRouter>)],
+  ])('%s card does not report cart errors of its own', async (_name, renderCard) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: 'boom' }), {
+      status: 500, headers: { 'Content-Type': 'application/json' },
+    })))
+    renderCard()
+    const addButton = screen.getAllByRole('button')[0]
+    fireEvent.click(addButton)
+    await waitFor(() => expect(notifications.getVisible()).toHaveLength(1))
+    // One shared error notification, and no duplicated inline alert in the card.
+    expect(notifications.getVisible()[0].messageKey).toBe('notifications.cart.product_add_failed')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

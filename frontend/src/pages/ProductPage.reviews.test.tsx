@@ -6,6 +6,10 @@ import { mockCatalogFetch } from '../test-api'
 import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { ProductPage } from './ProductPage'
+import { notifications } from '../lib/notifications'
+
+/** Message keys of the notifications this page produced. */
+const notificationKeys = () => notifications.getVisible().map((item) => item.messageKey)
 
 vi.mock('../components/Header', () => ({ Header: () => <div /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div /> }))
@@ -120,7 +124,7 @@ beforeEach(() => {
   useAccountStore.setState({ accounts: {}, activeAccountId: null })
   useUIStore.setState({ authModalOpen: false })
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); notifications.reset() })
 
 describe('public store replies', () => {
   it('renders the reply the public review API returns, under its own review', async () => {
@@ -447,5 +451,78 @@ describe('server-paginated product reviews', () => {
 
     expect(revealedNames()).toHaveLength(5)
     expect(showMoreButton()).toBeTruthy()
+  })
+})
+
+describe('own review writes', () => {
+  const signIn = () => useAccountStore.setState({
+    accounts: { '42': { account: { id: '42', email: 'me@example.test', username: 'me', displayName: 'me', avatar: '', createdAt: 0 } } },
+    activeAccountId: '42',
+  })
+
+  /** Answers the own-review read and the review write endpoints. */
+  const stubOwnReview = (options: { own: Record<string, unknown> | null }) => {
+    const catalogFetch = vi.mocked(fetch)
+    const url = new URL(`http://localhost/api/v1/products/${PRODUCT_ID}/reviews/my`).pathname
+    const reviewUrl = new URL(`http://localhost/api/v1/products/${PRODUCT_ID}/reviews`).pathname
+    const favoriteUrl = new URL(`http://localhost/api/v1/favorites/${PRODUCT_ID}/is-favorited`).pathname
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      const method = init?.method ?? 'GET'
+      if (path === url) return new Response(JSON.stringify(options.own), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (path === favoriteUrl) return new Response(JSON.stringify({ is_favorited: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (path === reviewUrl && (method === 'POST' || method === 'PATCH')) {
+        return new Response(JSON.stringify({
+          id: 900, product_id: PRODUCT_ID, user_id: 42, source: 'user', author_name: null,
+          reviewer_name: 'me', rating: 5, body: 'Отзыв', is_published: false,
+          store_reply: null, displayed_at: '2026-11-01T10:00:00Z', created_at: '2026-11-01T10:00:00Z',
+        }), { status: method === 'POST' ? 201 : 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return catalogFetch(input, init)
+    }))
+  }
+
+  const submitOwnReview = async () => {
+    const button = screen.getByRole('button', { name: 'Оставить отзыв' }) as HTMLButtonElement
+    // The control stays disabled until the own-review query answered.
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+    const dialog = await screen.findByRole('dialog')
+    const text = dialog.querySelector('#review-text') as HTMLTextAreaElement
+    fireEvent.change(text, { target: { value: 'Отзыв' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отправить' }))
+  }
+
+  it('reports a submitted review once, without claiming publication', async () => {
+    signIn()
+    stubOwnReview({ own: null })
+    setup()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Оставить отзыв' })).toBeTruthy())
+
+    await submitOwnReview()
+    await waitFor(() => expect(notificationKeys()).toContain('notifications.review.created'))
+    // Only the submission is confirmed; moderation may still be pending.
+    expect(notificationKeys()).not.toContain('notifications.review.updated')
+  })
+
+  it('reports an edited review as an update', async () => {
+    signIn()
+    stubOwnReview({ own: {
+      id: 900, product_id: PRODUCT_ID, user_id: 42, source: 'user', author_name: null,
+      reviewer_name: 'me', rating: 4, body: 'Старый текст', is_published: true,
+      store_reply: null, displayed_at: '2026-11-01T10:00:00Z', created_at: '2026-11-01T10:00:00Z',
+    } })
+    setup()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Изменить отзыв' })).toBeTruthy())
+
+    const editButton = screen.getByRole('button', { name: 'Изменить отзыв' }) as HTMLButtonElement
+    await waitFor(() => expect(editButton.disabled).toBe(false))
+    fireEvent.click(editButton)
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(dialog.querySelector('#review-text') as HTMLTextAreaElement, { target: { value: 'Новый текст' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отправить' }))
+
+    await waitFor(() => expect(notificationKeys()).toContain('notifications.review.updated'))
+    expect(notificationKeys()).not.toContain('notifications.review.created')
   })
 })

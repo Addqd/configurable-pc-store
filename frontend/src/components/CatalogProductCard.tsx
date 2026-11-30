@@ -89,7 +89,6 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
             </button>
           </>
         )}
-        {add.isError && <p role="alert" className="text-xs text-red-500">{t('common.load_error')}</p>}
       </div>
     </article>
   )

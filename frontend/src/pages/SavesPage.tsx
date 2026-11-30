@@ -2,7 +2,7 @@ import { relativeSavedDate } from '../i18n/format'
 import { buildSlotLabel } from '../i18n/characteristics'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
 import {
@@ -13,13 +13,14 @@ import type { SavedBuildOut } from '../api/generated/model'
 import { useListBuildsApiV1BuildsGet, useCheckCompatibilityApiV1BuildsBuildIdCompatibilityGet, deleteBuildApiV1BuildsBuildIdDelete, addBuildApiV1CartBuildsPost, getProductApiV1ProductsSlugGet } from '../api/generated/client'
 import { productFromDetail } from '../api/catalogAdapter'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
+import { notifications } from '../lib/notifications'
 import { primaryQueryErrorStatus } from '../api/errorStatus'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { useFormatPrice } from '../utils/useFormatPrice'
 import placeholder from '../assets/placeholder.jpg'
-import { FiBox, FiPlus, FiShoppingCart, FiTrash2, FiFolder, FiCheckCircle } from 'react-icons/fi'
+import { FiBox, FiPlus, FiShoppingCart, FiTrash2, FiFolder } from 'react-icons/fi'
 import { SavedBuildsSkeleton, SavedBuildCompatibilitySkeleton } from '../components/skeletons/StoreSkeletons'
 
 interface SavedBuildsQueryState {
@@ -129,15 +130,39 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
   const { t } = useTranslation()
   const account = useAccountStore(selectActiveAccount)
   const client = useQueryClient()
-  const addBuild = useMutation({ mutationFn: (id: number) => addBuildApiV1CartBuildsPost({ saved_build_id: id, quantity: 1 }), onSuccess: () => client.invalidateQueries() })
-  const deleteBuild = useMutation({ mutationFn: (id: number) => deleteBuildApiV1BuildsBuildIdDelete(id), onSuccess: () => client.invalidateQueries() })
+  const addBuild = useMutation({ mutationFn: (id: number) => addBuildApiV1CartBuildsPost({ saved_build_id: id, quantity: 1 }),
+    onMutate: () => ({ session: currentSessionIdentity() }),
+    onSuccess: async (_data, _variables, context) => {
+      if (!context?.session) return
+      notifications.success('notifications.builder.added_to_cart', {
+        session: context.session,
+        action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
+      })
+      // The original completion contract: the addition stays pending until the
+      // cart and build queries have refreshed.
+      await client.invalidateQueries()
+    },
+    onError: (_error, _variables, context) => {
+      if (!context?.session) return
+      notifications.error('notifications.builder.add_to_cart_failed', { session: context.session })
+    } })
+  const deleteBuild = useMutation({ mutationFn: (id: number) => deleteBuildApiV1BuildsBuildIdDelete(id),
+    onMutate: () => ({ session: currentSessionIdentity() }),
+    onSuccess: async (_data, _variables, context) => {
+      if (!context?.session) return
+      notifications.success('notifications.saved_builds.deleted', { session: context.session })
+      // The list only reports the deletion once it no longer shows the row.
+      await client.invalidateQueries()
+    },
+    onError: (_error, _variables, context) => {
+      if (!context?.session) return
+      notifications.error('notifications.saved_builds.delete_failed', { session: context.session })
+    } })
   const startNewBuild = useBuilderStore((state) => state.startNewBuild)
   const openAuthModal = useUIStore((state) => state.openAuthModal)
   const navigate = useNavigate()
   const [pendingDelete, setPendingDelete] = useState<SavedBuildOut | null>(null)
   const [confirmNew, setConfirmNew] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
 
   useEffect(() => {
     if (!pendingDelete && !confirmNew) return
@@ -177,7 +202,9 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
     else startFresh()
   }
   const openBuild = async (build: SavedBuildOut) => {
-    setError('')
+    // Session that starts this opening: both the restored configuration and the
+    // failure report belong to it and to nobody else.
+    const session = currentSessionIdentity()
     try {
       const selections = emptyBuilderSelections()
       await Promise.all((build.items ?? []).map(async item => {
@@ -186,20 +213,31 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
         if (product.id !== item.product_id) throw new Error('Product mismatch')
         selections[item.slot as BuilderCategory] = productFromDetail(product)
       }))
-      if (useAccountStore.getState().activeAccountId !== account.id) return
+      // The account id alone cannot tell two logins of the same account apart, so
+      // the whole captured session is validated.
+      if (!isCurrentSession(session)) return
       // Restoring a saved configuration always starts an unverified draft.
       useBuilderStore.getState().openSavedBuild(selections, build.id)
       navigate('/builder')
-    } catch { setError(t('saved_builds.restore_error', { name: build.name })) }
+    } catch {
+      if (!isCurrentSession(session)) return
+
+      // Restoring the configuration failed before anything was applied; the
+      // shared notification reports it to the session that asked for it and the
+      // page keeps its list.
+      notifications.error(
+        'notifications.saved_builds.load_failed',
+        { session },
+      )
+    }
   }
   const addToCart = async (build: SavedBuildOut) => {
-    try { await addBuild.mutateAsync(build.id); setError(''); setMessage(t('saved_builds.add_success', { name: build.name })) }
-    catch { setError(t('saved_builds.add_error')) }
+    // Confirmation and error come from the mutation callbacks above.
+    try { await addBuild.mutateAsync(build.id) } catch { /* reported by the mutation */ }
   }
   const confirmDelete = async () => {
     if (!pendingDelete) return
-    try { await deleteBuild.mutateAsync(pendingDelete.id); setError(''); setMessage(t('saved_builds.delete_success')) }
-    catch { setError(t('saved_builds.delete_account_error')) }
+    try { await deleteBuild.mutateAsync(pendingDelete.id) } catch { /* reported by the mutation */ }
     setPendingDelete(null)
   }
 
@@ -213,8 +251,6 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
             <FiPlus /> {t('saved_builds.create')}
           </button>
         </div>
-        {error && <p role="alert" className="mb-4 text-sm text-red-500">{error}</p>}
-        {message && <p role="status" className="mb-4 flex flex-wrap items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400"><FiCheckCircle />{message} <Link to="/cart" className="text-primary hover:underline">{t('saved_builds.open_cart')}</Link></p>}
         {savedBuilds.isError && !savedBuilds.data ? <p role="alert">{t('common.load_error')}</p> : savedBuilds.isLoading ? <SavedBuildsSkeleton /> : builds.length === 0 ? (
           <div className="rounded-xl border border-border bg-surface p-12 text-center">
             <FiBox className="mx-auto mb-4 h-14 w-14 text-text-muted" />

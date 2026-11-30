@@ -1,0 +1,97 @@
+{
+  "notifications": {
+    "region": "Notifications",
+    "close": "Dismiss notification",
+    "actions": {
+      "open_cart": "Open cart",
+      "open_saved_builds": "My builds"
+    },
+    "cart": {
+      "product_added": "Product added to cart",
+      "product_add_failed": "Could not add the product to the cart",
+      "item_removed": "Product removed from cart",
+      "item_remove_failed": "Could not remove the product",
+      "build_removed": "Build removed from cart",
+      "build_remove_failed": "Could not remove the build",
+      "quantity_failed": "Could not change the quantity"
+    },
+    "favorites": {
+      "added": "Product added to favorites",
+      "add_failed": "Could not add the product to favorites",
+      "removed": "Product removed from favorites",
+      "remove_failed": "Could not remove the product from favorites"
+    },
+    "clipboard": {
+      "article_copied": "SKU copied",
+      "article_copy_failed": "Could not copy the SKU",
+      "link_copied": "Link copied",
+      "link_copy_failed": "Could not copy the link"
+    },
+    "review": {
+      "created": "Review submitted",
+      "create_failed": "Could not submit the review",
+      "updated": "Review updated",
+      "update_failed": "Could not update the review",
+      "deleted": "Review deleted",
+      "delete_failed": "Could not delete the review"
+    },
+    "builder": {
+      "saved": "Build saved",
+      "save_failed": "Could not save the build",
+      "updated": "Build changes saved",
+      "update_failed": "Could not update the build",
+      "added_to_cart": "Build added to cart",
+      "add_to_cart_failed": "Could not add the build to the cart",
+      "cleared": "Configuration cleared"
+    },
+    "saved_builds": {
+      "deleted": "Build deleted",
+      "delete_failed": "Could not delete the build",
+      "load_failed": "Could not load the build"
+    },
+    "account": {
+      "saved": "Changes saved",
+      "save_failed": "Could not save the changes",
+      "avatar_updated": "Profile photo updated",
+      "avatar_update_failed": "Could not update the profile photo",
+      "password_changed": "Password changed"
+    },
+    "admin": {
+      "product_created": "Product created",
+      "product_create_failed": "Could not create the product",
+      "product_saved": "Changes saved",
+      "product_save_failed": "Could not save the changes",
+      "product_deactivated": "Product deactivated",
+      "product_deactivate_failed": "Could not deactivate the product",
+      "images_uploaded": "Images uploaded",
+      "images_upload_failed": "Could not upload the images",
+      "image_deleted": "Image deleted",
+      "image_delete_failed": "Could not delete the image",
+      "image_order_failed": "Could not save the image order",
+      "review_created": "Review created",
+      "review_create_failed": "Could not create the review",
+      "review_updated": "Review updated",
+      "review_update_failed": "Could not update the review",
+      "review_deleted": "Review deleted",
+      "review_delete_failed": "Could not delete the review",
+      "review_published": "Review published",
+      "review_publish_failed": "Could not publish the review",
+      "review_hidden": "Review hidden",
+      "review_hide_failed": "Could not hide the review",
+      "reply_saved": "Store reply saved",
+      "reply_save_failed": "Could not save the reply",
+      "reply_removed": "Store reply removed",
+      "reply_remove_failed": "Could not remove the reply",
+      "user_updated": "User updated",
+      "user_update_failed": "Could not update the user",
+      "role_changed": "User role changed",
+      "role_change_failed": "Could not change the role",
+      "user_blocked": "User blocked",
+      "user_block_failed": "Could not block the user",
+      "user_unblocked": "User unblocked",
+      "user_unblock_failed": "Could not unblock the user",
+      "user_deleted": "User deleted",
+      "user_delete_failed": "Could not delete the user"
+    }
+  }
+}

@@ -11,6 +11,9 @@ import type { AdminReviewOut, AdminReviewUpdate } from '../../api/generated/mode
 import { adminErrorText } from '../../admin/params'
 import { moscowFieldsFromTimestamp, moscowTimestamp } from '../../admin/moscowTime'
 import { invalidateAfterReviewChange } from '../../admin/queryInvalidation'
+import { notifications } from '../../lib/notifications'
+import { reviewUpdateMessageKeys } from '../../admin/notificationMessages'
+import { currentSessionIdentity } from '../../stores/accountStore'
 import { AdminDialog, AdminDialogClose } from './AdminDialog'
 import { useDialogTitleId } from './useDialogTitleId'
 import { DeleteConfirmationModal } from './DeleteConfirmationModal'
@@ -23,7 +26,7 @@ interface ReviewEditorProps {
   /** `null` opens a fresh create form; a review opens edit mode. */
   review: AdminReviewOut | null
   onClose: () => void
-  onSaved: (message: string) => void
+  onSaved: () => void
   onDeleted: () => void
 }
 
@@ -106,6 +109,17 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
     if (pending) return
     setServerError(null)
     if (!validate()) return
+    const session = currentSessionIdentity()
+    // Submitted values against the review that was on screen: one save yields
+    // exactly one consolidated confirmation (and one error with the same intent).
+    const keys = reviewUpdateMessageKeys({
+      content: !lockedContent && (form.author.trim() !== initial.author
+        || form.rating !== initial.rating || form.body.trim() !== initial.body.trim()),
+      publication: form.isPublished !== initial.isPublished,
+      reply: (form.storeReply.trim() || '') !== initial.storeReply.trim(),
+      replyRemoved: form.storeReply.trim() === '',
+      published: form.isPublished,
+    })
     try {
       if (!review) {
         const displayedAt = moscowTimestamp(form.date, form.time)
@@ -122,8 +136,9 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
           },
         })
         void invalidate()
+        notifications.success('notifications.admin.review_created', { session })
         onClose()
-        onSaved(t('admin.reviews.created'))
+        onSaved()
         return
       }
 
@@ -143,24 +158,29 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
       }
       await updateReview.mutateAsync({ reviewId: review.id, data })
       void invalidate()
+      notifications.success(keys.success, { session })
       onClose()
-      onSaved(t('admin.reviews.saved'))
+      onSaved()
     } catch (error) {
       setServerError(adminErrorText(error))
+      notifications.error(review ? keys.error : 'notifications.admin.review_create_failed', { session })
     }
   }
 
   const remove = async () => {
     if (!review || deleteReview.isPending) return
     setServerError(null)
+    const session = currentSessionIdentity()
     try {
       await deleteReview.mutateAsync({ reviewId: review.id })
       setConfirmDelete(false)
       void invalidate()
+      notifications.success('notifications.admin.review_deleted', { session })
       onClose()
       onDeleted()
     } catch (error) {
       setServerError(adminErrorText(error))
+      notifications.error('notifications.admin.review_delete_failed', { session })
     }
   }
 

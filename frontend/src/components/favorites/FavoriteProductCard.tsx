@@ -64,7 +64,6 @@ export function FavoriteProductCard({ product }: { product: Product }) {
         <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: catalogDisplay(product.name) })}>
           <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
         </button>
-        {add.isError && <p role="alert" className="text-xs text-red-500">{t('common.load_error')}</p>}
       </div>
     </article>
   )

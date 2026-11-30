@@ -56,7 +56,7 @@ function CartContent() {
     <StorefrontLayout showFooter={false} mainClassName="pt-20 px-4">
         <div className="max-w-[1320px] mx-auto py-8">
           <BackButton className="mb-4" />
-          {cart.isError || update.isError || remove.isError || checkout.isError ? <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p> : null}
+          {cart.isError || checkout.isError ? <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p> : null}
           {!accountId ? <div className="py-16 text-center"><p className="mb-4 text-text-muted">{t('orders.login_desc')}</p><button type="button" onClick={() => openAuth('login')} className="rounded-lg bg-primary px-6 py-2.5 font-medium text-white hover:bg-primary-hover">{t('orders.login_btn')}</button></div> : cart.isLoading ? <CartSkeleton /> : !cart.data && cart.isError ? null : orderMessage ? (
             <div className="bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 rounded-xl p-8 text-center">
               <svg className="w-16 h-16 text-green-500 mx-auto mb-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -97,13 +97,13 @@ function CartContent() {
               <div className="min-w-0 rounded-2xl border border-border bg-surface p-3 shadow-[0_5px_24px_var(--color-shadow)] sm:p-4">
                 <div className="divide-y divide-border">
                   {regularItems.map((item) => (
-                    <ProductCartItem key={item.id} item={item} pending={pending} onQuantityChange={(id, quantity) => update.mutate({ id, quantity })} onRemove={id => remove.mutate(id)} />
+                    <ProductCartItem key={item.id} item={item} pending={pending} onQuantityChange={(id, quantity) => update.mutate({ id, quantity })} onRemove={id => remove.mutate({ id, kind: 'product' })} />
                   ))}
                 </div>
                 {buildItems.length > 0 && (
                   <div className="space-y-3 pt-2">
                     {buildItems.map((item) => (
-                      <BuildCartCard key={item.id} item={item} pending={pending} onQuantityChange={(id, quantity) => update.mutate({ id, quantity })} onRemove={id => remove.mutate(id)} />
+                      <BuildCartCard key={item.id} item={item} pending={pending} onQuantityChange={(id, quantity) => update.mutate({ id, quantity })} onRemove={id => remove.mutate({ id, kind: 'build' })} />
                     ))}
                   </div>
                 )}

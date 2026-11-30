@@ -6,6 +6,10 @@ import { mockCatalogFetch } from '../test-api'
 import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { ProductPage } from './ProductPage'
+import { notifications } from '../lib/notifications'
+
+/** Message keys of the notifications this page produced. */
+const notifiedKeys = () => notifications.getVisible().map((item) => item.messageKey)
 
 vi.mock('../components/Header', () => ({ Header: () => <div /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div /> }))
@@ -60,6 +64,27 @@ describe('server product page', () => {
     const button = await screen.findByRole('button', { name: /SKU-TEST-13/ })
     fireEvent.click(button)
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('SKU-TEST-13'))
+    // The real result of the clipboard helper is what the user is told.
+    await waitFor(() => expect(notifiedKeys()).toEqual(['notifications.clipboard.article_copied']))
+  })
+
+  it('never claims a copied SKU when the clipboard rejected the write', async () => {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: /SKU-TEST-13/ }))
+    await waitFor(() => expect(notifiedKeys()).toEqual(['notifications.clipboard.article_copy_failed']))
+  })
+
+  it('reports the shared product link through the global notification', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    setup()
+    fireEvent.click(await screen.findByRole('button', { name: 'Поделиться товаром' }))
+    await waitFor(() => expect(notifiedKeys()).toEqual(['notifications.clipboard.link_copied']))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/products/cpu-ryzen-5-7600'))
   })
 
   it('uses muted availability styling when the product is out of stock', async () => {
@@ -236,6 +261,45 @@ describe('server product page', () => {
     fireEvent.click(button)
     await waitFor(() => expect(favorited).toBe(true))
     expect(await screen.findByRole('button', { name: 'Убрать из избранного' })).toBeTruthy()
+  })
+  it('keeps the favorite control disabled until the refetched state is on screen', async () => {
+    useAccountStore.setState({ activeAccountId: '7', accounts: { '7': { account: { id: '7', username: 'test', email: 'test@example.com', displayName: 'Test', avatar: '', createdAt: 0 } } } })
+    const catalogFetch = vi.mocked(fetch)
+    const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    let favorited = false
+    let holdRefetch = false
+    let releaseRefetch: ((response: Response) => void) | null = null
+    const mock = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/reviews/my')) return new Response('null', { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.endsWith('/is_favorited')) {
+        // The refetch that follows the toggle stays open: the mutation must not
+        // finish before its own invalidation has refreshed this state.
+        if (holdRefetch) return new Promise<Response>((resolve) => { releaseRefetch = resolve })
+        return json({ is_favorited: favorited })
+      }
+      if (/\/favorites\/\d+$/.test(url) && init.method === 'POST') {
+        favorited = true
+        holdRefetch = true
+        return json({ user_id: 7, product_id: 13, product_slug: 'cpu-ryzen-5-7600', product_name: 'AMD Ryzen 5 7600', created_at: '2026-01-01T00:00:00Z' })
+      }
+      return catalogFetch(url, init)
+    })
+    vi.stubGlobal('fetch', mock)
+    setup()
+    await screen.findByRole('heading', { name: 'AMD Ryzen 5 7600' })
+    const button = screen.getByRole('button', { name: 'В избранное' }) as HTMLButtonElement
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+
+    // The server accepted the toggle, but the new state is not on screen yet:
+    // the control keeps the old label and cannot submit a conflicting request.
+    await waitFor(() => expect(favorited).toBe(true))
+    const pending = screen.getByRole('button', { name: 'В избранное' }) as HTMLButtonElement
+    expect(pending.disabled).toBe(true)
+
+    await act(async () => { releaseRefetch?.(json({ is_favorited: true })) })
+    const settled = await screen.findByRole('button', { name: 'Убрать из избранного' }) as HTMLButtonElement
+    await waitFor(() => expect(settled.disabled).toBe(false))
   })
 })
 
