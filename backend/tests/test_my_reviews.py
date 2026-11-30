@@ -473,12 +473,29 @@ def test_cover_image_follows_the_catalog_rule_not_the_upload_order(
     sample_products: dict,
 ):
     product = sample_products["ram"]
+    # Two images that are already stored, with higher positive sort orders. The
+    # check constraint `ck_product_images_sort_order_nonnegative` rejects a
+    # negative order, and `uq_product_images_order` forbids duplicates, so the
+    # stored images take distinct positive values instead.
+    for index, sort_order in ((1, 10), (2, 20)):
+        test_db_session.add(
+            ProductImage(
+                product_id=product.id,
+                image_url=f"/media/stored-{index}.webp",
+                alt_text=f"Фото {index}",
+                sort_order=sort_order,
+            )
+        )
+    # The stored orders must be persisted before the cover is inserted, so that
+    # both constraints are evaluated against the final values.
+    test_db_session.flush()
+    # Inserted last: only the catalog sort order (lowest first) can make it the cover.
     test_db_session.add(
         ProductImage(
             product_id=product.id,
             image_url="/media/cover-choice.webp",
             alt_text="Обложка",
-            sort_order=-5,
+            sort_order=0,
         )
     )
     test_db_session.flush()

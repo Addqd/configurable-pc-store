@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { Header } from '../components/Header'
 import { Footer } from '../components/Footer'
+import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { useAccountStore, selectActiveAccount, type Account } from '../stores/accountStore'
 import type { Order, OrderItem, BuildComponent } from '../stores/cartStore'
@@ -128,7 +129,7 @@ function OrdersContent({ account, orders }: { account: Account | null; orders: O
 
   if (!account) {
     return (
-      <main className="min-h-screen bg-surface-2 pt-24 px-4">
+      <main className={`${STOREFRONT_MAIN} bg-surface-2 pt-24 px-4`}>
         <div className="mx-auto w-full max-w-[1120px]">
           <BackButton className="mb-5" />
           <div className="max-w-md mx-auto w-full h-fit rounded-2xl border border-border bg-surface p-8 text-center">
@@ -147,7 +148,7 @@ function OrdersContent({ account, orders }: { account: Account | null; orders: O
   const openOrder = expandedId === undefined ? accountOrders[0]?.id : expandedId
 
   return (
-    <main className="min-h-screen bg-surface-2 pt-24 px-4 pb-12">
+    <main className={`${STOREFRONT_MAIN} bg-surface-2 pt-24 px-4 pb-12`}>
       <div className="max-w-[1120px] mx-auto">
         <BackButton className="mb-5" />
         <div className="flex flex-wrap items-center gap-4 mb-6">
@@ -183,5 +184,5 @@ export function OrdersPage() {
   // storefront chrome instead of sitting inside the Header and the Footer.
   const errorStatus = account ? primaryQueryErrorStatus(orders) : null
   if (errorStatus) return <ErrorPage status={errorStatus} />
-  return <div className="min-h-screen bg-surface-2"><Header /><OrdersContent account={account} orders={orders} /><Footer /></div>
+  return <div className={STOREFRONT_SHELL}><Header /><OrdersContent account={account} orders={orders} /><Footer /></div>
 }

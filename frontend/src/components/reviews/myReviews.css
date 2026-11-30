@@ -39,8 +39,40 @@
 }
 
 /* The reference keeps every collapsed card at one height; only an expanded
-   review or reply may grow its own card, and it shrinks back when collapsed. A
-   floor rather than a fixed height: content that needs more space is never clipped. */
-.pc-my-review-card {
-  min-height: var(--pc-my-review-card-height, 160px);
+   review or reply may grow its own card, and it shrinks back when collapsed.
+
+   The value is the tallest possible collapsed card, so no card clips anything and
+   cards with a store reply are exactly as tall as cards without one. It is
+   measured from the real computed metrics of the page's own typography and
+   controls (14px/1.625 body = 22.75px line box, 20px control in a 24px line box):
+
+     top padding (p-4)                      16
+     bottom padding (p-4)                   16
+     borders (border, 1px each)              2
+     rating/date row                        16
+     review body spacing (mt-2)              8
+     three review line boxes (3 × 22.75)    68.25
+     review expansion control (mt-1 + 24)   28
+     reply spacing (mt-3)                   12
+     reply panel padding (py-2.5)           20
+     reply heading                          20
+     reply body spacing (mt-1)               4
+     three reply line boxes (3 × 22.75)     68.25
+     reply expansion control (mt-1 + 24)    28
+     ---------------------------------------------
+     maximum collapsed card               306.5 -> 307
+
+   A floor, not a fixed height: a card that is expanded still grows on its own. */
+.pc-my-review-card,
+.pc-my-review-skeleton-card {
+  --pc-my-review-card-height: 307px;
+  min-height: var(--pc-my-review-card-height);
+}
+
+/* The store reply is a tinted panel inside the card, so the third-line fade of its
+   text has to end in the panel colour instead of the card's surface. Scoped to the
+   panel only: the gradient's default (`var(--color-surface)`) stays untouched for
+   every other caller. */
+.pc-my-review-reply {
+  --expandable-text-fade-background: var(--color-surface-3);
 }

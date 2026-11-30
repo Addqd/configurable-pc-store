@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Header } from '../components/Header'
 import { Footer } from '../components/Footer'
+import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
 import { useGetOrdersApiV1CartOrdersGet, useGetProfileApiV1ProfileGet } from '../api/generated/client'
@@ -97,7 +98,7 @@ function AccountContent() {
 
   if (!account) {
     return (
-      <main className="min-h-screen pt-24 px-4 bg-surface-2">
+      <main className={`${STOREFRONT_MAIN} pt-24 px-4 bg-surface-2`}>
         <div className="mx-auto w-full max-w-[1120px]">
           <BackButton className="mb-5" />
           <div className="max-w-md mx-auto w-full h-fit rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">
@@ -163,7 +164,7 @@ function AccountContent() {
   }
 
   return (
-    <main className="min-h-screen bg-surface-2 px-4 pt-24 pb-12">
+    <main className={`${STOREFRONT_MAIN} bg-surface-2 px-4 pt-24 pb-12`}>
       <div className="max-w-[1120px] mx-auto space-y-5">
         <BackButton />
         <section className="rounded-xl border border-border bg-surface p-6 sm:p-8 shadow-[0_5px_24px_var(--color-shadow)]">
@@ -299,11 +300,11 @@ export function AccountPage() {
   if (accountId !== null && session !== 'ready') setSession('ready')
   const waitingForSession = session === 'checking' && accountId === null
   const sessionUnavailable = session === 'unavailable' && accountId === null
-  return <div className="min-h-screen bg-surface-2"><Header />
+  return <div className={STOREFRONT_SHELL}><Header />
     {waitingForSession
-      ? <main className="min-h-screen bg-surface-2 px-4 pt-24 pb-12"><AccountSkeleton /></main>
+      ? <main className={`${STOREFRONT_MAIN} bg-surface-2 px-4 pt-24 pb-12`}><AccountSkeleton /></main>
       : sessionUnavailable
-        ? <main className="min-h-screen bg-surface-2 px-4 pt-24">
+        ? <main className={`${STOREFRONT_MAIN} bg-surface-2 px-4 pt-24`}>
           <div className="mx-auto w-full max-w-[1120px]">
             <BackButton className="mb-5" />
             <div className="mx-auto h-fit w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">

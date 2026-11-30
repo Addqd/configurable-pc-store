@@ -5,6 +5,8 @@ import { render } from '../test-utils'
 import { MyReviewsPage } from './MyReviewsPage'
 import App from '../App'
 import { clearPrivateQueryCache, isPrivateQueryKey, queryClient } from '../api/queryClient'
+import { getGetMyReviewsApiV1ProfileReviewsGetQueryKey } from '../api/generated/client'
+import { QueryClient } from '@tanstack/react-query'
 import { useAccountStore } from '../stores/accountStore'
 import { useCartStore } from '../stores/cartStore'
 import { useUIStore } from '../stores/uiStore'
@@ -219,6 +221,47 @@ describe('my reviews page — route and structure', () => {
     expect(screen.queryByRole('button', { name: 'Оставить отзыв' })).toBeNull()
     expect(screen.queryByRole('combobox', { name: 'Сортировка отзывов' })).toBeNull()
   })
+
+  it('gives every collapsed card and every skeleton card the same collapsed geometry', async () => {
+    signIn()
+    // The shared collapsed height is defined once, for the real card and for the
+    // skeleton, so a card with a store reply is exactly as tall as one without.
+    const withReply = review(1)
+    const withoutReply = review(2, { store_reply: null })
+    mockReviewsFetch({ total: 2, reviews: [withReply, withoutReply] })
+    const { unmount } = renderPage()
+
+    const cards = await screen.findAllByTestId('my-review-card')
+    expect(cards).toHaveLength(2)
+    for (const card of cards) expect(card.className).toContain('pc-my-review-card')
+    expect(within(cards[0]).getByTestId('my-review-store-reply')).toBeTruthy()
+    expect(within(cards[1]).queryByTestId('my-review-store-reply')).toBeNull()
+    unmount()
+
+    // The loading state uses the same geometry, so the list never jumps.
+    signIn()
+    mockReviewsFetch({ total: 2 })
+    renderPage()
+    const skeleton = await screen.findByTestId('my-reviews-skeleton')
+    const skeletonCards = [...skeleton.children].filter((element) => element.tagName === 'DIV')
+    expect(skeletonCards).toHaveLength(4)
+    for (const card of skeletonCards) expect(card.className).toContain('pc-my-review-skeleton-card')
+  })
+
+  it('paints the store reply on surface-3 and fades its text into that same panel', async () => {
+    signIn()
+    mockReviewsFetch({ total: 1 })
+    renderPage()
+
+    const card = (await screen.findAllByTestId('my-review-card'))[0]
+    const panel = within(card).getByTestId('my-review-store-reply')
+    expect(panel.className).toContain('bg-surface-3')
+    // The scoped custom property is what the shared fade reads instead of the card
+    // surface, and it lives on the panel only.
+    expect(panel.className).toContain('pc-my-review-reply')
+    const body = within(card).getByTestId('my-review-body')
+    expect(body.firstElementChild?.className ?? '').not.toContain('pc-my-review-reply')
+  })
 })
 
 describe('my reviews page — text expansion', () => {
@@ -361,6 +404,67 @@ describe('my reviews page — pagination', () => {
     expect(screen.getByRole('button', { current: 'page' }).textContent).toBe('3')
     expect(screen.queryByText('Вы ещё не оставили ни одного отзыва')).toBeNull()
   })
+
+  it('keeps the page restored by Back when the placeholder comes from another page size', async () => {
+    signIn()
+    // 41 reviews: five pages of ten, one page of fifty. Page 3 of ten is valid,
+    // while the page-size-50 response reports a single page.
+    const total = 41
+    let gate: Promise<void> | null = null
+    const gateControl: { open: (() => void) | null } = { open: null }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname !== '/api/v1/profile/reviews') return json({ detail: 'Not found' }, 404)
+      const page = Number(url.searchParams.get('page') || 1)
+      const pageSize = Number(url.searchParams.get('page_size') || 10)
+      const count = Math.max(0, Math.min(pageSize, total - (page - 1) * pageSize))
+      const body = {
+        items: Array.from({ length: count }, (_, index) => review((page - 1) * pageSize + index + 1)),
+        total,
+        page,
+        page_size: pageSize,
+        total_pages: Math.max(1, Math.ceil(total / pageSize)),
+      }
+      if (gate) await gate
+      return json(body)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    // Page 3 at ten per page, restored from the URL.
+    window.history.pushState({}, '', '/account/reviews?page=3&page_size=10')
+    render(
+      <BrowserRouter>
+        <Routes>
+          <Route path="/account/reviews" element={<MyReviewsPage />} />
+        </Routes>
+      </BrowserRouter>,
+      { client: queryClient },
+    )
+    expect(await screen.findByText('Показано 21–30 из 41')).toBeTruthy()
+
+    // Fifty per page: a single page in total.
+    fireEvent.change(screen.getByLabelText('Показывать по'), { target: { value: '50' } })
+    expect(await screen.findByText('Показано 1–41 из 41')).toBeTruthy()
+
+    // The restored page is no longer cached: Back has to fetch it again.
+    queryClient.removeQueries({ queryKey: getGetMyReviewsApiV1ProfileReviewsGetQueryKey({ page: 3, page_size: 10 }) })
+    gate = new Promise((resolve) => { gateControl.open = resolve })
+
+    window.history.back()
+    // The restored query is requested, and the older page-size response is only a
+    // placeholder: it must not rewrite the URL of the page that was requested.
+    await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page')).toBe('3'))
+    expect(lastReviewCall(fetchMock).searchParams.get('page_size')).toBe('10')
+    expect(window.location.search).toContain('page=3')
+    expect(window.location.search).toContain('page_size=10')
+
+    gateControl.open?.()
+    // The authoritative response keeps page 3: it really does exist.
+    expect(await screen.findByText('Показано 21–30 из 41')).toBeTruthy()
+    expect(window.location.search).toContain('page=3')
+    expect(window.location.search).toContain('page_size=10')
+    expect(screen.getByRole('button', { current: 'page' }).textContent).toBe('3')
+  })
 })
 
 describe('my reviews page — states', () => {
@@ -459,5 +563,134 @@ describe('my reviews page — session isolation', () => {
     useAccountStore.setState({ activeAccountId: '8', accounts: { '8': { account: { ...account, id: '8' } } } })
 
     await waitFor(() => expect(reviewCalls(fetchMock).length).toBeGreaterThan(firstCount))
+  })
+
+  it('addresses its own cache entry per account, so a session change cannot reuse the old list', async () => {
+    // Recognisable bodies, so a wrong entry is visible in the rendered list.
+    const ownedReview = (id: number, owner: number) => review(id, {
+      body: `Отзыв аккаунта ${owner}`,
+      store_reply: null,
+      product: {
+        id: 900 + id,
+        slug: `owned-${owner}-${id}`,
+        name: `Товар аккаунта ${owner}`,
+        category: 'Видеокарты',
+        price: '66990.00',
+        cover_image_url: `/media/owned-${owner}-${id}.webp`,
+      },
+    })
+    let current = 7
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname !== '/api/v1/profile/reviews') return json({ detail: 'Not found' }, 404)
+      return json({
+        items: [ownedReview(current, current)],
+        total: 1,
+        page: 1,
+        page_size: 10,
+        total_pages: 1,
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    signIn()
+    // A client with a long stale time: without an account segment in the query key,
+    // the remounted page would render the previous account's cached list.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 300_000 } } })
+    renderPage('/account/reviews', { client })
+    expect(await screen.findByText('Отзыв аккаунта 7')).toBeTruthy()
+
+    // The session changes without the private-cache cleanup path of `login`/`logout`.
+    current = 8
+    useAccountStore.setState({ activeAccountId: '8', accounts: { '8': { account: { ...account, id: '8' } } } })
+
+    // Another account's list is a different cache entry, never a stale stand-in.
+    expect(await screen.findByText('Отзыв аккаунта 8')).toBeTruthy()
+    expect(screen.queryByText('Отзыв аккаунта 7')).toBeNull()
+    // The private classification still works on the first key segment.
+    const privateKeys = client.getQueryCache().getAll()
+      .map((query) => query.queryKey)
+      .filter((key) => isPrivateQueryKey(key))
+    expect(privateKeys).toHaveLength(2)
+    expect(privateKeys.every((key) => key[0] === '/api/v1/profile/reviews')).toBe(true)
+    expect(privateKeys.map((key) => key.at(-1))).toEqual(['7', '8'])
+  })
+
+  it('never shows another account\u2019s reviews, even when the previous account answers late', async () => {
+    // Distinct, recognisable data per account: the list has to switch completely.
+    const ownedReview = (id: number, owner: number) => review(id, {
+      body: `Отзыв аккаунта ${owner}`,
+      product: {
+        id: 900 + id,
+        slug: `owned-${owner}-${id}`,
+        name: `Товар аккаунта ${owner}`,
+        category: 'Видеокарты',
+        price: '66990.00',
+        cover_image_url: `/media/owned-${owner}-${id}.webp`,
+      },
+    })
+    let current = 7
+    // Only the account-7 request at the bigger page size is held back: it is the
+    // response that arrives after the session has already changed.
+    let heldPageSize: number | null = null
+    const gateControl: { open: (() => void) | null } = { open: null }
+    let gate: Promise<void> | null = null
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname !== '/api/v1/profile/reviews') return json({ detail: 'Not found' }, 404)
+      const page = Number(url.searchParams.get('page') || 1)
+      const pageSize = Number(url.searchParams.get('page_size') || 10)
+      const owner = current
+      const total = owner === 7 ? 1 : 2
+      // The body is built for the account that sent the request, so a delayed
+      // answer still carries that account's data.
+      const count = Math.max(0, Math.min(pageSize, total - (page - 1) * pageSize))
+      const body = {
+        items: Array.from({ length: count }, (_, index) => ownedReview((owner - 6) * 100 + index + 1, owner)),
+        total,
+        page,
+        page_size: pageSize,
+        total_pages: Math.max(1, Math.ceil(total / pageSize)),
+      }
+      if (gate && owner === 7 && pageSize === heldPageSize) await gate
+      return json(body)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    signIn()
+    queryClient.setQueryData(['/api/v1/products', { page: 1 }], { items: ['public'] })
+    renderPage('/account/reviews', { client: queryClient })
+    expect(await screen.findByText('Отзыв аккаунта 7')).toBeTruthy()
+
+    // A second account-7 request is left in flight while the session changes.
+    heldPageSize = 20
+    gate = new Promise((resolve) => { gateControl.open = resolve })
+    fireEvent.change(screen.getByLabelText('Показывать по'), { target: { value: '20' } })
+    await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page_size')).toBe('20'))
+
+    // The session change drops the private cache, exactly like logout does.
+    current = 8
+    clearPrivateQueryCache()
+    useAccountStore.setState({ activeAccountId: '8', accounts: { '8': { account: { ...account, id: '8' } } } })
+
+    // Account 7's reviews are gone at once: nothing of them may stand in for the
+    // new account's list while its response is on the way.
+    await waitFor(() => expect(screen.queryByText('Отзыв аккаунта 7')).toBeNull())
+    expect(screen.queryByText('Товар аккаунта 7')).toBeNull()
+
+    // Only account 8's reviews arrive for account 8.
+    expect(await screen.findAllByText('Отзыв аккаунта 8')).toHaveLength(2)
+    expect(screen.queryByText('Отзыв аккаунта 7')).toBeNull()
+
+    // The late account-7 answer cannot repopulate the list of account 8.
+    gateControl.open?.()
+    await waitFor(() => expect(reviewCalls(fetchMock).length).toBeGreaterThan(2))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByText('Отзыв аккаунта 7')).toBeNull()
+    expect(screen.queryByText('Товар аккаунта 7')).toBeNull()
+    expect(screen.getAllByText('Отзыв аккаунта 8')).toHaveLength(2)
+
+    // Public catalog data belongs to no session and is untouched.
+    expect(queryClient.getQueryData(['/api/v1/products', { page: 1 }])).toEqual({ items: ['public'] })
   })
 })

@@ -5,6 +5,7 @@ import { useParams } from 'react-router'
 import { Header } from '../components/Header'
 import { BackButton } from '../components/BackButton'
 import { Footer } from '../components/Footer'
+import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
 import { ProductGallery } from '../components/ProductGallery'
 import { ProductInfo } from '../components/ProductInfo'
 import { ProductDescription } from '../components/ProductDescription'
@@ -45,13 +46,16 @@ export function ProductPage() {
   const { slug = '' } = useParams()
   const { t } = useTranslation()
   const product = useGetProductApiV1ProductsSlugGet(slug, { query: { enabled: !!slug, retry: false } })
-  if (product.isLoading) return <div className="min-h-screen bg-surface-2"><Header /><ProductPageSkeleton /><Footer /></div>
+  // Every branch below is one storefront shell with exactly one expanding main
+  // region: the shared skeleton renders its own container (not a `main`), so it is
+  // wrapped here instead of nesting a second main element.
+  if (product.isLoading) return <div className={STOREFRONT_SHELL}><Header /><main className={STOREFRONT_MAIN}><ProductPageSkeleton /></main><Footer /></div>
   // The product detail is the whole page: without it there is nothing to render, so a
   // status from the approved list replaces the page instead of sitting between the
   // Header and the Footer. Retained data (a failing background refetch) keeps the page.
   const errorStatus = !product.data && product.isError ? errorPageStatus(product.error) : null
   if (errorStatus) return <ErrorPage status={errorStatus} />
-  if (!product.data) return <div className="min-h-screen bg-surface-2"><Header /><main className="pt-24 text-center" role="alert">{product.isError ? t('common.load_error') : t('product.not_found')}</main><Footer /></div>
+  if (!product.data) return <div className={STOREFRONT_SHELL}><Header /><main className={`${STOREFRONT_MAIN} pt-24 text-center`} role="alert">{product.isError ? t('common.load_error') : t('product.not_found')}</main><Footer /></div>
   return <ProductContent key={slug} product={productFromDetail(product.data)} />
 }
 
@@ -111,9 +115,10 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
     }
   }
 
-  return <div className="min-h-screen bg-surface-2">
+  return <div className={STOREFRONT_SHELL}>
     <Header />
-    <main className="mx-auto max-w-[1320px] px-4 pb-8 pt-24">
+    {/* `w-full` keeps the previous content width now that main is a flex item. */}
+    <main className={`${STOREFRONT_MAIN} mx-auto w-full max-w-[1320px] px-4 pb-8 pt-24`}>
       <BackButton className="mb-5" />
       {purchased && <p role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 text-green-700 dark:border-green-800 dark:bg-green-950/20 dark:text-green-400">{t('cart.order_success')}</p>}
       {(actionError || cart.add.isError || favorite.isError || ownQuery.isError || favoriteMutation.isError || deleteReview.isError) && <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p>}

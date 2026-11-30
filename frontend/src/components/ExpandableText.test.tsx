@@ -130,6 +130,18 @@ describe('ExpandableText', () => {
     expect(fade.style.background).toContain('gradient')
   })
 
+  it('fades into the default surface unless the caller declares its own background', () => {
+    // The endpoint is the colour behind the text: `--color-surface` by default, or
+    // the value a caller sets through `--expandable-text-fade-background` (the store
+    // reply panel is surface-3). No caller loses the previous appearance.
+    textHeight = THREE_LINES
+    setup()
+
+    expect(overlay()!.style.background).toContain(
+      'var(--expandable-text-fade-background, var(--color-surface))',
+    )
+  })
+
   it('positions the blur from the measured text origin, not from the wrapper top', () => {
     // Any spacing above the paragraph (a margin on it, padding on the box) moves
     // the text down; the blur has to move with the text, not stay at 2 lines.

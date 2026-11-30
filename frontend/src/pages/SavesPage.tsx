@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Header } from '../components/Header'
 import { Footer } from '../components/Footer'
+import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
 import { BackButton } from '../components/BackButton'
 import {
   useBuilderStore, countSelected, emptyBuilderSelections, BUILDER_CATEGORIES, CATEGORY_LABELS, type BuilderCategory,
@@ -151,7 +152,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
 
   if (!account) {
     return (
-      <main className="min-h-screen bg-surface-2 px-4 pt-24">
+      <main className={`${STOREFRONT_MAIN} bg-surface-2 px-4 pt-24`}>
         <div className="mx-auto max-w-[1120px]">
           <BackButton className="mb-5" />
           <div className="mx-auto max-w-md rounded-2xl border border-border bg-surface p-8 text-center">
@@ -205,7 +206,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
   }
 
   return (
-    <main className="min-h-screen bg-surface-2 px-4 pb-12 pt-24">
+    <main className={`${STOREFRONT_MAIN} bg-surface-2 px-4 pb-12 pt-24`}>
       <div className="mx-auto max-w-[1120px]">
         <BackButton className="mb-5" />
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -270,5 +271,5 @@ export function SavesPage() {
   // outer chrome. Per-build compatibility checks and mutations stay local.
   const errorStatus = account ? primaryQueryErrorStatus(savedBuilds) : null
   if (errorStatus) return <ErrorPage status={errorStatus} />
-  return <div className="min-h-screen bg-surface-2"><Header /><SavesContent key={accountId ?? 'guest'} savedBuilds={savedBuilds} /><Footer /></div>
+  return <div className={STOREFRONT_SHELL}><Header /><SavesContent key={accountId ?? 'guest'} savedBuilds={savedBuilds} /><Footer /></div>
 }

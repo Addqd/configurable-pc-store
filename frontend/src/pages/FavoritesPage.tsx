@@ -7,6 +7,7 @@ import { FiFilter } from 'react-icons/fi'
 import '@fontsource-variable/tektur/wght.css'
 import '@fontsource-variable/inter/wght.css'
 import { Header } from '../components/Header'
+import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { Footer } from '../components/Footer'
 import { ErrorPage } from '../components/error/ErrorPage'
@@ -72,10 +73,10 @@ export function FavoritesPage() {
   if (catalog.errorStatus) return <ErrorPage status={catalog.errorStatus} />
   const waitingForSession = session === 'checking' && accountId === null
   const sessionUnavailable = session === 'unavailable' && accountId === null
-  return <div className="flex min-h-screen flex-col bg-surface-2">
+  return <div className={STOREFRONT_SHELL}>
     <Header />
     {waitingForSession
-      ? <main className="flex-1 pt-[64px]">
+      ? <main className={`${STOREFRONT_MAIN} pt-[64px]`}>
         {/* The page title is known before the session answer arrives, so it is
             rendered immediately: no vertical shift when the grid appears. */}
         <div className="mx-auto max-w-[1320px] px-4 pt-4"><BackButton /></div>
@@ -95,7 +96,7 @@ export function FavoritesPage() {
 
 /** Centred card shell of the two guest states: back button, no private data. */
 function GuestCard({ children }: { children: ReactNode }) {
-  return <main className="min-h-screen flex-1 bg-surface-2 px-4 pt-24">
+  return <main className={`${STOREFRONT_MAIN} bg-surface-2 px-4 pt-24`}>
     <div className="mx-auto w-full max-w-[1320px]">
       <BackButton className="mb-5" />
       <div className="mx-auto h-fit w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">{children}</div>
@@ -230,7 +231,7 @@ function FavoritesContent({ catalog }: { catalog: FavoritesCatalog }) {
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
-  return <main className="w-full flex-1 pt-[64px]">
+  return <main className={`${STOREFRONT_MAIN} w-full pt-[64px]`}>
     <div className="mx-auto max-w-[1320px] px-4 pt-4"><BackButton /></div>
     <div className="mx-auto max-w-[1320px] px-4 pb-1 pt-3">
       <h1 className="pc-favorites-title">{t('favorites.title')}</h1>

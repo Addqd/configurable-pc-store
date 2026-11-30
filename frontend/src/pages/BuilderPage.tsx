@@ -6,6 +6,7 @@ import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { Header } from '../components/Header'
 import { Footer } from '../components/Footer'
+import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { BuilderComponentRow } from '../components/BuilderComponentRow'
 import { BuilderSidebar } from '../components/BuilderSidebar'
@@ -206,9 +207,9 @@ export function BuilderPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-2">
+    <div className={STOREFRONT_SHELL}>
       <Header />
-      <main className="flex-1 px-4 pb-12 pt-20">
+      <main className={`${STOREFRONT_MAIN} px-4 pb-12 pt-20`}>
         <div className="mx-auto max-w-[1320px]">
           <BackButton className="mb-4" />
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(310px,366px)]">

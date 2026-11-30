@@ -80,7 +80,7 @@ export function MyReviewCard({ review }: { review: MyReviewOut }) {
           // The store answer belongs to this review: a tinted panel inside the same
           // card, never a second card. The public contract exposes the reply text
           // only, so no reply author or date is invented.
-          <div className="mt-3 flex gap-2.5 rounded-xl bg-surface-3 px-3 py-2.5" data-testid="my-review-store-reply">
+          <div className="pc-my-review-reply mt-3 flex gap-2.5 rounded-xl bg-surface-3 px-3 py-2.5" data-testid="my-review-store-reply">
             <img src={cubeIcon} alt="" aria-hidden="true" className="mt-0.5 h-[18px] w-[18px] shrink-0 object-contain" />
             <div className="min-w-0 flex-1">
               <p className="pc-my-reviews-body text-sm font-semibold text-text-primary">{t('product.reviews.store_reply')}</p>

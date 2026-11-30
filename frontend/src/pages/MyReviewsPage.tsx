@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
-import { keepPreviousData } from '@tanstack/react-query'
 // Local Fontsource files only: this page owns its display typography and never
 // changes the storefront's global font stack.
 import '@fontsource-variable/tektur/wght.css'
 import '@fontsource-variable/inter/wght.css'
 import { Header } from '../components/Header'
 import { Footer } from '../components/Footer'
+import { STOREFRONT_MAIN, STOREFRONT_SHELL } from '../components/layout/storefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { MyReviewCard } from '../components/reviews/MyReviewCard'
@@ -16,7 +16,7 @@ import { MyReviewsSkeleton } from '../components/reviews/MyReviewsSkeleton'
 import { primaryQueryErrorStatus } from '../api/errorStatus'
 import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
-import { useGetMyReviewsApiV1ProfileReviewsGet } from '../api/generated/client'
+import { useGetMyReviewsApiV1ProfileReviewsGet, getGetMyReviewsApiV1ProfileReviewsGetQueryKey } from '../api/generated/client'
 import '../components/reviews/myReviews.css'
 
 /** The only page sizes this list offers, identical to the approved admin pager. */
@@ -41,8 +41,12 @@ function readPageSize(searchParams: URLSearchParams): number {
  * Called once by the route owner so a fullscreen error can replace the whole route
  * before any storefront chrome exists. The request never runs for a guest: the
  * endpoint is private and a visitor has nothing to list.
+ *
+ * The active account id is part of the query key, so a session change addresses a
+ * different cache entry and can never render another account's list. The first key
+ * segment stays the endpoint URL, which is what classifies the query as private.
  */
-function useMyReviews(enabled: boolean) {
+function useMyReviews(enabled: boolean, accountId: string | null) {
   const [searchParams] = useSearchParams()
   const pageSize = readPageSize(searchParams)
   const requestedPage = readPage(searchParams)
@@ -52,12 +56,19 @@ function useMyReviews(enabled: boolean) {
       query: {
         enabled,
         retry: false,
-        // Keep the current page on screen while the next one is in flight, so the
-        // list never collapses to a skeleton between two pages of the same list.
-        placeholderData: keepPreviousData,
+        queryKey: [...getGetMyReviewsApiV1ProfileReviewsGetQueryKey({ page: requestedPage, page_size: pageSize }), accountId] as const,
+        // Keep the current page on screen while the next page of the same account is
+        // in flight, so the list never collapses to a skeleton between two pages.
+        // Another account's response is never reused as a placeholder: the guard
+        // compares the previous query's own account segment.
+        placeholderData: (previousData, previousQuery) =>
+          previousQuery?.queryKey.at(-1) === accountId ? previousData : undefined,
       },
     },
   )
+  // Only a response that belongs to the requested query may be treated as the
+  // truth: a placeholder still carries the metadata of the previous page size.
+  const authoritative = query.data !== undefined && !query.isPlaceholderData
   const totalPages = query.data?.total_pages ?? 1
   const currentPage = Math.min(requestedPage, totalPages)
   return {
@@ -65,8 +76,9 @@ function useMyReviews(enabled: boolean) {
     pageSize,
     currentPage,
     totalPages,
-    // An out-of-range page is repaired in the URL instead of showing an empty list.
-    outOfRange: currentPage !== requestedPage,
+    // An out-of-range page is repaired in the URL instead of showing an empty list,
+    // but only once the data for the requested page has actually arrived.
+    outOfRange: authoritative && currentPage !== requestedPage,
     errorStatus: primaryQueryErrorStatus(query),
   }
 }
@@ -101,16 +113,16 @@ export function MyReviewsPage() {
   useEffect(() => check(), [check])
   if (accountId !== null && session !== 'ready') setSession('ready')
 
-  const state = useMyReviews(accountId !== null)
+  const state = useMyReviews(accountId !== null, accountId)
   if (state.errorStatus) return <ErrorPage status={state.errorStatus} />
 
   const waitingForSession = session === 'checking' && accountId === null
   const sessionUnavailable = session === 'unavailable' && accountId === null
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-2">
+    <div className={STOREFRONT_SHELL}>
       <Header />
-      <main className="flex flex-1 flex-col pt-[64px]">
+      <main className={`${STOREFRONT_MAIN} flex flex-col pt-[64px]`}>
         <div className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col px-4 pb-10">
           <div className="pt-4"><BackButton /></div>
           <header className="pb-1 pt-3">
@@ -182,16 +194,18 @@ function MyReviewsContent({ state }: { state: MyReviewsState }) {
   const items = query.data?.items ?? []
 
   // The URL is the single source of page state, so an out-of-range page is repaired
-  // in place instead of leaving an empty list under a valid-looking URL.
+  // in place instead of leaving an empty list under a valid-looking URL. Placeholder
+  // metadata belongs to the previous page size, so it must never rewrite the URL of
+  // the page that was actually requested — for example the page restored by Back.
   useEffect(() => {
-    if (!query.data) return
+    if (!query.data || query.isPlaceholderData) return
     const desired = currentPage === 1 ? null : String(currentPage)
     if (searchParams.get('page') === desired) return
     const next = new URLSearchParams(searchParams)
     if (desired === null) next.delete('page')
     else next.set('page', desired)
     setSearchParams(next, { replace: true })
-  }, [currentPage, query.data, searchParams, setSearchParams])
+  }, [currentPage, query.data, query.isPlaceholderData, searchParams, setSearchParams])
 
   const changePage = (page: number) => {
     if (page === currentPage || page < 1 || page > totalPages) return

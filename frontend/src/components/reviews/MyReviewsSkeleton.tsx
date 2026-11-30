@@ -15,7 +15,7 @@ export function MyReviewsSkeleton({ cards = 4 }: { cards?: number }) {
       {Array.from({ length: cards }, (_, index) => (
         <div
           key={index}
-          className="grid grid-cols-[minmax(0,33%)_minmax(0,1fr)] items-start gap-6 rounded-2xl border border-border bg-surface p-4"
+          className="pc-my-review-skeleton-card grid grid-cols-[minmax(0,33%)_minmax(0,1fr)] items-start gap-6 rounded-2xl border border-border bg-surface p-4"
         >
           <div className="flex items-center gap-4">
             <Skeleton className="h-[96px] w-[124px] shrink-0 rounded-xl" />
