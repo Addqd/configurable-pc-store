@@ -19,10 +19,14 @@ const findView = (id: string): NotificationView | undefined =>
  * The one presentation of a notification.
  *
  * Everything it shows comes from the shared lifecycle: the localized message,
- * the optional navigation action, the variant icon and — most importantly — the
- * remaining time, which is also what dismisses the notification. Hovering the
- * card or moving keyboard focus inside it pauses that countdown; the card never
- * owns a timer of its own.
+ * the optional navigation action, the variant icon and the remaining time of the
+ * one deadline that also dismisses it. The card owns no timer and never changes
+ * that deadline: hovering it or moving keyboard focus inside it does not delay
+ * the dismissal.
+ *
+ * While the card is exiting, its record is still in the store (the lifecycle
+ * keeps the last snapshot for the documented exit duration), so the content stays
+ * readable until Sonner removes the element instead of turning blank.
  */
 export function NotificationToast({ notificationId }: { notificationId: string }) {
   const { t } = useTranslation()
@@ -34,28 +38,15 @@ export function NotificationToast({ notificationId }: { notificationId: string }
   if (!view) return null
 
   const Icon = ICONS[view.variant]
-  const pause = (source: string) => notifications.setPause(view.id, source, true)
-  const resume = (source: string) => notifications.setPause(view.id, source, false)
 
   return (
     <div
       className={`pc-notification pc-notification--${view.variant}`}
       data-testid="pc-notification"
       data-variant={view.variant}
-      data-paused={view.paused ? 'true' : 'false'}
       // Errors are announced assertively; every other variant is announced by
       // the polite live region of the toast list. Neither steals focus.
       role={view.variant === 'error' ? 'alert' : 'status'}
-      onMouseEnter={() => pause('hover')}
-      onMouseLeave={() => resume('hover')}
-      onFocus={(event) => {
-        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
-        pause('focus')
-      }}
-      onBlur={(event) => {
-        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
-        resume('focus')
-      }}
     >
       <span className="pc-notification__icon" aria-hidden="true"><Icon /></span>
       <div className="pc-notification__content">

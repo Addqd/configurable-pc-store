@@ -146,9 +146,3 @@ html.dark .pc-notification {
 html.dark .pc-notification--success { --pc-notification-accent: #4ade80; }
 html.dark .pc-notification--error { --pc-notification-accent: #f87171; }
 html.dark .pc-notification--warning { --pc-notification-accent: #facc15; }
-
-@media (max-width: 600px) {
-  .pc-notification {
-    --pc-notification-width: calc(100vw - 32px);
-  }
-}

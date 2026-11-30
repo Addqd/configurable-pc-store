@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useAccountStore } from '../stores/accountStore'
+import { useAccountStore, currentSessionIdentity } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
@@ -92,25 +92,34 @@ export function BuilderPage() {
     missing.length > 0 ? t('builder.select_missing', { components: missing.map((category) => t('builder.components.' + category)).join(', ') }) : '',
   ].filter(Boolean).join(' ')
   const addBuild = useMutation({ mutationFn: (body: BuildCartRequest) => addBuildApiV1CartBuildsPost(body),
-    onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
-    onSuccess: (_data, _variables, context) => {
-      void client.invalidateQueries()
+    onMutate: () => ({ session: currentSessionIdentity() }),
+    onSuccess: async (_data, _variables, context) => {
+      if (!context?.session) return
       notifications.success('notifications.builder.added_to_cart', {
-        accountId: context?.owner,
+        session: context.session,
         action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
       })
+      // The original completion contract: the submission stays pending until the
+      // affected queries have been refreshed.
+      await client.invalidateQueries()
     },
     onError: (_error, _variables, context) => {
-      notifications.error('notifications.builder.add_to_cart_failed', { accountId: context?.owner })
+      if (!context?.session) return
+      notifications.error('notifications.builder.add_to_cart_failed', { session: context.session })
     } })
   const saveMutation = useMutation({ mutationFn: async ({ name, description }: { name: string; description: string }) => {
     if (editingBuildId === null) return createBuildApiV1BuildsPost({ name, description, items })
     return updateBuildApiV1BuildsBuildIdPut(editingBuildId, { name, description, items })
   }, onMutate: () => ({
-    owner: useAccountStore.getState().activeAccountId ?? null,
+    session: currentSessionIdentity(),
     editing: editingBuildId !== null,
   }), onSettled: () => client.invalidateQueries(), onSuccess: (_data, _variables, context) => {
-    notifications.success(context?.editing ? 'notifications.builder.updated' : 'notifications.builder.saved', { accountId: context?.owner })
+    if (!context?.session) return
+    notifications.success(context.editing ? 'notifications.builder.updated' : 'notifications.builder.saved', {
+      session: context.session,
+      // The approved way to reach the builds this save just created or updated.
+      action: { labelKey: 'notifications.actions.open_saved_builds', to: '/builds' },
+    })
   } })
 
   const handleAddToCart = async () => {
@@ -187,21 +196,28 @@ export function BuilderPage() {
   const submitSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setSaveError('')
+    // Session that starts this save: the confirmation belongs to it and to nobody
+    // else, even if the dialog is answered after a session change.
+    const session = currentSessionIdentity()
     if (!activeAccountId) { setSaveOpen(false); openAuthModal('login'); return }
     if (!saveName.trim()) { setSaveError(t('builder.save_error_required')); return }
     if (saveName.trim().length > 100) { setSaveError(t('builder.save_error_maxlen')); return }
     try {
       const build = await saveMutation.mutateAsync({ name: saveName.trim(), description: saveDescription.trim() })
-      if (useAccountStore.getState().activeAccountId !== activeAccountId) return
+      if (currentSessionIdentity().accountId !== session.accountId) return
       useBuilderStore.setState({ editingBuildId: build.id })
       // The returned row carries the name and selections this flow must use now.
       setSavedRow({ accountId: activeAccountId, build })
       setSaveOpen(false)
     } catch (error) {
-      // The save limit is an actionable form error: it stays next to the field.
-      // Every other failure is reported by the shared error notification.
-      if (error instanceof ApiError && error.status === 409) setSaveError(t('builder.limit_reached'))
-      else notifications.error(editingBuildId !== null ? 'notifications.builder.update_failed' : 'notifications.builder.save_failed', { accountId: activeAccountId })
+      // The dialog stays open, so every unsuccessful save keeps its explanation
+      // next to the fields: the save limit keeps its own message and every other
+      // failure uses the generic localized one. The notification reports the
+      // failed server operation too, but is never the only feedback here.
+      setSaveError(error instanceof ApiError && error.status === 409
+        ? t('builder.limit_reached')
+        : t('builder.save_error_account'))
+      notifications.error(editingBuildId !== null ? 'notifications.builder.update_failed' : 'notifications.builder.save_failed', { session })
     }
   }
 
@@ -211,7 +227,7 @@ export function BuilderPage() {
     setConflictModalFor(null)
     setCartError('')
     setConfirmAction(null)
-    notifications.success('notifications.builder.cleared', { accountId: activeAccountId })
+    notifications.success('notifications.builder.cleared', { session: currentSessionIdentity() })
   }
 
   // Page chrome: the conflict list and the two dialogs stay outside the single main.

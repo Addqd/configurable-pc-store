@@ -19,7 +19,7 @@ import { ApiError } from '../../api/transport'
 import { activeLocale, adminErrorText, formatMoney } from '../../admin/params'
 import { invalidateAfterProductChange } from '../../admin/queryInvalidation'
 import { notifications } from '../../lib/notifications'
-import { useAccountStore } from '../../stores/accountStore'
+import { currentSessionIdentity, type SessionIdentity } from '../../stores/accountStore'
 import { AdminLayout } from '../../components/admin/AdminLayout'
 import { AdminTabs, type AdminTab } from '../../components/admin/AdminTabs'
 import { adminTabId, adminTabPanelId } from '../../components/admin/adminTabIds'
@@ -480,11 +480,12 @@ export function AdminProductFormPage() {
    * A batch with any rejected image is reported once as a failure (the inline
    * partial-success block keeps the details and the retry), a fully accepted
    * batch is reported once as a success. Individual images never raise their own
-   * notification.
+   * notification. The session is the one captured when the batch started, never
+   * the account that happens to be active when the last upload settles.
    */
-  const notifyImageBatch = (accepted: number, failures: number, owner: string | null) => {
-    if (failures > 0) notifications.error('notifications.admin.images_upload_failed', { accountId: owner })
-    else if (accepted > 0) notifications.success('notifications.admin.images_uploaded', { accountId: owner })
+  const notifyImageBatch = (accepted: number, failures: number, session: SessionIdentity) => {
+    if (failures > 0) notifications.error('notifications.admin.images_upload_failed', { session })
+    else if (accepted > 0) notifications.success('notifications.admin.images_uploaded', { session })
   }
 
   const validateFiles = (files: File[]): File[] | null => {
@@ -557,7 +558,7 @@ export function AdminProductFormPage() {
       .filter((value): value is number => typeof value === 'number')
 
   /** Persists the given cover order; returns false when the server rejected it. */
-  const persistOrderIds = async (id: number, ids: number[]): Promise<boolean> => {
+  const persistOrderIds = async (id: number, ids: number[], session: SessionIdentity): Promise<boolean> => {
     if (ids.length === 0) return true
     try {
       await reorderImages.mutateAsync({ productId: id, data: { image_ids: ids } })
@@ -570,9 +571,7 @@ export function AdminProductFormPage() {
       setGalleryError(adminErrorText(error))
       setOrderFailed(true)
       // Ordering is a separate operation with no success message of its own.
-      notifications.error('notifications.admin.image_order_failed', {
-        accountId: useAccountStore.getState().activeAccountId ?? null,
-      })
+      notifications.error('notifications.admin.image_order_failed', { session })
       return false
     }
   }
@@ -581,10 +580,11 @@ export function AdminProductFormPage() {
   const uploadPending = async (
     id: number,
     source: GalleryItem[],
+    session: SessionIdentity,
   ): Promise<{ accepted: number; failures: number; orderSaved: boolean }> => {
     const { accepted, failures } = await uploadNewItems(id, source)
     if (failures > 0) return { accepted, failures, orderSaved: false }
-    const orderSaved = await persistOrderIds(id, knownIds(source))
+    const orderSaved = await persistOrderIds(id, knownIds(source), session)
     return { accepted, failures, orderSaved }
   }
 
@@ -595,6 +595,8 @@ export function AdminProductFormPage() {
       releaseGalleryLock()
       return
     }
+    // Session of the click that started this batch, captured before any request.
+    const session = currentSessionIdentity()
     const newItems: GalleryItem[] = accepted.map((file) => ({
       key: nextGalleryKey(),
       file,
@@ -614,13 +616,13 @@ export function AdminProductFormPage() {
       try {
         const result = await uploadNewItems(numericId, newItems)
         setUploadFailures(result.failures)
-        // One aggregated report for this batch, bound to the current session.
-        notifyImageBatch(result.accepted, result.failures, useAccountStore.getState().activeAccountId ?? null)
+        // One aggregated report for this batch, bound to the session it started in.
+        notifyImageBatch(result.accepted, result.failures, session)
         // A committed image changes the catalog even when a sibling upload fails
         // or the following order request is rejected.
         if (result.accepted > 0) invalidateCatalog()
         if (result.failures === 0) {
-          const orderSaved = await persistOrderIds(numericId, knownIds([...items, ...newItems]))
+          const orderSaved = await persistOrderIds(numericId, knownIds([...items, ...newItems]), session)
           if (orderSaved) invalidateCatalog()
         }
         if (result.failures === 0 && detail.data) void detail.refetch()
@@ -640,6 +642,8 @@ export function AdminProductFormPage() {
     if (!id) return
     // A second click (or any other gallery mutation) is rejected synchronously.
     if (!acquireGalleryLock()) return
+    // Session of the retry, captured before the upload starts.
+    const session = currentSessionIdentity()
     void (async () => {
       // Locks the gallery so an upload retry cannot race a reorder or a delete.
       setUploading(true)
@@ -649,14 +653,12 @@ export function AdminProductFormPage() {
         uploadedIdsRef.current.set(key, image.id)
         markItem(key, { uploading: false, failed: false, id: image.id, url: image.url })
         setUploadFailures((current) => Math.max(0, current - 1))
-        notifications.success('notifications.admin.images_uploaded', {
-          accountId: useAccountStore.getState().activeAccountId ?? null,
-        })
+        notifications.success('notifications.admin.images_uploaded', { session })
         // The image is committed: refresh the catalog before ordering, which is a
         // separate request that may still fail.
         invalidateCatalog()
         // Ordering is a separate request: an accepted image is never re-uploaded.
-        const orderSaved = await persistOrderIds(id, knownIds(items, { key, id: image.id }))
+        const orderSaved = await persistOrderIds(id, knownIds(items, { key, id: image.id }), session)
         if (orderSaved) {
           // Same cache contract as a normal upload, delete or reorder.
           invalidateCatalog()
@@ -665,9 +667,7 @@ export function AdminProductFormPage() {
       } catch (error) {
         markItem(key, { uploading: false, failed: true })
         setGalleryError(adminErrorText(error))
-        notifications.error('notifications.admin.images_upload_failed', {
-          accountId: useAccountStore.getState().activeAccountId ?? null,
-        })
+        notifications.error('notifications.admin.images_upload_failed', { session })
       } finally {
         setUploading(false)
         releaseGalleryLock()
@@ -683,11 +683,13 @@ export function AdminProductFormPage() {
     const product = createdProduct
     if (!product || !acquireGalleryLock()) return
     const flowToken = flowTokenRef.current
+    // Session of the retry, captured before the first request starts.
+    const session = currentSessionIdentity()
     setUploading(true)
     void (async () => {
       try {
-        const result = await uploadPending(product.id, items)
-        notifyImageBatch(result.accepted, result.failures, useAccountStore.getState().activeAccountId ?? null)
+        const result = await uploadPending(product.id, items, session)
+        notifyImageBatch(result.accepted, result.failures, session)
         // Committed images must refresh the cache even when the ordering request
         // failed or the administrator already left this page.
         if (result.accepted > 0) invalidateCatalog()
@@ -713,6 +715,8 @@ export function AdminProductFormPage() {
   const reorder = (fromIndex: number, toIndex: number) => {
     // The cover order changes here: incompatible with any pending gallery request.
     if (!acquireGalleryLock()) return
+    // Session of the drag, captured before the request.
+    const session = currentSessionIdentity()
     const next = [...items]
     const [moved] = next.splice(fromIndex, 1)
     if (!moved) {
@@ -739,9 +743,7 @@ export function AdminProductFormPage() {
       })
       .catch((error) => {
         setGalleryError(adminErrorText(error))
-        notifications.error('notifications.admin.image_order_failed', {
-          accountId: useAccountStore.getState().activeAccountId ?? null,
-        })
+        notifications.error('notifications.admin.image_order_failed', { session })
         // Roll back to the last server-confirmed order, keeping only images that
         // still exist locally so a deleted image is never resurrected.
         setItems((current) => applyServerOrder(current, serverOrderRef.current))
@@ -769,6 +771,8 @@ export function AdminProductFormPage() {
     const productId = createdProduct?.id ?? numericId
     if (!removeTarget?.id) return
     if (!acquireGalleryLock()) return
+    // Session of the confirmation, captured before the deletion request.
+    const session = currentSessionIdentity()
     const removedId = removeTarget.id
     const removedKey = removeTarget.key
     try {
@@ -781,14 +785,10 @@ export function AdminProductFormPage() {
       deleteImage.reset()
       if (detail.data) void detail.refetch()
       invalidateCatalog()
-      notifications.success('notifications.admin.image_deleted', {
-        accountId: useAccountStore.getState().activeAccountId ?? null,
-      })
+      notifications.success('notifications.admin.image_deleted', { session })
     } catch {
       // The modal renders the mutation error; the notification reports it too.
-      notifications.error('notifications.admin.image_delete_failed', {
-        accountId: useAccountStore.getState().activeAccountId ?? null,
-      })
+      notifications.error('notifications.admin.image_delete_failed', { session })
     } finally {
       releaseGalleryLock()
     }
@@ -800,10 +800,12 @@ export function AdminProductFormPage() {
     if (!id) return
     if (!acquireGalleryLock()) return
     const flowToken = flowTokenRef.current
+    // Session of the retry, captured before the request.
+    const session = currentSessionIdentity()
     void (async () => {
       setUploading(true)
       try {
-        const orderSaved = await persistOrderIds(id, knownIds(items))
+        const orderSaved = await persistOrderIds(id, knownIds(items), session)
         if (orderSaved) {
           invalidateCatalog()
           if (detail.data) void detail.refetch()
@@ -1009,9 +1011,9 @@ export function AdminProductFormPage() {
   const handleSubmit = async () => {
     setServerError(null)
     if (!validation()) return
-    // Account that started the submission: a slow answer is reported only while
-    // it still belongs to the current session.
-    const owner = useAccountStore.getState().activeAccountId ?? null
+    // Session that started the submission: a slow answer is reported only while
+    // it still belongs to this session.
+    const session = currentSessionIdentity()
     // Validation guarantees a canonical amount; an invalid draft is never sent as 0.
     const amount = priceAmount()
     if (amount === null) return
@@ -1054,10 +1056,10 @@ export function AdminProductFormPage() {
         setForm((current) => ({ ...current, characteristics: draftsFrom(updated) }))
         setRemovalConfirmation(null)
         if (detail.data) void detail.refetch()
-        notifications.success('notifications.admin.product_saved', { accountId: owner })
+        notifications.success('notifications.admin.product_saved', { session })
       } catch (error) {
         setServerError(adminErrorText(error))
-        notifications.error('notifications.admin.product_save_failed', { accountId: owner })
+        notifications.error('notifications.admin.product_save_failed', { session })
       }
       return
     }
@@ -1067,10 +1069,10 @@ export function AdminProductFormPage() {
     try {
       const created = await createProduct.mutateAsync({ data: payload(amount) })
       // The product row is committed on the server: the catalog must refresh even
-      // when the administrator has already left this page. The confirmation reports
-      // exactly this step; the image batch below reports its own result.
+      // when the administrator has already left this page. No success is reported
+      // yet — the record alone is not a finished creation while its images and
+      // their order are still missing.
       invalidateCatalog([categoryId])
-      notifications.success('notifications.admin.product_created', { accountId: owner })
       const active = isCurrentFlow(flowToken)
       if (active) {
         setCreatedProduct(created)
@@ -1079,26 +1081,31 @@ export function AdminProductFormPage() {
       }
       let result = { accepted: 0, failures: 0, orderSaved: true }
       try {
-        result = await uploadPending(created.id, items)
+        result = await uploadPending(created.id, items, session)
       } finally {
         if (active) setUploading(false)
       }
       // One aggregated image-upload report per completed batch.
-      notifyImageBatch(result.accepted, result.failures, owner)
+      notifyImageBatch(result.accepted, result.failures, session)
       // Accepted images are separate committed mutations, independent of ordering.
       if (result.accepted > 0) invalidateCatalog()
+      // The whole creation is complete only when the row, its images and their
+      // order are all committed; a partial result keeps its recovery interface
+      // instead of claiming completion.
+      const complete = result.failures === 0 && result.orderSaved
+      if (complete) notifications.success('notifications.admin.product_created', { session })
       // A continuation of a flow the administrator already left must not navigate
       // (the committed data is still refreshed above). Re-checked after the upload
       // because the page can be left while the images are still uploading.
       if (!isCurrentFlow(flowToken)) return
       setUploadFailures(result.failures)
       setOrderFailed(!result.orderSaved)
-      if (result.failures === 0 && result.orderSaved) {
+      if (complete) {
         navigate(`/admin/products/${created.id}/edit`, { replace: true, state: { created: true } })
       }
     } catch (error) {
       setServerError(adminErrorText(error))
-      notifications.error('notifications.admin.product_create_failed', { accountId: owner })
+      notifications.error('notifications.admin.product_create_failed', { session })
     } finally {
       releaseGalleryLock()
     }

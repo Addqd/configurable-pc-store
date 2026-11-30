@@ -24,6 +24,19 @@ export type AccountResult = { success: true } | { success: false; error: string 
  * `unavailable` — the server could not answer (network/5xx), so nothing is known.
  */
 export type RestoreOutcome = 'authenticated' | 'guest' | 'unavailable'
+/**
+ * Read-only identity of one authenticated session.
+ *
+ * The account id alone cannot tell two logins of the same account apart, so the
+ * internal session `epoch` (already bumped by every `clearSession()`) is exposed
+ * as a generation counter. A result captured in one session is only accepted
+ * while both values are still current.
+ */
+export interface SessionIdentity {
+  accountId: string | null
+  generation: number
+}
+
 type AccountRecord = { account: Account; password?: { salt: string; hash: string } }
 type AccountState = {
   accounts: Record<string, AccountRecord>
@@ -99,6 +112,18 @@ function acceptUser(user: UserOut) {
   const account = convert(user)
   authReloadRequested = false
   useAccountStore.setState({ accounts: { [account.id]: { account } }, activeAccountId: account.id })
+}
+
+/**
+ * Identity of the session that is current right now.
+ *
+ * Callers capture it before starting an asynchronous operation and validate it
+ * against this function when the answer arrives, so a delayed result can never be
+ * reported to a different account — or to a later login of the same account.
+ * No token, credential or other authentication detail is exposed.
+ */
+export function currentSessionIdentity(): SessionIdentity {
+  return { accountId: useAccountStore.getState().activeAccountId ?? null, generation: epoch }
 }
 
 export const useAccountStore = create<AccountState>()((_set, get) => ({

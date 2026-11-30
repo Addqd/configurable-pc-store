@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useAccountStore } from '../stores/accountStore'
+import { currentSessionIdentity, useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { notifications } from '../lib/notifications'
 import {
@@ -13,12 +13,13 @@ import {
 export type CartItemKind = 'product' | 'build'
 
 /**
- * Account that started a cart mutation.
+ * Session that started a cart mutation.
  *
  * Captured in `onMutate` so a slow answer can never be reported to another
- * session: the notification API drops it when the account has changed since.
+ * session: the notification API drops it when the account or the session
+ * generation has changed since.
  */
-const ownerContext = () => ({ owner: useAccountStore.getState().activeAccountId ?? null })
+const ownerContext = () => ({ session: currentSessionIdentity() })
 
 const removeMessages = (kind: CartItemKind, ok: boolean) => kind === 'build'
   ? (ok ? 'notifications.cart.build_removed' : 'notifications.cart.build_remove_failed')
@@ -28,9 +29,16 @@ const removeMessages = (kind: CartItemKind, ok: boolean) => kind === 'build'
  * The one cart boundary of the storefront.
  *
  * Every page that adds a product uses this hook, so the add-product
- * confirmation lives here and nowhere else: no card, page or caller repeats it.
- * Successful quantity changes are silent by product decision; only their
- * failures are reported.
+ * confirmation (with the approved "open cart" action) lives here and nowhere
+ * else: no card, page or caller repeats it. Successful quantity changes are
+ * silent by product decision; only their failures are reported.
+ *
+ * Every successful mutation keeps its original completion contract: the success
+ * callback awaits the cart invalidation, so the mutation stays pending until the
+ * affected query has refreshed and a control cannot start a conflicting
+ * operation while it still shows the old state. The confirmation is emitted
+ * before that refresh because it reports the confirmed server mutation, not the
+ * following query refresh.
  */
 export function useServerCart() {
   const accountId = useAccountStore(state => state.activeAccountId)
@@ -42,12 +50,17 @@ export function useServerCart() {
     mutationFn: ({ productId, quantity }: { productId: number; quantity: number }) =>
       addProductApiV1CartProductsPost({ product_id: productId, quantity }),
     onMutate: ownerContext,
-    onSuccess: (_data, _variables, context) => {
-      void save()
-      notifications.success('notifications.cart.product_added', { accountId: context?.owner })
+    onSuccess: async (_data, _variables, context) => {
+      if (!context?.session) return
+      notifications.success('notifications.cart.product_added', {
+        session: context.session,
+        action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
+      })
+      await save()
     },
     onError: (_error, _variables, context) => {
-      notifications.error('notifications.cart.product_add_failed', { accountId: context?.owner })
+      if (!context?.session) return
+      notifications.error('notifications.cart.product_add_failed', { session: context.session })
     },
   })
   const update = useMutation({
@@ -57,18 +70,21 @@ export function useServerCart() {
     onSuccess: save,
     // A successful quantity change is intentionally silent.
     onError: (_error, _variables, context) => {
-      notifications.error('notifications.cart.quantity_failed', { accountId: context?.owner })
+      if (!context?.session) return
+      notifications.error('notifications.cart.quantity_failed', { session: context.session })
     },
   })
   const remove = useMutation({
     mutationFn: ({ id }: { id: number; kind: CartItemKind }) => removeItemApiV1CartItemIdDelete(id),
     onMutate: ownerContext,
-    onSuccess: (_data, variables, context) => {
-      void save()
-      notifications.success(removeMessages(variables.kind, true), { accountId: context?.owner })
+    onSuccess: async (_data, variables, context) => {
+      if (!context?.session) return
+      notifications.success(removeMessages(variables.kind, true), { session: context.session })
+      await save()
     },
     onError: (_error, variables, context) => {
-      notifications.error(removeMessages(variables.kind, false), { accountId: context?.owner })
+      if (!context?.session) return
+      notifications.error(removeMessages(variables.kind, false), { session: context.session })
     },
   })
   const checkout = useMutation({ mutationFn: () => checkoutApiV1CartCheckoutPost(), onSuccess: async () => {

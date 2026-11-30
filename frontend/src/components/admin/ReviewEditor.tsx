@@ -13,7 +13,7 @@ import { moscowFieldsFromTimestamp, moscowTimestamp } from '../../admin/moscowTi
 import { invalidateAfterReviewChange } from '../../admin/queryInvalidation'
 import { notifications } from '../../lib/notifications'
 import { reviewUpdateMessageKeys } from '../../admin/notificationMessages'
-import { useAccountStore } from '../../stores/accountStore'
+import { currentSessionIdentity } from '../../stores/accountStore'
 import { AdminDialog, AdminDialogClose } from './AdminDialog'
 import { useDialogTitleId } from './useDialogTitleId'
 import { DeleteConfirmationModal } from './DeleteConfirmationModal'
@@ -109,7 +109,7 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
     if (pending) return
     setServerError(null)
     if (!validate()) return
-    const owner = useAccountStore.getState().activeAccountId ?? null
+    const session = currentSessionIdentity()
     // Submitted values against the review that was on screen: one save yields
     // exactly one consolidated confirmation (and one error with the same intent).
     const keys = reviewUpdateMessageKeys({
@@ -136,7 +136,7 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
           },
         })
         void invalidate()
-        notifications.success('notifications.admin.review_created', { accountId: owner })
+        notifications.success('notifications.admin.review_created', { session })
         onClose()
         onSaved()
         return
@@ -158,29 +158,29 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
       }
       await updateReview.mutateAsync({ reviewId: review.id, data })
       void invalidate()
-      notifications.success(keys.success, { accountId: owner })
+      notifications.success(keys.success, { session })
       onClose()
       onSaved()
     } catch (error) {
       setServerError(adminErrorText(error))
-      notifications.error(review ? keys.error : 'notifications.admin.review_create_failed', { accountId: owner })
+      notifications.error(review ? keys.error : 'notifications.admin.review_create_failed', { session })
     }
   }
 
   const remove = async () => {
     if (!review || deleteReview.isPending) return
     setServerError(null)
-    const owner = useAccountStore.getState().activeAccountId ?? null
+    const session = currentSessionIdentity()
     try {
       await deleteReview.mutateAsync({ reviewId: review.id })
       setConfirmDelete(false)
       void invalidate()
-      notifications.success('notifications.admin.review_deleted', { accountId: owner })
+      notifications.success('notifications.admin.review_deleted', { session })
       onClose()
       onDeleted()
     } catch (error) {
       setServerError(adminErrorText(error))
-      notifications.error('notifications.admin.review_delete_failed', { accountId: owner })
+      notifications.error('notifications.admin.review_delete_failed', { session })
     }
   }
 

@@ -1,17 +1,20 @@
 import { act } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { Toaster } from '../ui/sonner'
-import { NOTIFICATION_DURATION_MS, notifications } from '../../lib/notifications'
+import {
+  NOTIFICATION_DURATION_MS, NOTIFICATION_EXIT_MS, notifications,
+} from '../../lib/notifications'
+import { currentSessionIdentity } from '../../stores/accountStore'
 
 /**
  * Rendered presentation of the shared notification.
  *
- * The timing itself is asserted in `lib/notifications.test.ts`; here the card is
- * mounted through the one global Toaster to prove what a user actually sees:
- * variant icon, localized message, accessible role, close button, progress bar
- * and the three-card limit.
+ * The lifecycle itself is asserted in `lib/notifications.test.ts`; here the card
+ * is mounted through the one global Toaster to prove what a user actually sees:
+ * variant icon, localized message, accessible role, close button, progress bar,
+ * the three-card limit, the exit animation and the "no pause" rule.
  */
 
 const renderToaster = () => render(
@@ -22,16 +25,30 @@ const renderToaster = () => render(
 
 const cards = () => screen.queryAllByTestId('pc-notification')
 const messageOf = (index = 0) => cards()[index].querySelector('.pc-notification__message')?.textContent
+const progressOf = (index = 0) => Number(
+  /scaleX\(([\d.]+)\)/.exec(screen.queryAllByTestId('pc-notification-progress')[index].style.transform)?.[1],
+)
+
+/** A public notification: no session, no private data. */
+const publicOptions = { session: null }
+const privateOptions = () => ({ session: currentSessionIdentity() })
+
+/**
+ * Sonner publishes a new toast in a `setTimeout`, so a fake clock has to advance
+ * once before the card exists in the DOM.
+ */
+const flushToasts = (ms = 20) => { act(() => { vi.advanceTimersByTime(ms) }) }
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   notifications.reset()
 })
 
 describe('NotificationToast', () => {
   it('renders a localized success message with its variant', async () => {
     renderToaster()
-    act(() => { notifications.success('notifications.cart.product_added') })
+    act(() => { notifications.success('notifications.cart.product_added', publicOptions) })
     await waitFor(() => expect(cards()).toHaveLength(1))
     expect(messageOf()).toBe('Товар добавлен в корзину')
     expect(cards()[0].getAttribute('data-variant')).toBe('success')
@@ -42,7 +59,7 @@ describe('NotificationToast', () => {
 
   it('announces an error assertively and keeps the message readable', async () => {
     renderToaster()
-    act(() => { notifications.error('notifications.builder.save_failed') })
+    act(() => { notifications.error('notifications.builder.save_failed', publicOptions) })
     await waitFor(() => expect(cards()).toHaveLength(1))
     expect(cards()[0].getAttribute('role')).toBe('alert')
     expect(messageOf()).toBe('Не удалось сохранить сборку')
@@ -51,8 +68,8 @@ describe('NotificationToast', () => {
   it('renders the information and warning variants', async () => {
     renderToaster()
     act(() => {
-      notifications.info('notifications.clipboard.article_copied')
-      notifications.warning('notifications.cart.quantity_failed')
+      notifications.info('notifications.clipboard.article_copied', publicOptions)
+      notifications.warning('notifications.cart.quantity_failed', publicOptions)
     })
     await waitFor(() => expect(cards()).toHaveLength(2))
     const rendered = cards().map((card) => ({
@@ -69,63 +86,101 @@ describe('NotificationToast', () => {
 
   it('shows the countdown bar at (almost) full width right after appearance', async () => {
     renderToaster()
-    act(() => { notifications.success('notifications.cart.product_added') })
+    act(() => { notifications.success('notifications.cart.product_added', publicOptions) })
     await waitFor(() => expect(cards()).toHaveLength(1))
-    const bar = screen.getByTestId('pc-notification-progress')
-    const scale = Number(/scaleX\(([\d.]+)\)/.exec(bar.style.transform)?.[1])
     // The card has been on screen for a frame or two, so the bar is still at the
     // very beginning of its five-second run.
-    expect(scale).toBeGreaterThan(0.98)
-    expect(scale).toBeLessThanOrEqual(1)
+    expect(progressOf()).toBeGreaterThan(0.98)
+    expect(progressOf()).toBeLessThanOrEqual(1)
   })
 
-  it('closes on the accessible close button without waiting for the countdown', async () => {
+  it('dismisses on the close button and keeps the content through the exit animation', () => {
+    vi.useFakeTimers()
     renderToaster()
-    act(() => { notifications.success('notifications.cart.product_added') })
-    await waitFor(() => expect(cards()).toHaveLength(1))
+    act(() => { notifications.success('notifications.cart.product_added', publicOptions) })
+    flushToasts()
+    expect(cards()).toHaveLength(1)
+
     fireEvent.click(screen.getByRole('button', { name: 'Закрыть уведомление' }))
+
+    // The card starts leaving, but it is not blank while it disappears.
+    expect(notifications.getVisible()[0].phase).toBe('exiting')
+    expect(cards()).toHaveLength(1)
+    expect(messageOf()).toBe('Товар добавлен в корзину')
+
+    act(() => { vi.advanceTimersByTime(NOTIFICATION_EXIT_MS + 50) })
+    expect(cards()).toHaveLength(0)
     expect(notifications.getVisible()).toHaveLength(0)
   })
 
-  it('offers the approved navigation action and dismisses on activation', async () => {
+  it('offers the approved navigation action and dismisses on activation', () => {
+    vi.useFakeTimers()
     renderToaster()
     act(() => {
       notifications.success('notifications.builder.added_to_cart', {
+        session: null,
         action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
       })
     })
-    await waitFor(() => expect(cards()).toHaveLength(1))
+    flushToasts()
     const action = screen.getByRole('link', { name: 'Открыть корзину' })
     expect(action.getAttribute('href')).toBe('/cart')
     fireEvent.click(action)
-    expect(notifications.getVisible()).toHaveLength(0)
+    expect(notifications.getVisible()[0].phase).toBe('exiting')
+    act(() => { vi.advanceTimersByTime(NOTIFICATION_EXIT_MS + 50) })
+    expect(cards()).toHaveLength(0)
   })
 
-  it('pauses the countdown while the card is hovered', async () => {
+  it('offers the saved-builds action for a saved build', () => {
+    vi.useFakeTimers()
     renderToaster()
-    act(() => { notifications.success('notifications.cart.product_added') })
-    await waitFor(() => expect(cards()).toHaveLength(1))
+    act(() => {
+      notifications.success('notifications.builder.saved', {
+        session: null,
+        action: { labelKey: 'notifications.actions.open_saved_builds', to: '/builds' },
+      })
+    })
+    flushToasts()
+    const action = screen.getByRole('link', { name: 'Мои сборки' })
+    expect(action.getAttribute('href')).toBe('/builds')
+  })
+
+  it('dismisses a hovered card on its five-second deadline', () => {
+    vi.useFakeTimers()
+    renderToaster()
+    act(() => { notifications.success('notifications.cart.product_added', publicOptions) })
+    flushToasts()
+    expect(cards()).toHaveLength(1)
+
+    // Hovering for the whole lifetime does not pause anything.
     fireEvent.mouseEnter(cards()[0])
-    expect(cards()[0].getAttribute('data-paused')).toBe('true')
-    fireEvent.mouseLeave(cards()[0])
-    expect(cards()[0].getAttribute('data-paused')).toBe('false')
+    act(() => { vi.advanceTimersByTime(NOTIFICATION_DURATION_MS) })
+
+    expect(notifications.getVisible()[0].phase).toBe('exiting')
+    act(() => { vi.advanceTimersByTime(NOTIFICATION_EXIT_MS + 50) })
+    expect(cards()).toHaveLength(0)
   })
 
-  it('pauses the countdown while keyboard focus is inside the card', async () => {
+  it('dismisses a focused card on its five-second deadline', () => {
+    vi.useFakeTimers()
     renderToaster()
-    act(() => { notifications.success('notifications.cart.product_added') })
-    await waitFor(() => expect(cards()).toHaveLength(1))
+    act(() => { notifications.success('notifications.cart.product_added', publicOptions) })
+    flushToasts()
     const close = screen.getByRole('button', { name: 'Закрыть уведомление' })
+
     act(() => { close.focus() })
-    expect(cards()[0].getAttribute('data-paused')).toBe('true')
-    act(() => { close.blur() })
-    expect(cards()[0].getAttribute('data-paused')).toBe('false')
+    expect(document.activeElement).toBe(close)
+    act(() => { vi.advanceTimersByTime(NOTIFICATION_DURATION_MS) })
+
+    expect(notifications.getVisible()[0].phase).toBe('exiting')
+    act(() => { vi.advanceTimersByTime(NOTIFICATION_EXIT_MS + 50) })
+    expect(cards()).toHaveLength(0)
   })
 
   it('mounts at most three cards and keeps the rest queued', async () => {
     renderToaster()
     act(() => {
-      for (const key of ['a', 'b', 'c', 'd']) notifications.success(`notifications.${key}`)
+      for (const key of ['a', 'b', 'c', 'd']) notifications.success(`notifications.${key}`, publicOptions)
     })
     await waitFor(() => expect(cards()).toHaveLength(3))
     // The three oldest notifications are the mounted ones, the newest waits.
@@ -137,30 +192,41 @@ describe('NotificationToast', () => {
       .not.toContain('notifications.d')
   })
 
-  it('removes the card when the shared lifecycle dismisses it', async () => {
-    renderToaster()
-    let id = ''
-    act(() => { id = notifications.success('notifications.cart.product_added') as string })
-    await waitFor(() => expect(cards()).toHaveLength(1))
-    act(() => { notifications.dismiss(id) })
-    await waitFor(() => expect(notifications.getVisible()).toHaveLength(0))
-    expect(NOTIFICATION_DURATION_MS).toBe(5000)
-  })
-
-  it('keeps the countdown after a language switch instead of restarting it', async () => {
+  it('keeps the remaining time after a language switch instead of restarting it', async () => {
     const { i18n } = await import('../../i18n')
     renderToaster()
-    act(() => { notifications.success('notifications.cart.product_added') })
+    act(() => { notifications.success('notifications.cart.product_added', privateOptions()) })
     await waitFor(() => expect(cards()).toHaveLength(1))
-    act(() => { notifications.setPause(notifications.getVisible()[0].id, 'hover', true) })
     const remaining = notifications.getVisible()[0].remainingMs
 
     await act(async () => { await i18n.changeLanguage('en') })
     expect(messageOf()).toBe('Product added to cart')
-    // Same notification, same remaining time: only the text changed.
-    expect(notifications.getVisible()[0].remainingMs).toBe(remaining)
+    // Same notification, same deadline: only the text changed. The frames between
+    // the two reads are consumed, but nothing is handed back by a restart.
+    const afterSwitch = notifications.getVisible()[0].remainingMs
+    expect(afterSwitch).toBeLessThanOrEqual(remaining)
+    expect(remaining - afterSwitch).toBeLessThan(500)
 
     await act(async () => { await i18n.changeLanguage('ru') })
-    act(() => { notifications.setPause(notifications.getVisible()[0].id, 'hover', false) })
+  })
+
+  it('tears the notification subsystem down when the toaster unmounts', () => {
+    vi.useFakeTimers()
+    const { unmount } = renderToaster()
+    act(() => { notifications.success('notifications.cart.product_added', publicOptions) })
+    flushToasts()
+    expect(cards()).toHaveLength(1)
+
+    unmount()
+
+    // Records and rendered toasts are gone. (Sonner still has its own deferred
+    // state flush, so the subsystem's own timer count is asserted on the
+    // lifecycle, where no renderer is mounted.)
+    expect(notifications.getVisible()).toHaveLength(0)
+    expect(cards()).toHaveLength(0)
+    // Nothing is resurrected by the pending Sonner flush either.
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(notifications.getVisible()).toHaveLength(0)
+    expect(cards()).toHaveLength(0)
   })
 })

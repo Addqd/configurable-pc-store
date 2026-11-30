@@ -37,10 +37,11 @@ export function ProductInfo({
   const formatPrice = useFormatPrice()
 
   const handleCopy = async () => {
-    // The shared clipboard helper's real answer decides the notification.
+    // The shared clipboard helper's real answer decides the notification. Copying
+    // an article number carries no private data, so it is intentionally public.
     const copied = await copyToClipboard(product.article)
-    if (copied) notifications.info('notifications.clipboard.article_copied')
-    else notifications.error('notifications.clipboard.article_copy_failed')
+    if (copied) notifications.info('notifications.clipboard.article_copied', { session: null })
+    else notifications.error('notifications.clipboard.article_copy_failed', { session: null })
   }
 
   const specs = characteristicLines(

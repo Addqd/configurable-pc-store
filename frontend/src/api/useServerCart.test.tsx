@@ -82,6 +82,50 @@ describe('useServerCart notifications', () => {
     await waitFor(() => expect(messages()).toEqual(['notifications.cart.product_added']))
   })
 
+  it('offers the open-cart action on a confirmed product addition', async () => {
+    signIn()
+    vi.stubGlobal('fetch', vi.fn(async () => json(cartBody, 201)))
+    renderProbe()
+    await act(async () => { await hookOf().add.mutateAsync({ productId: 7, quantity: 1 }) })
+    await waitFor(() => expect(messages()).toEqual(['notifications.cart.product_added']))
+    // The same approved action is available to every caller of the shared hook.
+    expect(notifications.getVisible()[0].action).toEqual({
+      labelKey: 'notifications.actions.open_cart',
+      to: '/cart',
+    })
+  })
+
+  it('keeps the mutation pending until the cart has refreshed', async () => {
+    signIn()
+    const jsonResponse = (data: unknown) => json(data)
+    let cartGets = 0
+    let releaseRefresh: ((response: Response) => void) | null = null
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/cart/products') && init?.method === 'POST') return jsonResponse(cartBody)
+      if (url.endsWith('/cart') || url.includes('/cart?')) {
+        cartGets += 1
+        // The first read is the initial load; every later one is the refetch this
+        // mutation has to wait for.
+        if (cartGets === 1) return jsonResponse(cartBody)
+        return new Promise<Response>((resolve) => { releaseRefresh = resolve })
+      }
+      return jsonResponse(cartBody)
+    }))
+    renderProbe()
+    await waitFor(() => expect(cartGets).toBeGreaterThan(0))
+
+    act(() => { hookOf().addProduct(7) })
+
+    // The confirmation is already out, but the mutation is still pending: the
+    // affected query has not refreshed, so no control may accept a new operation.
+    await waitFor(() => expect(messages()).toEqual(['notifications.cart.product_added']))
+    await waitFor(() => expect(releaseRefresh).not.toBeNull())
+    expect(hookOf().add.isPending).toBe(true)
+
+    await act(async () => { releaseRefresh?.(jsonResponse(cartBody)) })
+    await waitFor(() => expect(hookOf().add.isPending).toBe(false))
+  })
+
   it('reports a rejected addition and never a success', async () => {
     signIn()
     vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'out of stock' }, 409)))

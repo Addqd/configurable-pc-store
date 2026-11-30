@@ -10,6 +10,7 @@ import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { i18n } from '../i18n'
 import { Toaster } from '../components/ui/sonner'
+import { notifications } from '../lib/notifications'
 
 vi.mock('../components/Header', () => ({ Header: () => <div /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div /> }))
@@ -895,6 +896,57 @@ describe('saving is independent of compatibility', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить сборку' }))
     await screen.findByText(/Достигнут лимит сохранённых сборок \(5\)/i)
     expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('keeps any save failure inside the open dialog and allows a retry', async () => {
+    signedIn()
+    useBuilderStore.setState({ selections: { ...emptyBuilderSelections(), cpu: getProductsForCategory('cpu')[0] } })
+    let fail = true
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (url === '/api/v1/builds' && init.method === 'POST') {
+        return fail ? jsonResponse({ detail: 'boom' }, 500) : jsonResponse(savedBody, 201)
+      }
+      return jsonResponse({ detail: 'unexpected request' }, 500)
+    }))
+    renderBuilder()
+    fireEvent.click(screen.getByRole('button', { name: /Сохранить сборку/i }))
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'My build' } })
+    fireEvent.change(screen.getByLabelText(/Описание/i), { target: { value: 'Quiet build' } })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить сборку' }))
+
+    // The dialog stays open and explains the failure next to the fields: the
+    // notification alone would be hidden below its scrim and would expire.
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('Не удалось сохранить сборку. Проверьте комплектующие и текущий аккаунт.')).toBeTruthy()
+    expect(notifications.getVisible().map((item) => item.messageKey)).toEqual(['notifications.builder.save_failed'])
+    // The user's own input is preserved for the retry.
+    expect((screen.getByLabelText('Название') as HTMLInputElement).value).toBe('My build')
+    expect((screen.getByLabelText(/Описание/i) as HTMLTextAreaElement).value).toBe('Quiet build')
+
+    // Correcting the form clears the stale message.
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'My build 2' } })
+    expect(within(screen.getByRole('dialog')).queryByText('Не удалось сохранить сборку. Проверьте комплектующие и текущий аккаунт.')).toBeNull()
+
+    // A retry reaches the server with the corrected name.
+    fail = false
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить сборку' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(useBuilderStore.getState().editingBuildId).toBe(42)
+  })
+
+  it('offers the saved-builds action on a successful save', async () => {
+    signedIn()
+    useBuilderStore.setState({ selections: { ...emptyBuilderSelections(), cpu: getProductsForCategory('cpu')[0] } })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => url === '/api/v1/builds' && init.method === 'POST'
+      ? jsonResponse(savedBody, 201)
+      : jsonResponse({ detail: 'unexpected request' }, 500)))
+    renderBuilder()
+    fireEvent.click(screen.getByRole('button', { name: /Сохранить сборку/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить сборку' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The already-localized saved-builds action, pointing at the builds page.
+    const saved = notifications.getVisible().find((item) => item.messageKey === 'notifications.builder.saved')
+    expect(saved?.action).toEqual({ labelKey: 'notifications.actions.open_saved_builds', to: '/builds' })
   })
 })
 

@@ -10,7 +10,7 @@ import { ProductDescription } from '../components/ProductDescription'
 import { ProductSpecs } from '../components/ProductSpecs'
 import { ProductReviews, type ReviewSort } from '../components/ProductReviews'
 import { SimilarProducts } from '../components/SimilarProducts'
-import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, currentSessionIdentity } from '../stores/accountStore'
 import { notifications } from '../lib/notifications'
 import { useUIStore } from '../stores/uiStore'
 import { useServerCart } from '../api/useServerCart'
@@ -82,32 +82,49 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
     ? updateReviewApiV1ProductsProductIdReviewsPatch(product.id, { rating: review.rating, body: review.text })
     : createReviewApiV1ProductsProductIdReviewsPost(product.id, { rating: review.rating, body: review.text }),
   // Whether this submission creates or edits the own review is decided when the
-  // operation starts, not when it settles.
-  onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null, editing: !!ownQuery.data }),
-  onSuccess: (_data, _variables, context) => {
-    void refresh()
+  // operation starts, not when it settles. The same moment captures the session
+  // the confirmation belongs to.
+  onMutate: () => ({ session: currentSessionIdentity(), editing: !!ownQuery.data }),
+  onSuccess: async (_data, _variables, context) => {
+    if (!context?.session) return
     // A submitted customer review may still require moderation, so the message
-    // only confirms the submission, never a publication.
-    notifications.success(context?.editing ? 'notifications.review.updated' : 'notifications.review.created', { accountId: context?.owner })
+    // only confirms the submission, never a publication. It precedes the refresh
+    // because it reports the confirmed mutation, not the following refetch.
+    notifications.success(context.editing ? 'notifications.review.updated' : 'notifications.review.created', { session: context.session })
+    // The original completion contract: the mutation stays pending until the
+    // affected queries have been refreshed.
+    await refresh()
   },
   onError: (_error, _variables, context) => {
-    notifications.error(context?.editing ? 'notifications.review.update_failed' : 'notifications.review.create_failed', { accountId: context?.owner })
+    if (!context?.session) return
+    notifications.error(context.editing ? 'notifications.review.update_failed' : 'notifications.review.create_failed', { session: context.session })
   } })
   const deleteReview = useMutation({ mutationFn: () => deleteReviewApiV1ProductsProductIdReviewsDelete(product.id),
-    onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
-    onSuccess: (_data, _variables, context) => { void refresh(); notifications.success('notifications.review.deleted', { accountId: context?.owner }) },
-    onError: (_error, _variables, context) => { notifications.error('notifications.review.delete_failed', { accountId: context?.owner }) } })
+    onMutate: () => ({ session: currentSessionIdentity() }),
+    onSuccess: async (_data, _variables, context) => {
+      if (!context?.session) return
+      notifications.success('notifications.review.deleted', { session: context.session })
+      await refresh()
+    },
+    onError: (_error, _variables, context) => {
+      if (!context?.session) return
+      notifications.error('notifications.review.delete_failed', { session: context.session })
+    } })
   const isFavorite = favorite.data?.is_favorited === true
   const favoriteMutation = useMutation({ mutationFn: async (addToFavorites: boolean) => {
     if (addToFavorites) await addFavoriteApiV1FavoritesProductIdPost(product.id)
     else await removeFavoriteApiV1FavoritesProductIdDelete(product.id)
-  }, onMutate: (addToFavorites: boolean) => ({ owner: useAccountStore.getState().activeAccountId ?? null, addToFavorites }),
-  onSuccess: (_data, _variables, context) => {
-    void refresh()
-    notifications.success(context?.addToFavorites ? 'notifications.favorites.added' : 'notifications.favorites.removed', { accountId: context?.owner })
+  }, onMutate: (addToFavorites: boolean) => ({ session: currentSessionIdentity(), addToFavorites }),
+  onSuccess: async (_data, _variables, context) => {
+    if (!context?.session) return
+    notifications.success(context.addToFavorites ? 'notifications.favorites.added' : 'notifications.favorites.removed', { session: context.session })
+    // The favorite toggle stays pending (and disabled) until the refetched state
+    // is on screen, so it can never be clicked while still showing the old one.
+    await refresh()
   },
   onError: (_error, _variables, context) => {
-    notifications.error(context?.addToFavorites ? 'notifications.favorites.add_failed' : 'notifications.favorites.remove_failed', { accountId: context?.owner })
+    if (!context?.session) return
+    notifications.error(context.addToFavorites ? 'notifications.favorites.add_failed' : 'notifications.favorites.remove_failed', { session: context.session })
   } })
   const current = { ...product, rating: reviews.loaded ? reviews.averageRating : product.rating, reviewCount: reviews.loaded ? reviews.total : product.reviewCount }
   const requireAccount = () => { if (account) return true; openAuth('login'); return false }
@@ -122,8 +139,7 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
     try {
       await buyNowApiV1CartBuyNowPost({ product_id: product.id, quantity: count, idempotency_key: idempotencyKey })
       clearBuyNowKey(accountId, product.id, count)
-      if (useAccountStore.getState().activeAccountId === accountId) { setPurchased(true); void client.invalidateQueries() }
-    } catch (error) {
+      if (useAccountStore.getState().activeAccountId === accountId) { setPurchased(true); void client.invalidateQueries() }    } catch (error) {
       if (useAccountStore.getState().activeAccountId === accountId && error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) clearBuyNowKey(accountId, product.id, count)
       if (useAccountStore.getState().activeAccountId === accountId) setActionError(true)
     }
@@ -131,10 +147,11 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   }
   const share = async () => {
     // The real result of the clipboard helper decides the message: a failed copy
-    // is never reported as a success.
+    // is never reported as a success. Clipboard feedback carries no private data,
+    // so it is intentionally public.
     const copied = await copyToClipboard(`${window.location.origin}/products/${product.slug}`)
-    if (copied) notifications.info('notifications.clipboard.link_copied')
-    else notifications.error('notifications.clipboard.link_copy_failed')
+    if (copied) notifications.info('notifications.clipboard.link_copied', { session: null })
+    else notifications.error('notifications.clipboard.link_copy_failed', { session: null })
   }
 
   // `w-full` keeps the previous content width now that main is a flex item.

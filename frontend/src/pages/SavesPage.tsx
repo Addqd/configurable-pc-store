@@ -13,7 +13,7 @@ import type { SavedBuildOut } from '../api/generated/model'
 import { useListBuildsApiV1BuildsGet, useCheckCompatibilityApiV1BuildsBuildIdCompatibilityGet, deleteBuildApiV1BuildsBuildIdDelete, addBuildApiV1CartBuildsPost, getProductApiV1ProductsSlugGet } from '../api/generated/client'
 import { productFromDetail } from '../api/catalogAdapter'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, currentSessionIdentity } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { notifications } from '../lib/notifications'
 import { primaryQueryErrorStatus } from '../api/errorStatus'
@@ -131,22 +131,33 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
   const account = useAccountStore(selectActiveAccount)
   const client = useQueryClient()
   const addBuild = useMutation({ mutationFn: (id: number) => addBuildApiV1CartBuildsPost({ saved_build_id: id, quantity: 1 }),
-    onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
-    onSuccess: (_data, _variables, context) => {
-      void client.invalidateQueries()
+    onMutate: () => ({ session: currentSessionIdentity() }),
+    onSuccess: async (_data, _variables, context) => {
+      if (!context?.session) return
       notifications.success('notifications.builder.added_to_cart', {
-        accountId: context?.owner,
+        session: context.session,
         action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
       })
+      // The original completion contract: the addition stays pending until the
+      // cart and build queries have refreshed.
+      await client.invalidateQueries()
     },
-    onError: (_error, _variables, context) => { notifications.error('notifications.builder.add_to_cart_failed', { accountId: context?.owner }) } })
+    onError: (_error, _variables, context) => {
+      if (!context?.session) return
+      notifications.error('notifications.builder.add_to_cart_failed', { session: context.session })
+    } })
   const deleteBuild = useMutation({ mutationFn: (id: number) => deleteBuildApiV1BuildsBuildIdDelete(id),
-    onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
-    onSuccess: (_data, _variables, context) => {
-      void client.invalidateQueries()
-      notifications.success('notifications.saved_builds.deleted', { accountId: context?.owner })
+    onMutate: () => ({ session: currentSessionIdentity() }),
+    onSuccess: async (_data, _variables, context) => {
+      if (!context?.session) return
+      notifications.success('notifications.saved_builds.deleted', { session: context.session })
+      // The list only reports the deletion once it no longer shows the row.
+      await client.invalidateQueries()
     },
-    onError: (_error, _variables, context) => { notifications.error('notifications.saved_builds.delete_failed', { accountId: context?.owner }) } })
+    onError: (_error, _variables, context) => {
+      if (!context?.session) return
+      notifications.error('notifications.saved_builds.delete_failed', { session: context.session })
+    } })
   const startNewBuild = useBuilderStore((state) => state.startNewBuild)
   const openAuthModal = useUIStore((state) => state.openAuthModal)
   const navigate = useNavigate()
@@ -206,7 +217,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
     } catch {
       // Restoring the configuration failed before anything was applied; the
       // shared notification reports it and the page keeps its list.
-      notifications.error('notifications.saved_builds.load_failed', { accountId: account.id })
+      notifications.error('notifications.saved_builds.load_failed', { session: currentSessionIdentity() })
     }
   }
   const addToCart = async (build: SavedBuildOut) => {

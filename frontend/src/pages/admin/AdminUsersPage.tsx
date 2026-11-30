@@ -30,7 +30,7 @@ import {
 } from '../../components/admin/adminStyles'
 import { notifications } from '../../lib/notifications'
 import { userUpdateMessageKeys, type UserPatch } from '../../admin/notificationMessages'
-import { useAccountStore } from '../../stores/accountStore'
+import { currentSessionIdentity } from '../../stores/accountStore'
 
 const ROLES = ['all', 'user', 'admin', 'owner'] as const
 const STATUSES = ['all', 'active', 'blocked'] as const
@@ -97,29 +97,33 @@ export function AdminUsersPage() {
 
   const updateUser = useUpdateUserApiV1AdminUsersUserIdPatch({
     mutation: {
-      onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
+      onMutate: () => ({ session: currentSessionIdentity() }),
       onSuccess: (_data, variables, context) => {
         void invalidatePath(queryClient, ADMIN_USERS_PATH)
         void invalidatePath(queryClient, ADMIN_EVENTS_PATH)
         setEditing(null)
-        notifications.success(userUpdateMessageKeys(variables.data).success, { accountId: context?.owner })
+        if (!context?.session) return
+        notifications.success(userUpdateMessageKeys(variables.data).success, { session: context.session })
       },
       onError: (_error, variables, context) => {
-        notifications.error(userUpdateMessageKeys(variables.data).error, { accountId: context?.owner })
+        if (!context?.session) return
+        notifications.error(userUpdateMessageKeys(variables.data).error, { session: context.session })
       },
     },
   })
   const deleteUser = useDeleteUserApiV1AdminUsersUserIdDelete({
     mutation: {
-      onMutate: () => ({ owner: useAccountStore.getState().activeAccountId ?? null }),
+      onMutate: () => ({ session: currentSessionIdentity() }),
       onSuccess: (_data, _variables, context) => {
         void invalidatePath(queryClient, ADMIN_USERS_PATH)
         void invalidatePath(queryClient, ADMIN_EVENTS_PATH)
         setDeleteTarget(null)
-        notifications.success('notifications.admin.user_deleted', { accountId: context?.owner })
+        if (!context?.session) return
+        notifications.success('notifications.admin.user_deleted', { session: context.session })
       },
       onError: (_error, _variables, context) => {
-        notifications.error('notifications.admin.user_delete_failed', { accountId: context?.owner })
+        if (!context?.session) return
+        notifications.error('notifications.admin.user_delete_failed', { session: context.session })
       },
     },
   })

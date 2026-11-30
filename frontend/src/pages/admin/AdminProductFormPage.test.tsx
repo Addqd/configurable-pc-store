@@ -5,6 +5,7 @@ import { act } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { createTestQueryClient, render } from '../../test-utils'
 import { notifications } from '../../lib/notifications'
+import { useAccountStore } from '../../stores/accountStore'
 import i18n from '../../i18n'
 import { AdminProductFormPage } from './AdminProductFormPage'
 import {
@@ -184,10 +185,10 @@ describe('admin product creation', () => {
     expect(await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).toBeTruthy()
     expect(callsTo(fetchMock, '/api/v1/admin/products').filter(([, init]) => init.method === 'POST')).toHaveLength(1)
     // The committed product and the failed image batch are reported separately:
-    // the creation is never claimed to be complete.
-    expect(notifiedKeys()).toContain('notifications.admin.product_created')
+    // the creation is never claimed to be complete while its images are missing.
     expect(notifiedKeys()).toContain('notifications.admin.images_upload_failed')
     expect(notifiedKeys()).not.toContain('notifications.admin.images_uploaded')
+    expect(notifiedKeys()).not.toContain('notifications.admin.product_created')
 
     const banner = screen.getByText('Товар создан, но не удалось загрузить изображения: 1.').closest('[role="alert"]')
     if (!banner) throw new Error('upload failure banner missing')
@@ -2285,5 +2286,87 @@ describe('admin product category transition', () => {
       code: 'dimensions_mm', dimensions: [307, 125, 46],
     })
     expect(body.remove_characteristics).toBeUndefined()
+  })
+})
+
+describe('admin image notifications and session changes', () => {
+  const signedInAs = (id: string) => useAccountStore.setState({
+    accounts: { [id]: { account: { id, email: `${id}@example.test`, username: id, displayName: id, avatar: '', createdAt: 0 } } },
+    activeAccountId: id,
+  })
+
+  it('does not deliver a delayed upload report to another session', async () => {
+    signedInAs('7')
+    let resolveUpload: ((response: Response) => void) | null = null
+    const fetchMock = setupEditGallery((url, init) => {
+      const method = init.method ?? 'GET'
+      if (url.pathname === '/api/v1/admin/products/7/images' && method === 'POST') {
+        return new Promise<Response>((resolve) => { resolveUpload = resolve })
+      }
+      if (url.pathname === '/api/v1/admin/products/7/images/order' && method === 'PUT') return jsonResponse([])
+      return undefined
+    })
+
+    await screen.findByRole('heading', { name: 'Редактирование товара' })
+    await waitFor(() => expect(galleryTiles()).toHaveLength(2))
+    addGalleryFiles([tileFile()])
+    await waitFor(() => expect(resolveUpload).not.toBeNull())
+
+    // The session ends while the upload is still running.
+    act(() => { useAccountStore.setState({ accounts: {}, activeAccountId: null }) })
+    await act(async () => { resolveUpload?.(jsonResponse(uploadedFixture(73), 201)) })
+
+    // The committed image is still ordering itself, but its confirmation is not
+    // reported to whoever is active when the answer arrives.
+    await waitFor(() => expect(requestsTo(fetchMock, '/api/v1/admin/products/7/images/order', 'PUT')).toHaveLength(1))
+    expect(notifiedKeys()).toHaveLength(0)
+  })
+
+  it('reports the upload batch to the session that started it', async () => {
+    signedInAs('7')
+    setupEditGallery((url, init) => {
+      const method = init.method ?? 'GET'
+      if (url.pathname === '/api/v1/admin/products/7/images' && method === 'POST') return jsonResponse(uploadedFixture(73), 201)
+      if (url.pathname === '/api/v1/admin/products/7/images/order' && method === 'PUT') return jsonResponse([])
+      return undefined
+    })
+
+    await screen.findByRole('heading', { name: 'Редактирование товара' })
+    await waitFor(() => expect(galleryTiles()).toHaveLength(2))
+    addGalleryFiles([tileFile()])
+
+    await waitFor(() => expect(notifiedKeys()).toContain('notifications.admin.images_uploaded'))
+    expect(notifiedKeys()).not.toContain('notifications.admin.images_upload_failed')
+    expect(useAccountStore.getState().activeAccountId).toBe('7')
+  })
+
+  it('does not report a creation as complete when its images failed', async () => {
+    const fetchMock = setup({ failFirstUpload: true })
+    await screen.findByRole('heading', { name: 'Добавление товара' })
+    fillRequiredFields()
+    fireEvent.change(await screen.findByLabelText('Объём памяти'), { target: { value: '12' } })
+    fireEvent.change(screen.getByLabelText('Шина памяти'), { target: { value: '22' } })
+    addGalleryFiles([tileFile('photo.png')])
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить товар' }))
+
+    // The row exists (the recovery block says so), but the workflow did not finish:
+    // no full-completion confirmation and no "product was not created" claim either.
+    expect(await screen.findByText('Товар создан, но не удалось загрузить изображения: 1.')).toBeTruthy()
+    expect(notifiedKeys()).toEqual(['notifications.admin.images_upload_failed'])
+    expect(callsTo(fetchMock, '/api/v1/admin/products').filter(([, init]) => init.method === 'POST')).toHaveLength(1)
+  })
+
+  it('reports a creation as complete only after images and ordering succeeded', async () => {
+    setup()
+    await screen.findByRole('heading', { name: 'Добавление товара' })
+    fillRequiredFields()
+    fireEvent.change(await screen.findByLabelText('Объём памяти'), { target: { value: '12' } })
+    fireEvent.change(screen.getByLabelText('Шина памяти'), { target: { value: '22' } })
+    addGalleryFiles([tileFile('photo.png')])
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить товар' }))
+
+    await waitFor(() => expect(screen.getByText('EDIT PAGE')).toBeTruthy())
+    expect(notifiedKeys()).toContain('notifications.admin.images_uploaded')
+    expect(notifiedKeys()).toContain('notifications.admin.product_created')
   })
 })

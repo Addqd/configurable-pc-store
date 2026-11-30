@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
-import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, currentSessionIdentity } from '../stores/accountStore'
 import { notifications } from '../lib/notifications'
 import { useGetOrdersApiV1CartOrdersGet, useGetProfileApiV1ProfileGet } from '../api/generated/client'
 import { useUIStore } from '../stores/uiStore'
@@ -121,14 +121,16 @@ function AccountContent() {
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setProfileError('')
-    const owner = account?.id ?? null
+    // Session that starts the save: the confirmation cannot be reported to
+    // another account, nor to a later login of this one.
+    const session = currentSessionIdentity()
     const result = await updateProfile({ displayName: name, email })
-    if (result.success) notifications.success('notifications.account.saved', { accountId: owner })
+    if (result.success) notifications.success('notifications.account.saved', { session })
     else {
       // The server's own wording (e.g. a taken email) stays next to the fields as
       // the actionable detail; the shared notification reports the failure.
       setProfileError(result.error)
-      notifications.error('notifications.account.save_failed', { accountId: owner })
+      notifications.error('notifications.account.save_failed', { session })
     }
   }
 
@@ -143,10 +145,10 @@ function AccountContent() {
       if (result.success) {
         setCurrentPassword(''); setNewPassword(''); setRepeatPassword('')
         // Changing a password ends the session by design, so this confirmation is
-        // deliberately session-independent: it carries no account data and must
-        // still be readable after the session it belongs to is gone. Every
+        // deliberately public: it carries no account data and must still be
+        // readable after the session it belongs to is gone. Every
         // account-specific result stays bound to its session.
-        notifications.success('notifications.account.password_changed', { accountId: null })
+        notifications.success('notifications.account.password_changed', { session: null })
         openAuthModal('login')
       } else setPasswordError(result.error)
     } catch { setPasswordError(t('account.password_change_error')) }
@@ -158,12 +160,12 @@ function AccountContent() {
     event.target.value = ''
     if (!file) return
     setAvatarError('')
-    const uploadingFor = account?.id
+    const session = currentSessionIdentity()
     try {
       const image = await imageToAvatar(file)
-      if (!uploadingFor || useAccountStore.getState().activeAccountId !== uploadingFor) return
-      if (await setAvatar(image)) notifications.success('notifications.account.avatar_updated', { accountId: uploadingFor })
-      else notifications.error('notifications.account.avatar_update_failed', { accountId: uploadingFor })
+      if (!session.accountId || currentSessionIdentity().accountId !== session.accountId) return
+      if (await setAvatar(image)) notifications.success('notifications.account.avatar_updated', { session })
+      else notifications.error('notifications.account.avatar_update_failed', { session })
     } catch (error) {
       // File type/size problems are form validation: they stay next to the control.
       const msg = error instanceof Error ? t(error.message) : t('account.avatar_error_load')
