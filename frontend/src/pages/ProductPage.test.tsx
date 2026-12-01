@@ -361,3 +361,109 @@ describe('product reviews request states', () => {
     expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull()
   })
 })
+
+describe('product purchase confirmation', () => {
+  const signedIn = () => useAccountStore.setState({ activeAccountId: '7', accounts: { '7': { account: { id: '7', username: 'test', email: 'test@example.com', displayName: 'Test', avatar: '', createdAt: 0 } } } })
+  const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+  /** Minimum order payload the generated client accepts as a confirmed purchase. */
+  const serverOrder = (id: number, itemCount: number, total: string) => ({
+    order: { id, user_id: 7, status: 'completed_demo', total_amount: total, item_count: itemCount, items: [], created_at: '2026-01-01T00:00:00Z' },
+  })
+  /**
+   * Product page whose buy-now answer is owned by the test.
+   * Returns the list of purchase requests the page actually sent.
+   */
+  const withPurchase = (answer: () => Response) => {
+    const catalogFetch = vi.mocked(fetch)
+    const purchases: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/cart/buy-now')) { purchases.push('buy'); return answer() }
+      if (url.endsWith('/reviews/my')) return response(null)
+      if (url.endsWith('/is_favorited')) return response({ is_favorited: false })
+      return catalogFetch(url, init)
+    }))
+    return purchases
+  }
+
+  it('opens the confirmation with the order the server created', async () => {
+    signedIn()
+    withPurchase(() => response(serverOrder(42, 2, '89990.00')))
+    setup()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Купить сейчас' }))
+    const dialog = await screen.findByRole('dialog')
+
+    expect(within(dialog).getByText('Спасибо!')).toBeTruthy()
+    expect(within(dialog).getByText(/#000042/)).toBeTruthy()
+    expect(within(dialog).getByText(/на 2 товара/)).toBeTruthy()
+    expect(within(dialog).getByText(/89\s*990/)).toBeTruthy()
+    // The legacy inline banner is gone: one «Спасибо!» on the page, inside the dialog.
+    expect(screen.getAllByText('Спасибо!')).toHaveLength(1)
+  })
+
+  it('shows the confirmed quantity, never the local quantity control', async () => {
+    signedIn()
+    withPurchase(() => response(serverOrder(9, 3, '59990.00')))
+    setup()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Купить сейчас' }))
+    const dialog = await screen.findByRole('dialog')
+
+    expect(within(dialog).getByText(/на 3 товара/)).toBeTruthy()
+    // The page still shows the quantity the customer had selected.
+    expect(screen.getByLabelText(/Количество: 1/)).toBeTruthy()
+  })
+
+  it('closing leaves the product page in place and repeats no purchase', async () => {
+    signedIn()
+    const purchases = withPurchase(() => response(serverOrder(42, 1, '18990.00')))
+    setup()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Купить сейчас' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Закрыть' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The same product page is still rendered and no second order was requested.
+    expect(screen.getByRole('heading', { name: 'AMD Ryzen 5 7600' })).toBeTruthy()
+    expect(purchases).toHaveLength(1)
+  })
+
+  it('never opens the confirmation for a rejected purchase', async () => {
+    signedIn()
+    withPurchase(() => response({ detail: 'boom' }, 500))
+    setup()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Купить сейчас' }))
+
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('sends one request for two clicks in the same tick', async () => {
+    signedIn()
+    const purchases = withPurchase(() => response(serverOrder(42, 1, '18990.00')))
+    setup()
+
+    const button = await screen.findByRole('button', { name: 'Купить сейчас' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+    expect(purchases).toHaveLength(1)
+  })
+
+  it('dismisses the confirmed purchase when the session changes', async () => {
+    signedIn()
+    withPurchase(() => response(serverOrder(42, 1, '18990.00')))
+    setup()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Купить сейчас' }))
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+
+    act(() => useAccountStore.setState({ accounts: {}, activeAccountId: null }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText(/#000042/)).toBeNull()
+  })
+})

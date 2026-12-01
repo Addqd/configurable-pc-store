@@ -8,6 +8,7 @@ import {
   getGetCartApiV1CartGetQueryKey, getGetOrdersApiV1CartOrdersGetQueryKey,
   useGetCartApiV1CartGet,
 } from './generated/client'
+import type { CartOut } from './generated/model'
 
 /** Cart item kind as it is known at submission time, not after the refetch. */
 export type CartItemKind = 'product' | 'build'
@@ -88,6 +89,13 @@ export function useServerCart() {
     },
   })
   const checkout = useMutation({ mutationFn: () => checkoutApiV1CartCheckoutPost(), onSuccess: async () => {
+    // The server emptied the cart as part of this checkout, so the confirmed empty
+    // state is written into the cache before the refresh. A refresh that then fails
+    // keeps that state: the purchased contents can neither reappear nor be bought a
+    // second time, and the confirmation is not affected by the refetch result.
+    client.setQueryData<CartOut>(getGetCartApiV1CartGetQueryKey(), previous => previous
+      ? { ...previous, items: [], subtotal: '0.00', item_count: 0 }
+      : previous)
     await Promise.all([save(), client.invalidateQueries({ queryKey: getGetOrdersApiV1CartOrdersGetQueryKey() })])
   } })
   const addProduct = (productId: number, quantity = 1) => {

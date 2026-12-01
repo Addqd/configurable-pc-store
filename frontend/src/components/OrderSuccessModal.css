@@ -1,0 +1,49 @@
+/*
+ * Surface, tones and typography of the purchase confirmation.
+ *
+ * The two approved references use different card tones: the light theme keeps the
+ * white surface, the dark theme the approved card tone (#14171D,
+ * `--color-surface-3`). Tailwind `dark:` utilities follow `prefers-color-scheme`
+ * rather than the app's `.dark` class, so the app-theme mapping is done here, the
+ * same way `DemoInfoModal.css` and `components/error/ErrorPage.css` do it.
+ *
+ * Typography follows the same rule as the approved favorites and reviews pages:
+ * Tektur is the display face of the heading only, and every ordinary interface
+ * string of the dialog is the storefront's Inter. Both faces are loaded locally by
+ * the component, so the global font stack is untouched.
+ */
+.pc-order-success-modal {
+  /* Success green and body tone of the light reference. */
+  --pc-order-success-accent: var(--color-success);
+  --pc-order-success-text: var(--color-text-primary);
+  font-family: 'Inter Variable', var(--font-sans);
+  background-color: var(--color-surface);
+}
+
+.dark .pc-order-success-modal {
+  /* The dark reference shows the same success green one step lighter against the
+     obsidian surface, and its body text as the secondary tone. Mixing the existing
+     success token towards white reaches that shade without adding a second
+     hardcoded colour to the palette. */
+  --pc-order-success-accent: color-mix(in srgb, var(--color-success) 82%, #ffffff);
+  --pc-order-success-text: var(--color-text-secondary);
+  background-color: var(--color-surface-3);
+}
+
+.pc-order-success-modal__icon {
+  color: var(--pc-order-success-accent);
+}
+
+.pc-order-success-modal__title {
+  font-family: 'Tektur Variable', var(--font-sans);
+  font-weight: 700;
+  font-size: 27px;
+  line-height: 1.2;
+  color: var(--pc-order-success-accent);
+}
+
+.pc-order-success-modal__text {
+  font-size: 16px;
+  line-height: 25px;
+  color: var(--pc-order-success-text);
+}

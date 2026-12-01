@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { createTestQueryClient, render } from '../test-utils'
 import { useAccountStore } from '../stores/accountStore'
@@ -36,7 +36,8 @@ describe('server cart', () => {
     await screen.findByText('Server item')
     fireEvent.click(screen.getByRole('button', { name: 'Купить' }))
     expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(screen.queryByText(/Спасибо за заказ/i)).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText(/Спасибо/)).toBeNull()
   })
 })
 
@@ -94,7 +95,7 @@ describe('fullscreen cart errors', () => {
     expect(screen.queryByText('Приносим извинения')).toBeNull()
   })
 
-  it('keeps a checkout success state and does not repeat the order after a failed refresh', async () => {
+  it('keeps the confirmation and blocks a second purchase when the cart refresh fails', async () => {
     let checkouts = 0
     let cartReads = 0
     const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
@@ -115,8 +116,13 @@ describe('fullscreen cart errors', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Купить' }))
 
-    expect(await screen.findByRole('heading', { name: 'Спасибо!' })).toBeTruthy()
+    // The confirmation belongs to the confirmed order, not to the refresh.
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/#000005/)).toBeTruthy()
     expect(screen.queryByText('Приносим извинения')).toBeNull()
+    // The purchased contents are gone, so they cannot be bought a second time.
+    expect(screen.queryByText('Server item')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Купить' })).toBeNull()
     expect(checkouts).toBe(1)
   })
 })
@@ -162,5 +168,91 @@ describe('saved build in the cart', () => {
 
     expect(await screen.findByText('Сборка ПК')).toBeTruthy()
     expect(screen.queryByText('Gaming PC 2026')).toBeNull()
+  })
+})
+
+describe('cart checkout confirmation', () => {
+  const line = (quantity = 1) => ({ id: 8, kind: 'product', product_id: 4, product: { id: 4, name: 'Server item', cover_image_url: '/p.jpg' }, quantity, unit_price: '120.00', line_total: String(120 * quantity), created_at: date, updated_at: date })
+  const filled = (quantity = 1) => ({ id: 1, items: [line(quantity)], subtotal: String(120 * quantity), item_count: quantity, created_at: date, updated_at: date })
+  const emptyCart = { id: 1, items: [], subtotal: '0.00', item_count: 0, created_at: date, updated_at: date }
+  /** Minimum order payload the generated client accepts as a confirmed checkout. */
+  const order = (id: number, itemCount: number, total: string) => ({
+    order: { id, user_id: 7, status: 'completed_demo', total_amount: total, item_count: itemCount, items: [], created_at: date },
+  })
+  /**
+   * Cart page whose checkout answer and post-checkout cart are owned by the test.
+   * Returns the number of checkout requests the page actually sent.
+   */
+  const withCheckout = (answer: () => Response, cartAfter: () => Response) => {
+    let checkouts = 0
+    let cartReads = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/checkout') && init.method === 'POST') { checkouts += 1; return answer() }
+      if (url === '/api/v1/cart') { cartReads += 1; return cartReads > 1 ? cartAfter() : json(filled()) }
+      return json([])
+    }))
+    return () => checkouts
+  }
+
+  it('confirms the order and leaves the ordinary empty cart underneath', async () => {
+    const checkouts = withCheckout(() => json(order(5, 2, '240.00')), () => json(emptyCart))
+    render(<MemoryRouter><CartPage /></MemoryRouter>)
+    await screen.findByText('Server item')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Купить' }))
+    const dialog = await screen.findByRole('dialog')
+
+    expect(within(dialog).getByText('Спасибо!')).toBeTruthy()
+    expect(within(dialog).getByText(/#000005/)).toBeTruthy()
+    expect(within(dialog).getByText(/на 2 товара/)).toBeTruthy()
+    expect(within(dialog).getByText(/240/)).toBeTruthy()
+    // The page behind the dialog is the normal empty cart, not a success block.
+    expect(await screen.findByRole('heading', { name: 'Корзина пуста' })).toBeTruthy()
+    expect(screen.queryByText('Server item')).toBeNull()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Закрыть' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Closing keeps the customer on the cart page and repeats nothing.
+    expect(screen.getByRole('heading', { name: 'Корзина пуста' })).toBeTruthy()
+    expect(checkouts()).toBe(1)
+  })
+
+  it('sends one checkout request for two clicks in the same tick', async () => {
+    const checkouts = withCheckout(() => json(order(5, 1, '120.00')), () => json(emptyCart))
+    render(<MemoryRouter><CartPage /></MemoryRouter>)
+    await screen.findByText('Server item')
+
+    const button = screen.getByRole('button', { name: 'Купить' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+    expect(checkouts()).toBe(1)
+  })
+
+  it('counts a configured build by the quantity the server confirmed', async () => {
+    const buildLine = {
+      id: 12, kind: 'custom_build', product_id: null, saved_build_id: 42, product: null, quantity: 2,
+      unit_price: '18990.00', line_total: '37980.00', created_at: date, updated_at: date,
+      build_snapshot: { total_price: '18990.00', components: [{ slot: 'cpu', product_id: 4, product_name: 'AMD Ryzen 5 7600', price: '18990.00' }] },
+    }
+    const cartWithBuild = { id: 1, items: [buildLine], subtotal: '37980.00', item_count: 2, created_at: date, updated_at: date }
+    let checkouts = 0
+    let cartReads = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/checkout') && init.method === 'POST') { checkouts += 1; return json(order(6, 2, '37980.00')) }
+      if (url === '/api/v1/cart') { cartReads += 1; return json(cartReads > 1 ? emptyCart : cartWithBuild) }
+      return json([])
+    }))
+    render(<MemoryRouter><CartPage /></MemoryRouter>)
+    await screen.findByText('AMD Ryzen 5 7600')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Купить' }))
+    const dialog = await screen.findByRole('dialog')
+
+    // One build with quantity 2 is two purchased units, never its components.
+    expect(within(dialog).getByText(/#000006/)).toBeTruthy()
+    expect(within(dialog).getByText(/на 2 товара/)).toBeTruthy()
+    expect(checkouts).toBe(1)
   })
 })
