@@ -7,22 +7,27 @@ import i18n from '../i18n'
 
 vi.mock('react-icons/fi', () => ({ FiX: () => <div data-testid="fi-x" /> }))
 
-const BODY_1 =
-  'Этот сайт является демонстрационным проектом, созданным для портфолио разработчика. Он предназначен для демонстрации навыков веб-разработки, работы с frontend и backend, разворачивания приложения на VPS, а также проектирования красивых интерфейсов (UI/UX).'
-const BODY_2 =
-  'Представленные товары, цены и прочий реалистичный функционал, в том числе демо-оплата - используются исключительно в демонстрационных целях. Сайт не осуществляет реальную продажу товаров, не получает никакой прибыли (по факту, только убытки за счет расходов на аренду серверов) и не несет цели ввести кого либо в заблуждение.'
-
+const PARAGRAPH_KEYS = ['p1', 'p2', 'p4', 'p5'] as const
 const dialog = () => screen.queryByRole('dialog')
-const closeControl = () => screen.getByRole('button', { name: 'Закрыть' })
-const confirmControl = () => screen.getByRole('button', { name: 'Понятно' })
+const closeControl = () => screen.getByRole('button', { name: i18n.t('demo_info.close') })
+const confirmControl = () => screen.getByRole('button', { name: i18n.t('demo_info.confirm') })
+const heading = () => dialog()?.querySelector('h2')
 
-/** Controlled host: the modal is driven by a `titleKey` exactly like the footer. */
-function ModalHost({ initialKey = 'footer.privacy' }: { initialKey?: string }) {
-  const [titleKey, setTitleKey] = useState<string | null>(initialKey)
+/** The six paragraph texts in render order, taken from the dialog's scroll body. */
+const paragraphTexts = () =>
+  [...(dialog()?.querySelectorAll('.pc-demo-modal__body p') ?? [])].map((node) => node.textContent)
+
+/** The two emphasised passages, exactly as the dialog renders them. */
+const strongTexts = () =>
+  [...(dialog()?.querySelectorAll('.pc-demo-modal__body strong') ?? [])].map((node) => node.textContent)
+
+/** Controlled host: the modal is driven by an open flag, exactly like the footer. */
+function ModalHost({ initiallyOpen = true }: { initiallyOpen?: boolean }) {
+  const [open, setOpen] = useState(initiallyOpen)
   return (
     <>
-      <button type="button" onClick={() => setTitleKey('footer.privacy')}>открыть снова</button>
-      <DemoInfoModal titleKey={titleKey} onClose={() => setTitleKey(null)} />
+      <button type="button" onClick={() => setOpen(true)}>открыть снова</button>
+      <DemoInfoModal open={open} onClose={() => setOpen(false)} />
     </>
   )
 }
@@ -40,41 +45,66 @@ describe('DemoInfoModal', () => {
     await act(async () => { await i18n.changeLanguage('ru') })
   })
 
-  it('renders nothing while no entry is selected', () => {
-    render(<DemoInfoModal titleKey={null} onClose={() => {}} />)
+  it('renders nothing while it is closed', () => {
+    render(<DemoInfoModal open={false} onClose={() => {}} />)
     expect(dialog()).toBeNull()
   })
 
-  it('uses the selected footer key as the only dynamic part', () => {
-    const { unmount } = render(<DemoInfoModal titleKey="footer.privacy" onClose={() => {}} />)
-    expect(dialog()?.querySelector('h2')?.textContent).toBe('Политика конфиденциальности')
-    expect(screen.getByText(BODY_1)).toBeTruthy()
-    expect(screen.getByText(BODY_2)).toBeTruthy()
-    unmount()
+  it('uses the fixed heading instead of any clicked entry', () => {
+    render(<DemoInfoModal open onClose={() => {}} />)
+    expect(heading()?.textContent).toBe('О демонстрационном проекте')
+  })
 
-    render(<DemoInfoModal titleKey="footer.telegram" onClose={() => {}} />)
-    expect(dialog()?.querySelector('h2')?.textContent).toBe('Telegram')
-    expect(screen.getByText(BODY_1)).toBeTruthy()
-    expect(screen.getByText(BODY_2)).toBeTruthy()
+  it('renders the six approved paragraphs in order', () => {
+    render(<DemoInfoModal open onClose={() => {}} />)
+    const expected = [
+      i18n.t('demo_info.p1'),
+      i18n.t('demo_info.p2'),
+      `${i18n.t('demo_info.p3_bold')} ${i18n.t('demo_info.p3_rest')}`,
+      i18n.t('demo_info.p4'),
+      i18n.t('demo_info.p5'),
+      `${i18n.t('demo_info.p6_bold')}${i18n.t('demo_info.p6_rest')}`,
+    ]
+    expect(paragraphTexts()).toEqual(expected)
+    // Every plain paragraph is a single text node, so the copy is not split up.
+    for (const key of PARAGRAPH_KEYS) expect(screen.getByText(i18n.t(`demo_info.${key}`))).toBeTruthy()
+  })
+
+  it('marks exactly the two approved passages as emphasis, without injecting HTML', () => {
+    render(<DemoInfoModal open onClose={() => {}} />)
+    expect(strongTexts()).toEqual([
+      'Проект не ведёт коммерческую деятельность, не приносит дохода и не получает прибыли.',
+      'Проект полностью независим',
+    ])
+    expect(dialog()?.querySelectorAll('strong')).toHaveLength(2)
   })
 
   it('exposes the accessible dialog contract', () => {
-    render(<DemoInfoModal titleKey="footer.offer" onClose={() => {}} />)
+    render(<DemoInfoModal open onClose={() => {}} />)
     const element = screen.getByRole('dialog')
-    const heading = element.querySelector('h2')
     expect(element.getAttribute('aria-modal')).toBe('true')
-    expect(heading?.id).toBeTruthy()
-    expect(element.getAttribute('aria-labelledby')).toBe(heading?.id)
-    expect(heading?.textContent).toBe('Публичная оферта')
+    expect(element.getAttribute('aria-labelledby')).toBe(heading()?.id)
     expect(closeControl()).toBeTruthy()
     expect(confirmControl()).toBeTruthy()
+  })
+
+  it('keeps the body as the only scroll region and the controls outside it', () => {
+    render(<DemoInfoModal open onClose={() => {}} />)
+    const body = dialog()?.querySelector('.pc-demo-modal__body') as HTMLElement
+    expect(body.className).toContain('overflow-y-auto')
+    expect(body.className).toContain('overscroll-contain')
+    expect(body.className).toContain('[scrollbar-gutter:stable]')
+    // The heading and both controls live outside the scrolling text.
+    expect(body.contains(heading() as HTMLElement)).toBe(false)
+    expect(body.contains(closeControl())).toBe(false)
+    expect(body.contains(confirmControl())).toBe(false)
   })
 
   it('moves the focus into the dialog on open and back on unmount', () => {
     const trigger = document.createElement('button')
     document.body.append(trigger)
     trigger.focus()
-    const { unmount } = render(<DemoInfoModal titleKey="footer.faq" onClose={() => {}} />)
+    const { unmount } = render(<DemoInfoModal open onClose={() => {}} />)
     expect(document.activeElement).toBe(screen.getByRole('dialog'))
     unmount()
     expect(document.activeElement).toBe(trigger)
@@ -84,7 +114,7 @@ describe('DemoInfoModal', () => {
   it('moves and restores the focus with preventScroll', () => {
     const focus = vi.spyOn(HTMLElement.prototype, 'focus')
     try {
-      const { unmount } = render(<DemoInfoModal titleKey="footer.faq" onClose={() => {}} />)
+      const { unmount } = render(<DemoInfoModal open onClose={() => {}} />)
       expect(focus).toHaveBeenCalledWith({ preventScroll: true })
       unmount()
       // The dialog itself and the element that opened it both opt out of scrolling.
@@ -97,7 +127,7 @@ describe('DemoInfoModal', () => {
 
   it('locks the scroll while mounted and restores the previous value', () => {
     document.body.style.overflow = 'scroll'
-    const { unmount } = render(<DemoInfoModal titleKey="footer.email" onClose={() => {}} />)
+    const { unmount } = render(<DemoInfoModal open onClose={() => {}} />)
     expect(document.body.style.overflow).toBe('hidden')
     unmount()
     expect(document.body.style.overflow).toBe('scroll')
@@ -115,7 +145,7 @@ describe('DemoInfoModal', () => {
       // A viewport that keeps its full width (overlay scrollbars): reserving a
       // gutter would itself widen the page, so nothing is touched.
       stubClientWidth(window.innerWidth)
-      const overlay = render(<DemoInfoModal titleKey="footer.email" onClose={() => {}} />)
+      const overlay = render(<DemoInfoModal open onClose={() => {}} />)
       expect(document.body.style.overflow).toBe('hidden')
       expect(document.documentElement.style.scrollbarGutter).toBe('')
       overlay.unmount()
@@ -123,7 +153,7 @@ describe('DemoInfoModal', () => {
 
       // A classic 15px scrollbar: the gutter keeps the width it occupied.
       stubClientWidth(window.innerWidth - 15)
-      const classic = render(<DemoInfoModal titleKey="footer.email" onClose={() => {}} />)
+      const classic = render(<DemoInfoModal open onClose={() => {}} />)
       expect(document.body.style.overflow).toBe('hidden')
       expect(document.documentElement.style.scrollbarGutter).toBe('stable')
       classic.unmount()
@@ -137,7 +167,7 @@ describe('DemoInfoModal', () => {
 
   it('reports Escape and removes its document listener on unmount', () => {
     const onClose = vi.fn()
-    const { unmount } = render(<DemoInfoModal titleKey="footer.phone" onClose={onClose} />)
+    const { unmount } = render(<DemoInfoModal open onClose={onClose} />)
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
     unmount()
@@ -147,10 +177,10 @@ describe('DemoInfoModal', () => {
 
   it('closes on a backdrop press only', () => {
     const onClose = vi.fn()
-    render(<DemoInfoModal titleKey="footer.warranty" onClose={onClose} />)
+    render(<DemoInfoModal open onClose={onClose} />)
     const element = screen.getByRole('dialog')
     fireEvent.mouseDown(element)
-    fireEvent.mouseDown(screen.getByText(BODY_2))
+    fireEvent.mouseDown(screen.getByText(i18n.t('demo_info.p2')))
     expect(onClose).not.toHaveBeenCalled()
     fireEvent.mouseDown(element.parentElement as HTMLElement)
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -159,20 +189,34 @@ describe('DemoInfoModal', () => {
   it('closes from the close icon and from the confirmation button', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    const { unmount } = render(<DemoInfoModal titleKey="footer.terms" onClose={onClose} />)
+    const { unmount } = render(<DemoInfoModal open onClose={onClose} />)
     await user.click(closeControl())
     expect(onClose).toHaveBeenCalledTimes(1)
     unmount()
 
-    render(<DemoInfoModal titleKey="footer.terms" onClose={onClose} />)
+    render(<DemoInfoModal open onClose={onClose} />)
     await user.click(confirmControl())
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
-  it('localises the confirmation and close controls', async () => {
+  it('localises the whole copy, both emphases and the controls', async () => {
     await act(async () => { await i18n.changeLanguage('en') })
-    render(<DemoInfoModal titleKey="footer.delivery" onClose={() => {}} />)
-    expect(dialog()?.querySelector('h2')?.textContent).toBe('Delivery and payment')
+    render(<DemoInfoModal open onClose={() => {}} />)
+
+    expect(heading()?.textContent).toBe('About the Demonstration Project')
+    expect(paragraphTexts()).toEqual([
+      i18n.t('demo_info.p1'),
+      i18n.t('demo_info.p2'),
+      `${i18n.t('demo_info.p3_bold')} ${i18n.t('demo_info.p3_rest')}`,
+      i18n.t('demo_info.p4'),
+      i18n.t('demo_info.p5'),
+      `${i18n.t('demo_info.p6_bold')}${i18n.t('demo_info.p6_rest')}`,
+    ])
+    expect(paragraphTexts()).toHaveLength(6)
+    expect(strongTexts()).toEqual([
+      'The project does not conduct commercial activity, generate income or make a profit.',
+      'The project is fully independent',
+    ])
     expect(screen.getByRole('button', { name: 'Understood' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
   })
@@ -221,7 +265,7 @@ describe('DemoInfoModal exit lifecycle', () => {
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(document.body.style.overflow).toBe('hidden')
 
-    await waitFor(() => expect(dialog()?.querySelector('h2')?.textContent).toBe('Политика конфиденциальности'))
+    await waitFor(() => expect(heading()?.textContent).toBe('О демонстрационном проекте'))
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
     fireEvent.keyDown(document, { key: 'Escape' })

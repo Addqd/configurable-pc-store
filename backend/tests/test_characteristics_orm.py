@@ -25,8 +25,10 @@ from sqlalchemy import (
     UniqueConstraint,
     inspect,
 )
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import SAWarning
 from sqlalchemy.orm import configure_mappers
+from sqlalchemy.schema import CreateIndex
 
 from app.db.base import Base
 from app.models import (
@@ -38,6 +40,10 @@ from app.models import (
 )
 
 TABLES = ("characteristics", "characteristic_options", "product_characteristics")
+
+# Exact name of the case/edge-whitespace unique index applied to the live database by
+# migration f4a2b7c9d601. The ORM metadata must declare this same index.
+NAME_VALUE_CI_INDEX = "uq_characteristic_options_name_value_ci"
 
 
 def _table(name: str):
@@ -336,6 +342,39 @@ def test_option_referenced_key_supports_the_composite_foreign_key() -> None:
     ]
 
 
+def test_case_insensitive_dictionary_index_matches_the_applied_migration() -> None:
+    """The metadata mirrors the expression index the database already enforces.
+
+    Migration f4a2b7c9d601 created `uq_characteristic_options_name_value_ci` on
+    `(characteristic_name_id, lower(btrim(value)))`. The ORM must declare exactly that
+    index - same name, same expression, unique - so the models describe the live
+    schema without adding a column for it.
+    """
+    table = _table("characteristic_options")
+    index = next(
+        (entry for entry in table.indexes if entry.name == NAME_VALUE_CI_INDEX), None
+    )
+    assert index is not None, f"index {NAME_VALUE_CI_INDEX!r} is not declared"
+    assert index.unique is True
+
+    ddl = str(CreateIndex(index).compile(dialect=postgresql.dialect()))
+    assert ddl == (
+        "CREATE UNIQUE INDEX uq_characteristic_options_name_value_ci "
+        "ON characteristic_options (characteristic_name_id, lower(btrim(value)))"
+    )
+
+    # No SQLAlchemy field was invented: the index covers the two existing columns.
+    assert [column.name for column in table.columns] == [
+        "id",
+        "characteristic_name_id",
+        "value",
+    ]
+    # The case-sensitive unique constraint and the composite-FK key stay in place.
+    _unique(table, "uq_characteristic_options_name_value")
+    _unique(table, "uq_characteristic_options_name_id")
+    assert NAME_VALUE_CI_INDEX not in _unique_names(table)
+
+
 def test_characteristics_unique_and_check_constraints() -> None:
     table = _table("characteristics")
     assert _unique_names(table) == {"uq_characteristics_category_code"}
@@ -407,10 +446,12 @@ def test_product_characteristics_lookup_indexes_are_not_redundant() -> None:
     assert product_indexes == []
 
 
-def test_characteristic_options_has_no_extra_indexes() -> None:
-    # Both lookup paths are already served by the two unique constraints.
+def test_characteristic_options_declare_only_the_case_insensitive_index() -> None:
+    # Both lookup paths are already served by the two unique constraints. The single
+    # declared Index is the case/edge-whitespace uniqueness rule the live database
+    # enforces (migration f4a2b7c9d601); nothing else is added.
     table = _table("characteristic_options")
-    assert {index.name for index in table.indexes} == set()
+    assert {index.name for index in table.indexes} == {NAME_VALUE_CI_INDEX}
 
 
 # ── Foreign keys ─────────────────────────────────────────────────────────────

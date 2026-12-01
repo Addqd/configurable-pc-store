@@ -31,11 +31,12 @@ window.matchMedia = ((query: string) => {
 }) as typeof window.matchMedia
 
 const dialog = () => screen.queryByRole('dialog')
+const heading = () => dialog()?.querySelector('h2')
 
-/** Controlled host so `onClose` really clears the selected entry, like the footer. */
+/** Controlled host so `onClose` really closes the modal, like the footer. */
 function ModalHost() {
-  const [titleKey, setTitleKey] = useState<string | null>('footer.terms')
-  return <DemoInfoModal titleKey={titleKey} onClose={() => setTitleKey(null)} />
+  const [open, setOpen] = useState(true)
+  return <DemoInfoModal open={open} onClose={() => setOpen(false)} />
 }
 
 const nextFrames = (count: number) =>
@@ -59,26 +60,28 @@ describe('DemoInfoModal with prefers-reduced-motion', () => {
   })
 
   it('reads the reduced-motion preference through Motion', () => {
-    render(<DemoInfoModal titleKey="footer.privacy" onClose={() => {}} />)
+    render(<DemoInfoModal open onClose={() => {}} />)
     expect(queries.some((query) => query.includes('prefers-reduced-motion'))).toBe(true)
   })
 
   it('shows the dialog without any vertical travel', async () => {
-    render(<DemoInfoModal titleKey="footer.privacy" onClose={() => {}} />)
+    render(<DemoInfoModal open onClose={() => {}} />)
     const panel = screen.getByRole('dialog') as HTMLElement
     expect(panel.style.transform).not.toContain('translateY')
     await waitFor(() => expect(panel.style.opacity).toBe('1'))
     expect(panel.style.transform === '' || panel.style.transform === 'none').toBe(true)
   })
 
-  it('keeps the full dialog contract: focus, scroll lock and dynamic title', () => {
+  it('keeps the full dialog contract: focus, scroll lock, fixed heading and the six paragraphs', () => {
     const trigger = document.createElement('button')
     document.body.append(trigger)
     trigger.focus()
 
-    const { unmount } = render(<DemoInfoModal titleKey="footer.offer" onClose={() => {}} />)
+    const { unmount } = render(<DemoInfoModal open onClose={() => {}} />)
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
-    expect(screen.getByRole('dialog').querySelector('h2')?.textContent).toBe('Публичная оферта')
+    expect(heading()?.textContent).toBe('О демонстрационном проекте')
+    expect(dialog()?.querySelectorAll('.pc-demo-modal__body p')).toHaveLength(6)
+    expect(dialog()?.querySelectorAll('.pc-demo-modal__body strong')).toHaveLength(2)
     expect(document.body.style.overflow).toBe('hidden')
 
     unmount()
@@ -107,7 +110,7 @@ describe('DemoInfoModal with prefers-reduced-motion', () => {
 
   it('still closes with Escape', async () => {
     const onClose = vi.fn()
-    render(<DemoInfoModal titleKey="footer.faq" onClose={onClose} />)
+    render(<DemoInfoModal open onClose={onClose} />)
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })

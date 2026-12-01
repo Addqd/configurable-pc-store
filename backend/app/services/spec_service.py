@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -853,31 +853,55 @@ def validate_values(
 def ensure_option(db: Session, characteristic_id: int, value: str) -> int:
     """Return the dictionary id of `value`, inserting it once if it is new.
 
-    `ON CONFLICT DO NOTHING` makes two concurrent editors computing the same GPU
-    dimensions converge on one dictionary row: the loser of the race re-reads the
-    row the winner inserted instead of failing or duplicating it. The caller owns
-    the transaction, so a failed product write removes a newly created value too.
+    Two uniqueness rules guard this dictionary: the case-sensitive unique constraint
+    `(characteristic_name_id, value)` and the PostgreSQL expression index
+    `(characteristic_name_id, lower(btrim(value)))` created by migration f4a2b7c9d601.
+
+    The existing value is therefore resolved with the same normalisation the index
+    uses, so `am4`, `AM4` and ` AM4 ` all return the one canonical option instead of
+    attempting a duplicate insert. A genuinely new value is inserted with an
+    `ON CONFLICT` target that names the expression index: it covers the exact-string
+    constraint as well (equal values normalise equally), so the loser of a concurrent
+    insert race re-reads the winner's row instead of raising a unique violation or
+    duplicating it. The caller owns the transaction, so a failed product write removes
+    a newly created value too.
     """
+    normalised_value = func.lower(func.btrim(value))
+
+    def existing_id() -> int | None:
+        return db.scalar(
+            select(CharacteristicOption.id).where(
+                CharacteristicOption.characteristic_name_id == characteristic_id,
+                func.lower(func.btrim(CharacteristicOption.value)) == normalised_value,
+            )
+        )
+
+    # Fast path: an equivalent option (same value ignoring case and outer whitespace)
+    # already exists. Nothing is written and no unrelated failure can be hidden.
+    existing = existing_id()
+    if existing is not None:
+        return int(existing)
+
     statement = (
         pg_insert(CharacteristicOption)
         .values(characteristic_name_id=characteristic_id, value=value)
         .on_conflict_do_nothing(
-            index_elements=["characteristic_name_id", "value"],
+            index_elements=[
+                CharacteristicOption.characteristic_name_id,
+                func.lower(func.btrim(CharacteristicOption.value)),
+            ],
         )
         .returning(CharacteristicOption.id)
     )
     inserted = db.execute(statement).scalar_one_or_none()
     if inserted is not None:
         return int(inserted)
-    existing = db.scalar(
-        select(CharacteristicOption.id).where(
-            CharacteristicOption.characteristic_name_id == characteristic_id,
-            CharacteristicOption.value == value,
-        )
-    )
-    if existing is None:  # pragma: no cover - defensive
+
+    # The insert lost a race: return the option the other writer stored.
+    canonical = existing_id()
+    if canonical is None:  # pragma: no cover - defensive
         raise InvalidInputError("The characteristic option could not be stored")
-    return int(existing)
+    return int(canonical)
 
 
 def replace_values(

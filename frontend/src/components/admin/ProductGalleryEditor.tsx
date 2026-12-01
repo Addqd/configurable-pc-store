@@ -28,6 +28,16 @@ interface ProductGalleryEditorProps {
 
 const MAX_IMAGES = 10
 
+/**
+ * Custom drag type marking a drag that started on a gallery tile.
+ *
+ * A tile shows a native `<img>`, so Chromium updates `dataTransfer.types` with
+ * `Files` while the visitor drags an existing image: the payload then looks exactly
+ * like an operating-system file drop. The marker identifies our own drags without
+ * guessing, so an internal move can never be mistaken for an import.
+ */
+const GALLERY_DRAG_TYPE = 'application/x-pc-gallery-item'
+
 /** 5×2 gallery with drag ordering; the first image is the cover. */
 export function ProductGalleryEditor({
   items,
@@ -43,6 +53,9 @@ export function ProductGalleryEditor({
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragIndex, setDragIndex] = useState<number | null>(null)
+  // Mirror of `dragIndex` for the drag handlers: they need the current value while
+  // the browser is dispatching dragover/drop events, not one render later.
+  const dragIndexRef = useRef<number | null>(null)
   const [overIndex, setOverIndex] = useState<number | null>(null)
   const [fileDragDepth, setFileDragDepth] = useState(0)
   const canAdd = items.length < max && !disabled
@@ -52,9 +65,34 @@ export function ProductGalleryEditor({
     if (canAdd) inputRef.current?.click()
   }
 
-  /** True when the drag carries operating-system files (e.g. from Explorer). */
+  /** True while a drag that started on a gallery tile is in flight. */
+  const isInternalDrag = (event: DragEvent<HTMLElement>) =>
+    dragIndexRef.current !== null ||
+    Array.from(event.dataTransfer?.types ?? []).includes(GALLERY_DRAG_TYPE)
+
+  /**
+   * True when the drag carries operating-system files (e.g. from Explorer).
+   * An internal move is never a file drop, even though the browser puts `Files` in
+   * the payload of a dragged `<img>`.
+   */
   const carriesFiles = (event: DragEvent<HTMLElement>) =>
-    Array.from(event.dataTransfer?.types ?? []).includes('Files')
+    !isInternalDrag(event) && Array.from(event.dataTransfer?.types ?? []).includes('Files')
+
+  const startDrag = (event: DragEvent<HTMLDivElement>, index: number) => {
+    // A disabled gallery performs no server-side mutation, so it starts no drag.
+    if (disabled) return
+    // The drag is a move, and the marker makes it recognizable in dragover/drop.
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData(GALLERY_DRAG_TYPE, String(index))
+    dragIndexRef.current = index
+    setDragIndex(index)
+  }
+
+  const endDrag = () => {
+    dragIndexRef.current = null
+    setDragIndex(null)
+    setOverIndex(null)
+  }
 
   const handleFileDragEnter = (event: DragEvent<HTMLDivElement>) => {
     if (!carriesFiles(event)) return
@@ -78,7 +116,6 @@ export function ProductGalleryEditor({
   const handleFileDrop = (event: DragEvent<HTMLDivElement>) => {
     if (!carriesFiles(event)) return
     event.preventDefault()
-    event.stopPropagation()
     setFileDragDepth(0)
     if (!canAdd) return
     const files = Array.from(event.dataTransfer?.files ?? [])
@@ -86,11 +123,21 @@ export function ProductGalleryEditor({
   }
 
   const handleDrop = (event: DragEvent<HTMLDivElement>, index: number) => {
+    // External files belong to the parent gallery upload handler: this handler must
+    // not cancel them, or the file dropped on an occupied tile would be lost.
+    if (!isInternalDrag(event)) return
+
     event.preventDefault()
-    if (dragIndex === null || dragIndex === index) return
-    onReorder(dragIndex, index)
-    setDragIndex(null)
-    setOverIndex(null)
+    // An internal move is handled here only: the outer file-drop zone must never see
+    // it, because a browser reports `Files` for a dragged image.
+    event.stopPropagation()
+
+    const from = dragIndexRef.current
+    if (!disabled && from !== null && from !== index) {
+      onReorder(from, index)
+    }
+
+    endDrag()
   }
 
   const moveWithKeyboard = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -132,17 +179,24 @@ export function ProductGalleryEditor({
                 key={item.key}
                 data-gallery-index={index}
                 draggable={!disabled}
-                onDragStart={() => setDragIndex(index)}
-                onDragOver={(event) => { event.preventDefault(); setOverIndex(index) }}
+                onDragStart={(event) => startDrag(event, index)}
+                onDragOver={(event) => {
+                  if (!isInternalDrag(event)) return
+                  event.preventDefault()
+                  setOverIndex(index)
+                }}
                 onDragLeave={() => setOverIndex((current) => (current === index ? null : current))}
                 onDrop={(event) => handleDrop(event, index)}
-                onDragEnd={() => { setDragIndex(null); setOverIndex(null) }}
+                onDragEnd={endDrag}
                 className={`${galleryTile} bg-surface-3 ${
                   index === 0 ? 'border-primary' : 'border-border'
                 } ${overIndex === index && dragIndex !== null && dragIndex !== index ? 'ring-2 ring-primary/50' : ''}`}
               >
                 {source ? (
-                  <img src={source} alt={item.altText ?? ''} className="h-full w-full object-cover" />
+                  // The image must not start its own native drag: that is what put a
+                  // `Files` payload into an internal move. The tile stays draggable, so
+                  // a press anywhere on it still moves the item.
+                  <img src={source} alt={item.altText ?? ''} draggable={false} className="h-full w-full object-cover" />
                 ) : (
                   <span className="flex h-full w-full items-center justify-center text-text-muted">
                     <FiImage className="h-6 w-6" aria-hidden="true" />

@@ -143,6 +143,18 @@ class CharacteristicOption(Base):
             "value",
             name="uq_characteristic_options_name_value",
         ),
+        # The live database additionally rejects case and edge-whitespace variants
+        # through PostgreSQL expression index `uq_characteristic_options_name_value_ci`
+        # on (characteristic_name_id, lower(btrim(value))), created by migration
+        # f4a2b7c9d601. Declared here so the metadata describes the schema the
+        # application actually runs against; the name and the expression must stay
+        # identical to the migration. No column is added for it.
+        Index(
+            "uq_characteristic_options_name_value_ci",
+            "characteristic_name_id",
+            text("lower(btrim(value))"),
+            unique=True,
+        ),
         # Redundant for uniqueness, required as the referenced key of the
         # composite foreign key in product_characteristics, which is what makes
         # a cross-characteristic option impossible.

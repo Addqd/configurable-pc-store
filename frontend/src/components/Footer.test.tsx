@@ -61,24 +61,47 @@ const DOCUMENT_LABELS = {
 
 const APPROVED_BODY = {
   ru: {
-    body_1:
-      'Этот сайт является демонстрационным проектом, созданным для портфолио разработчика. Он предназначен для демонстрации навыков веб-разработки, работы с frontend и backend, разворачивания приложения на VPS, а также проектирования красивых интерфейсов (UI/UX).',
-    body_2:
-      'Представленные товары, цены и прочий реалистичный функционал, в том числе демо-оплата - используются исключительно в демонстрационных целях. Сайт не осуществляет реальную продажу товаров, не получает никакой прибыли (по факту, только убытки за счет расходов на аренду серверов) и не несет цели ввести кого либо в заблуждение.',
+    title: 'О демонстрационном проекте',
+    p1: 'Данный сайт является демонстрационным проектом, созданным исключительно для портфолио разработчика. Его назначение — демонстрация навыков веб-разработки, проектирования интерфейсов (UI/UX), реализации frontend и backend, а также развёртывания и сопровождения веб-приложений.',
+    p2: 'Все представленные товары, цены, сведения о наличии, оформление заказов и имитация оплаты используются исключительно в демонстрационных целях. Проект не является действующим интернет-магазином, не осуществляет реальную продажу, поставку или распространение товаров и не принимает реальные платежи.',
+    p3_bold: 'Проект не ведёт коммерческую деятельность, не приносит дохода и не получает прибыли.',
+    p3_rest:
+      'Разработчик не извлекает финансовой выгоды из использования наименований, изображений или товарных знаков представленных брендов. Напротив, содержание проекта связано исключительно с расходами на разработку, размещение и обслуживание серверной инфраструктуры.',
+    p4: 'Изображения и описания товаров могут быть созданы или обработаны с использованием искусственного интеллекта. Они предназначены для визуальной демонстрации функциональности сайта и могут не соответствовать реальному внешнему виду, комплектации или характеристикам продукции.',
+    p5: 'Наименования производителей, моделей и товарные знаки используются исключительно в информационных и иллюстративных целях. Все права на соответствующие товарные знаки принадлежат их законным правообладателям. Разработчик не заявляет прав на продукцию представленных брендов, её производство, продажу или распространение.',
+    p6_bold: 'Проект полностью независим',
+    p6_rest:
+      ', не является официальным представителем, партнёром, дистрибьютором или продавцом указанных производителей и не имеет с ними официальной связи.',
     confirm: 'Понятно',
     close: 'Закрыть',
   },
   en: {
-    body_1:
-      "This website is a demonstration project created for a developer's portfolio. It is intended to showcase web development skills, frontend and backend development, deploying applications to a VPS, and designing beautiful user interfaces (UI/UX).",
-    body_2:
-      'The listed products, prices, and other realistic functionality, including demo payments, are provided solely for demonstration purposes. The website does not actually sell products, does not generate any profit (in fact, it only incurs expenses due to server rental costs), and is not intended to mislead anyone.',
+    title: 'About the Demonstration Project',
+    p1: "This website is a demonstration project created solely for the developer's portfolio. Its purpose is to demonstrate web development skills, interface design (UI/UX), frontend and backend implementation, as well as the deployment and maintenance of web applications.",
+    p2: 'All products, prices, availability information, order placement and payment simulation shown here are used solely for demonstration purposes. The project is not an operating online store, does not carry out real sales, delivery or distribution of goods, and does not accept real payments.',
+    p3_bold: 'The project does not conduct commercial activity, generate income or make a profit.',
+    p3_rest:
+      "The developer derives no financial benefit from the use of the names, images or trademarks of the brands presented. On the contrary, the project's running costs consist solely of development, hosting and maintenance of the server infrastructure.",
+    p4: "Product images and descriptions may be created or processed using artificial intelligence. They are intended for the visual demonstration of the website's functionality and may not correspond to the actual appearance, configuration or characteristics of the products.",
+    p5: 'Manufacturer names, model names and trademarks are used solely for informational and illustrative purposes. All rights to the respective trademarks belong to their lawful owners. The developer claims no rights to the products of the brands presented, their production, sale or distribution.',
+    p6_bold: 'The project is fully independent',
+    p6_rest:
+      ', is not an official representative, partner, distributor or seller of the listed manufacturers, and has no official connection with them.',
     confirm: 'Understood',
     close: 'Close',
   },
 }
 
+/** All six paragraphs of one locale, in render order. */
+const approvedParagraphs = (locale: 'ru' | 'en') => {
+  const copy = APPROVED_BODY[locale]
+  return [copy.p1, copy.p2, `${copy.p3_bold} ${copy.p3_rest}`, copy.p4, copy.p5, `${copy.p6_bold}${copy.p6_rest}`]
+}
+
 const currentDialog = () => screen.queryByRole('dialog')
+/** The six rendered paragraph texts of the open dialog, in order. */
+const dialogParagraphs = () =>
+  [...(currentDialog()?.querySelectorAll('.pc-demo-modal__body p') ?? [])].map((node) => node.textContent)
 
 function LocationProbe() {
   const location = useLocation()
@@ -145,7 +168,8 @@ describe('Footer component', () => {
       // Reachable by its accessible name (the social "Telegram" icon shares that name).
       expect(screen.getAllByRole('button', { name: label })).toContain(entry)
       await user.click(entry)
-      expect(currentDialog()?.querySelector('h2')?.textContent).toBe(label)
+      // The heading is fixed: the clicked entry no longer decides it.
+      expect(currentDialog()?.querySelector('h2')?.textContent).toBe(APPROVED_BODY.ru.title)
       await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
       await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
     }
@@ -337,11 +361,11 @@ describe('Footer demo information modal', () => {
     return { user, trigger }
   }
 
-  it('shows the two approved Russian paragraphs unchanged for every entry', async () => {
+  it('shows the six approved Russian paragraphs unchanged for every entry', async () => {
     for (const label of PLACEHOLDER_LABELS) {
       const { user } = await openFrom(label)
-      expect(screen.getByText(APPROVED_BODY.ru.body_1)).toBeTruthy()
-      expect(screen.getByText(APPROVED_BODY.ru.body_2)).toBeTruthy()
+      expect(currentDialog()?.querySelector('h2')?.textContent).toBe(APPROVED_BODY.ru.title)
+      expect(dialogParagraphs()).toEqual(approvedParagraphs('ru'))
       expect(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm })).toBeTruthy()
       await user.click(screen.getByRole('button', { name: APPROVED_BODY.ru.confirm }))
       cleanup()
@@ -356,22 +380,22 @@ describe('Footer demo information modal', () => {
     const parse = (source: string) => JSON.parse(source.replace(/^\uFEFF/, '')).demo_info
     const ruDemo = parse(ruSource.default)
     const enDemo = parse(enSource.default)
-    expect(ruDemo.body_1).toBe(APPROVED_BODY.ru.body_1)
-    expect(ruDemo.body_2).toBe(APPROVED_BODY.ru.body_2)
-    expect(ruDemo.confirm).toBe(APPROVED_BODY.ru.confirm)
-    expect(ruDemo.close).toBe(APPROVED_BODY.ru.close)
-    expect(enDemo.body_1).toBe(APPROVED_BODY.en.body_1)
-    expect(enDemo.body_2).toBe(APPROVED_BODY.en.body_2)
-    expect(enDemo.confirm).toBe(APPROVED_BODY.en.confirm)
-    expect(enDemo.close).toBe(APPROVED_BODY.en.close)
+    const copyKeys = ['title', 'p1', 'p2', 'p3_bold', 'p3_rest', 'p4', 'p5', 'p6_bold', 'p6_rest', 'confirm', 'close'] as const
+    for (const key of copyKeys) {
+      expect(ruDemo[key]).toBe(APPROVED_BODY.ru[key])
+      expect(enDemo[key]).toBe(APPROVED_BODY.en[key])
+    }
+    // The previous two-paragraph copy is gone, so no stale key survives.
+    expect(ruDemo.body_1).toBeUndefined()
+    expect(enDemo.body_2).toBeUndefined()
   })
 
-  it('is a modal dialog labelled by the dynamic heading', async () => {
+  it('is a modal dialog labelled by the fixed heading', async () => {
     await openFrom('Публичная оферта')
     const dialog = screen.getByRole('dialog')
     expect(dialog.getAttribute('aria-modal')).toBe('true')
     const heading = dialog.querySelector('h2')
-    expect(heading?.textContent).toBe('Публичная оферта')
+    expect(heading?.textContent).toBe(APPROVED_BODY.ru.title)
     expect(dialog.getAttribute('aria-labelledby')).toBe(heading?.id)
     expect(screen.getByRole('button', { name: APPROVED_BODY.ru.close })).toBeTruthy()
   })
@@ -402,7 +426,7 @@ describe('Footer demo information modal', () => {
   it('closes on a backdrop press and ignores presses inside the content', async () => {
     const { user } = await openFrom('Доставка и оплата')
     const dialog = screen.getByRole('dialog')
-    await user.click(screen.getByText(APPROVED_BODY.ru.body_1))
+    await user.click(screen.getByText(APPROVED_BODY.ru.p1))
     expect(currentDialog()).not.toBeNull()
     fireEvent.mouseDown(dialog)
     expect(currentDialog()).not.toBeNull()
@@ -443,15 +467,14 @@ describe('Footer demo information modal', () => {
     }
   })
 
-  it('switches the title and the body to English', async () => {
+  it('switches the whole copy to English', async () => {
     await act(async () => { await i18n.changeLanguage('en') })
     const user = userEvent.setup()
     renderFooter()
     await user.click(screen.getByText('Personal Data Processing'))
     const dialog = screen.getByRole('dialog')
-    expect(dialog.querySelector('h2')?.textContent).toBe('Personal Data Processing')
-    expect(screen.getByText(APPROVED_BODY.en.body_1)).toBeTruthy()
-    expect(screen.getByText(APPROVED_BODY.en.body_2)).toBeTruthy()
+    expect(dialog.querySelector('h2')?.textContent).toBe(APPROVED_BODY.en.title)
+    expect(dialogParagraphs()).toEqual(approvedParagraphs('en'))
     await user.click(screen.getByRole('button', { name: APPROVED_BODY.en.confirm }))
     await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
   })
@@ -461,13 +484,12 @@ describe('Footer demo information modal', () => {
     const { user } = await openFrom('Обработка персональных данных')
     const dialog = screen.getByRole('dialog')
     expect(dialog.classList.contains('pc-demo-modal')).toBe(true)
-    expect(dialog.querySelector('h2')?.textContent).toBe('Обработка персональных данных')
-    expect(screen.getByText(APPROVED_BODY.ru.body_1)).toBeTruthy()
-    expect(screen.getByText(APPROVED_BODY.ru.body_2)).toBeTruthy()
+    expect(dialog.querySelector('h2')?.textContent).toBe(APPROVED_BODY.ru.title)
+    expect(dialogParagraphs()).toEqual(approvedParagraphs('ru'))
     // Switching the theme while the modal is open does not touch its content.
     act(() => { useThemeStore.getState().toggle() })
-    expect(dialog.querySelector('h2')?.textContent).toBe('Обработка персональных данных')
-    expect(screen.getByText(APPROVED_BODY.ru.body_1)).toBeTruthy()
+    expect(dialog.querySelector('h2')?.textContent).toBe(APPROVED_BODY.ru.title)
+    expect(dialogParagraphs()).toEqual(approvedParagraphs('ru'))
     await user.keyboard('{Escape}')
     await waitFor(() => expect(currentDialog()).toBeNull(), { timeout: 2000 })
   })
@@ -493,7 +515,7 @@ describe('Footer demo information modal', () => {
 
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
     expect(document.body.style.overflow).toBe('hidden')
-    await waitFor(() => expect(currentDialog()?.querySelector('h2')?.textContent).toBe('Публичная оферта'))
+    await waitFor(() => expect(currentDialog()?.querySelector('h2')?.textContent).toBe(APPROVED_BODY.ru.title))
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
     await user.keyboard('{Escape}')
