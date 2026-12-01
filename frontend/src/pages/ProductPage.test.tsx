@@ -13,10 +13,13 @@ const notifiedKeys = () => notifications.getVisible().map((item) => item.message
 
 vi.mock('../components/Header', () => ({ Header: () => <div /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div /> }))
-// `window.location.reload` is non-configurable in jsdom, so the reload the purchase
-// confirmation performs is observed through the project's own helper.
+// `window.location` is non-configurable in jsdom, so the departure the purchase
+// confirmation performs is observed through the project's own helpers: a direct
+// purchase reloads the product page and must never open the homepage.
 const reloadPage = vi.hoisted(() => vi.fn())
+const goHome = vi.hoisted(() => vi.fn())
 vi.mock('../utils/reloadPage', () => ({ reloadPage }))
+vi.mock('../utils/goHome', () => ({ goHome }))
 const setup = (slug = 'cpu-ryzen-5-7600') => render(<MemoryRouter initialEntries={[`/products/${slug}`]}><Routes><Route path="/products/:slug" element={<ProductPage />} /></Routes></MemoryRouter>)
 
 /**
@@ -32,7 +35,7 @@ function specsPanel() {
   if (!section) throw new Error('specifications section missing')
   return within(section)
 }
-beforeEach(() => { reloadPage.mockClear(); mockCatalogFetch(); useAccountStore.setState({ accounts: {}, activeAccountId: null }); useUIStore.setState({ authModalOpen: false }) })
+beforeEach(() => { reloadPage.mockClear(); goHome.mockClear(); mockCatalogFetch(); useAccountStore.setState({ accounts: {}, activeAccountId: null }); useUIStore.setState({ authModalOpen: false }) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 describe('server product page', () => {
   it('renders description, price and specs from the product response', async () => {
@@ -428,8 +431,10 @@ describe('product purchase confirmation', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Закрыть' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    // The customer's dismissal reloads the current page exactly once…
+    // The customer's dismissal reloads the current product page exactly once and
+    // never sends the customer to the homepage…
     expect(reloadPage).toHaveBeenCalledTimes(1)
+    expect(goHome).not.toHaveBeenCalled()
     // …the same product page is still rendered and no second order was requested.
     expect(screen.getByRole('heading', { name: 'AMD Ryzen 5 7600' })).toBeTruthy()
     expect(purchases).toHaveLength(1)
@@ -448,6 +453,7 @@ describe('product purchase confirmation', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(reloadPage).toHaveBeenCalledTimes(1)
+    expect(goHome).not.toHaveBeenCalled()
     expect(purchases).toHaveLength(1)
   })
 
@@ -461,6 +467,7 @@ describe('product purchase confirmation', () => {
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(reloadPage).not.toHaveBeenCalled()
+    expect(goHome).not.toHaveBeenCalled()
   })
 
   it('never reloads when the session ends with the confirmation open', async () => {
@@ -476,6 +483,7 @@ describe('product purchase confirmation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // The dialog left on its own: no customer dismissal, no reload.
     expect(reloadPage).not.toHaveBeenCalled()
+    expect(goHome).not.toHaveBeenCalled()
   })
 
   it('never opens the confirmation for a rejected purchase', async () => {
@@ -515,5 +523,6 @@ describe('product purchase confirmation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByText(/#000042/)).toBeNull()
     expect(reloadPage).not.toHaveBeenCalled()
+    expect(goHome).not.toHaveBeenCalled()
   })
 })

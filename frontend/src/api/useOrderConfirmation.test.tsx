@@ -8,10 +8,13 @@ import { currentSessionIdentity, useAccountStore } from '../stores/accountStore'
 import type { Order } from '../stores/cartStore'
 import i18n from '../i18n'
 
-// `window.location.reload` is a non-configurable jsdom property, so the browser
-// reload is observed through the project's own helper instead.
+// `window.location` is non-configurable in jsdom, so the departure the purchase
+// confirmation performs is observed through the project's own helpers: the product
+// page reloads itself, the cart page opens the homepage.
 const reloadPage = vi.hoisted(() => vi.fn())
+const goHome = vi.hoisted(() => vi.fn())
 vi.mock('../utils/reloadPage', () => ({ reloadPage }))
+vi.mock('../utils/goHome', () => ({ goHome }))
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 const dialog = () => screen.queryByRole('dialog')
@@ -24,18 +27,19 @@ const order = (overrides: Partial<Order> = {}): Order => ({
 })
 
 /**
- * The way both pages use the hook: the dialog is dismissed by the customer through
- * `dismissAndReload`, and the pages keep `close()` for internal cleanup only.
+ * The way the pages use the hook: `ProductPage` dismisses with `dismissAndReload`,
+ * `CartPage` with `dismissAndGoHome`, and both keep `close()` for internal cleanup.
  */
-function PurchaseHost({ next = order() }: { next?: Order }) {
+function PurchaseHost({ next = order(), destination = 'product' }: { next?: Order; destination?: 'product' | 'cart' }) {
   const confirmation = useOrderConfirmation()
+  const dismiss = destination === 'cart' ? confirmation.dismissAndGoHome : confirmation.dismissAndReload
   return (
     <>
       <button
         type="button"
         onClick={() => {
           // Same order as `ProductPage`: the previous confirmation is reset before a
-          // new purchase, and that reset must never reload the page.
+          // new purchase, and that reset must never navigate anywhere.
           confirmation.close()
           confirmation.confirm(next, currentSessionIdentity())
         }}
@@ -43,7 +47,7 @@ function PurchaseHost({ next = order() }: { next?: Order }) {
         купить
       </button>
       <button type="button" onClick={confirmation.close}>сбросить</button>
-      <OrderSuccessModal order={confirmation.order} onClose={confirmation.dismissAndReload} />
+      <OrderSuccessModal order={confirmation.order} onClose={dismiss} />
     </>
   )
 }
@@ -54,6 +58,7 @@ const signOut = () => useAccountStore.setState({ accounts: {}, activeAccountId: 
 beforeEach(() => {
   cleanup()
   reloadPage.mockClear()
+  goHome.mockClear()
   signIn()
   document.cookie = 'csrf_token=test; path=/'
 })
@@ -86,6 +91,7 @@ describe('useOrderConfirmation', () => {
 
     await waitFor(() => expect(dialog()).toBeNull())
     expect(reloadPage).toHaveBeenCalledTimes(1)
+    expect(goHome).not.toHaveBeenCalled()
     // Closing never creates, cancels or repeats an order.
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -103,6 +109,7 @@ describe('useOrderConfirmation', () => {
 
     await waitFor(() => expect(dialog()).toBeNull())
     expect(reloadPage).toHaveBeenCalledTimes(1)
+    expect(goHome).not.toHaveBeenCalled()
   })
 
   it('reloads once even when several dismissal events arrive', async () => {
@@ -117,6 +124,7 @@ describe('useOrderConfirmation', () => {
 
     await waitFor(() => expect(dialog()).toBeNull())
     expect(reloadPage).toHaveBeenCalledTimes(1)
+    expect(goHome).not.toHaveBeenCalled()
   })
 
   it('never reloads for the programmatic close before another purchase', async () => {
@@ -128,6 +136,75 @@ describe('useOrderConfirmation', () => {
 
     await waitFor(() => expect(dialog()).toBeNull())
     expect(reloadPage).not.toHaveBeenCalled()
+    expect(goHome).not.toHaveBeenCalled()
+  })
+
+  it('opens the homepage once when the cart confirmation is dismissed', async () => {
+    render(<PurchaseHost destination="cart" />)
+    fireEvent.click(screen.getByRole('button', { name: 'купить' }))
+    await screen.findByRole('dialog')
+
+    fireEvent.click(closeControl())
+
+    await waitFor(() => expect(dialog()).toBeNull())
+    // The cart checkout ends on the homepage; the page is not reloaded in place.
+    expect(goHome).toHaveBeenCalledTimes(1)
+    expect(reloadPage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Escape', () => { fireEvent.keyDown(document, { key: 'Escape' }) }],
+    ['a backdrop press', () => { fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement) }],
+  ])('opens the homepage once on cart dismissal with %s', async (_method, dismissCart) => {
+    render(<PurchaseHost destination="cart" />)
+    fireEvent.click(screen.getByRole('button', { name: 'купить' }))
+    await screen.findByRole('dialog')
+
+    dismissCart()
+
+    await waitFor(() => expect(dialog()).toBeNull())
+    expect(goHome).toHaveBeenCalledTimes(1)
+    expect(reloadPage).not.toHaveBeenCalled()
+  })
+
+  it('opens the homepage once even when several cart dismissal events arrive', async () => {
+    render(<PurchaseHost destination="cart" />)
+    fireEvent.click(screen.getByRole('button', { name: 'купить' }))
+    await screen.findByRole('dialog')
+
+    fireEvent.click(closeControl())
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement)
+
+    await waitFor(() => expect(dialog()).toBeNull())
+    expect(goHome).toHaveBeenCalledTimes(1)
+    expect(reloadPage).not.toHaveBeenCalled()
+  })
+
+  it('never navigates for the programmatic close of a cart confirmation', async () => {
+    render(<PurchaseHost destination="cart" />)
+    fireEvent.click(screen.getByRole('button', { name: 'купить' }))
+    await screen.findByRole('dialog')
+
+    fireEvent.click(screen.getByRole('button', { name: 'сбросить' }))
+
+    await waitFor(() => expect(dialog()).toBeNull())
+    expect(goHome).not.toHaveBeenCalled()
+    expect(reloadPage).not.toHaveBeenCalled()
+  })
+
+  it('never navigates when the cart session ends, even on a late dismissal', async () => {
+    render(<PurchaseHost destination="cart" />)
+    fireEvent.click(screen.getByRole('button', { name: 'купить' }))
+    await screen.findByRole('dialog')
+
+    // The session ends: the dialog is still mounted for its exit animation, and a
+    // press in that moment must not turn an automatic disappearance into a departure.
+    act(() => signIn('99'))
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    expect(goHome).not.toHaveBeenCalled()
+    await waitFor(() => expect(dialog()).toBeNull())
   })
 
   it('replaces an earlier confirmation with the newest purchase', async () => {
