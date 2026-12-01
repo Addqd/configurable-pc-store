@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { Order } from '../stores/cartStore'
 import { isCurrentSession, useAccountStore, type SessionIdentity } from '../stores/accountStore'
+import { reloadPage } from '../utils/reloadPage'
 
 /**
  * One confirmed purchase and the session that owns it.
@@ -20,8 +21,14 @@ export interface OrderConfirmation {
   order: Order | null
   /** Records the server-confirmed order together with the session that started it. */
   confirm: (order: Order, session: SessionIdentity) => void
-  /** Closes the confirmation. It never repeats, cancels or changes an order. */
+  /** Closes the confirmation without reloading: internal cleanup before another purchase. */
   close: () => void
+  /**
+   * The customer dismissed the confirmation dialog (its button, Escape or the
+   * backdrop): closes it and reloads the page exactly once. Never used for
+   * internal state cleanup.
+   */
+  dismissAndReload: () => void
 }
 
 /**
@@ -40,6 +47,10 @@ export interface OrderConfirmation {
  */
 export function useOrderConfirmation(): OrderConfirmation {
   const [confirmation, setConfirmation] = useState<PurchaseConfirmation | null>(null)
+  // The newest confirmation, readable synchronously from the stable dismissal
+  // handler: React state would still be one render behind the event that dismisses
+  // the dialog.
+  const latest = useRef<PurchaseConfirmation | null>(null)
   // Both fields are replaced by every session write, so subscribing to them
   // re-renders this hook when a login, a logout or a session expiry happens. The
   // identity itself is then read from the store, which also covers a new login of
@@ -51,9 +62,30 @@ export function useOrderConfirmation(): OrderConfirmation {
   const current = confirmation !== null && isCurrentSession(confirmation.session)
 
   const confirm = useCallback((order: Order, session: SessionIdentity) => {
-    setConfirmation({ order, session })
+    latest.current = { order, session }
+    setConfirmation(latest.current)
   }, [])
-  const close = useCallback(() => setConfirmation(null), [])
 
-  return { order: current ? confirmation.order : null, confirm, close }
+  const close = useCallback(() => {
+    latest.current = null
+    setConfirmation(null)
+  }, [])
+
+  const dismissAndReload = useCallback(() => {
+    const confirmed = latest.current
+    // Only a confirmation the customer can still see ends in a reload: a
+    // confirmation whose session is gone (logout, account switch, expiry) was not
+    // dismissed by the customer and ends silently, and `close()` — the programmatic
+    // path — never reaches a reload at all.
+    if (confirmed === null || !isCurrentSession(confirmed.session)) return
+    // Clearing synchronously, before the state update, is the duplicate guard: a
+    // second dismissal event in the same tick (a double press, Escape plus a
+    // backdrop press during the exit animation) finds nothing left to end, so the
+    // page reloads exactly once.
+    latest.current = null
+    setConfirmation(null)
+    reloadPage()
+  }, [])
+
+  return { order: current ? confirmation.order : null, confirm, close, dismissAndReload }
 }

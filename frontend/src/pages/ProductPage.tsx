@@ -194,6 +194,6 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
         onAddReview={async review => { if (!requireAccount()) throw new Error('Authentication required'); await reviewMutation.mutateAsync(review) }} /></div>
       <div className="mb-8 mt-6"><SimilarProducts productId={product.id} /></div>
   </StorefrontLayout>
-  <OrderSuccessModal order={confirmation.order} onClose={confirmation.close} />
+  <OrderSuccessModal order={confirmation.order} onClose={confirmation.dismissAndReload} />
   </>
 }

@@ -115,7 +115,7 @@ function CartContent() {
           )}
         </div>
     </StorefrontLayout>
-    <OrderSuccessModal order={confirmation.order} onClose={confirmation.close} />
+    <OrderSuccessModal order={confirmation.order} onClose={confirmation.dismissAndReload} />
     </>
   )
 }

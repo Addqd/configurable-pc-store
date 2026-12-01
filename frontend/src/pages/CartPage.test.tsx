@@ -6,9 +6,16 @@ import { useAccountStore } from '../stores/accountStore'
 import { CartPage } from './CartPage'
 
 vi.mock('../components/Header', () => ({ Header: () => <div /> }))
+// `window.location.reload` is non-configurable in jsdom, so the reload the purchase
+// confirmation performs is observed through the project's own helper.
+const reloadPage = vi.hoisted(() => vi.fn())
+vi.mock('../utils/reloadPage', () => ({ reloadPage }))
 const date = '2026-01-01T00:00:00Z'
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
-beforeEach(() => useAccountStore.setState({ activeAccountId: '7', accounts: { '7': { account: { id: '7', username: 'test', email: 'test@example.com', displayName: 'Test', avatar: '', createdAt: 0 } } } }))
+beforeEach(() => {
+  reloadPage.mockClear()
+  useAccountStore.setState({ activeAccountId: '7', accounts: { '7': { account: { id: '7', username: 'test', email: 'test@example.com', displayName: 'Test', avatar: '', createdAt: 0 } } } })
+})
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('server cart', () => {
@@ -38,6 +45,8 @@ describe('server cart', () => {
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByText(/Спасибо/)).toBeNull()
+    // A rejected order ends nothing the customer could have dismissed.
+    expect(reloadPage).not.toHaveBeenCalled()
   })
 })
 
@@ -212,8 +221,43 @@ describe('cart checkout confirmation', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Закрыть' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    // Closing keeps the customer on the cart page and repeats nothing.
+    // The customer's dismissal reloads the current page exactly once and repeats
+    // nothing: the cart behind the dialog is already the confirmed empty cart.
+    expect(reloadPage).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('heading', { name: 'Корзина пуста' })).toBeTruthy()
+    expect(checkouts()).toBe(1)
+  })
+
+  it('reloads once when Escape and a backdrop press arrive together', async () => {
+    // Escape and the backdrop reach the same shared dismissal path as the button.
+    const checkouts = withCheckout(() => json(order(5, 1, '120.00')), () => json(emptyCart))
+    render(<MemoryRouter><CartPage /></MemoryRouter>)
+    await screen.findByText('Server item')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Купить' }))
+    await screen.findByRole('dialog')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement)
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(reloadPage).toHaveBeenCalledTimes(1)
+    expect(checkouts()).toBe(1)
+  })
+
+  it('never reloads when the session ends with the confirmation open', async () => {
+    const checkouts = withCheckout(() => json(order(5, 1, '120.00')), () => json(emptyCart))
+    render(<MemoryRouter><CartPage /></MemoryRouter>)
+    await screen.findByText('Server item')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Купить' }))
+    await screen.findByRole('dialog')
+
+    act(() => useAccountStore.setState({ accounts: {}, activeAccountId: null }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The dialog left on its own: no customer dismissal, no reload.
+    expect(reloadPage).not.toHaveBeenCalled()
     expect(checkouts()).toBe(1)
   })
 
