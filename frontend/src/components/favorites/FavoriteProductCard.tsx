@@ -18,6 +18,10 @@ import { useImageLoadState } from '../ui/useImageLoadState'
  * separate component on purpose — the catalog card is a visual reference here, not
  * a shared dependency — and it deliberately has no heart/remove control: the
  * product page stays the single place where a favorite is added or removed.
+ *
+ * The product name is source-owned catalogue data: it is displayed exactly as the
+ * catalogue stores it, in every interface language. Only the reference vocabulary
+ * (category label, characteristic values) goes through `catalogDisplay()`.
  */
 export function FavoriteProductCard({ product }: { product: Product }) {
   const { t, i18n } = useTranslation()
@@ -44,7 +48,7 @@ export function FavoriteProductCard({ product }: { product: Product }) {
       data-testid="favorite-product-card"
     >
       {/* One accessible stretched link makes the entire card a details target; the cart button stays above it. */}
-      <Link to={`/products/${product.slug}`} className="absolute inset-0 z-10 rounded-lg" aria-label={t('product.details_label', { name: catalogDisplay(product.name) })} />
+      <Link to={`/products/${product.slug}`} className="absolute inset-0 z-10 rounded-lg" aria-label={t('product.details_label', { name: product.name })} />
       <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-surface-3">
         {imageState === 'loading' && <Skeleton className="absolute inset-0 rounded-none" />}
         <img ref={imgRef} src={product.image} alt={product.name} loading="lazy" onLoad={onLoad} onError={onError} className="h-full w-full object-contain p-2" />
@@ -54,14 +58,14 @@ export function FavoriteProductCard({ product }: { product: Product }) {
         {/* Same reserved block as the catalog card: name, characteristics and rating
             distribute the remaining height, so every bottom row keeps its position. */}
         <div className="flex min-h-[6.25rem] flex-1 flex-col justify-between">
-          <p className="mb-1 text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary" title={catalogDisplay(product.name)}>{catalogDisplay(product.name)}</p>
+          <p className="mb-1 text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary" title={product.name}>{product.name}</p>
           <div className="mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted">
             {lines.map((spec, i) => <p key={`${i}-${spec}`} className="truncate" title={spec}>{spec}</p>)}
           </div>
           {ratingRow('flex min-h-5 items-center gap-1 text-[11px]')}
         </div>
         <p className="mt-1 mb-1.5 whitespace-nowrap text-sm font-bold text-text-primary">{formatPrice(product.price)}</p>
-        <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: catalogDisplay(product.name) })}>
+        <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: product.name })}>
           <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
         </button>
       </div>

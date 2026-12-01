@@ -1,4 +1,3 @@
-import { demoReviewDisplay } from '../i18n/catalogDisplay'
 import { localeDateTime } from '../i18n/format'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
@@ -115,9 +114,11 @@ export function ProductReviews({ reviews, rating, reviewCount, sort, onSortChang
                       </div>
                     </div>
                     <div className="mt-3">
-                      {/* The customer's own words: only this body expands here. */}
+                      {/* The customer's own words: only this body expands here, and it
+                          is shown exactly as it was written — the interface language
+                          never rewrites a review body. */}
                       <ExpandableText
-                        text={demoReviewDisplay(review.text)}
+                        text={review.text}
                         className="text-sm leading-relaxed text-text-secondary"
                         expandLabel={t('product.reviews.expand')}
                         collapseLabel={t('product.reviews.collapse')}

@@ -56,8 +56,15 @@ export function relativeSavedDate(timestamp: number): string {
   return localeDate(timestamp)
 }
 
-export function knownError(message: string): string {
-  const key = ({
+/**
+ * Translation key for a recognized legacy store/server message, or `undefined`.
+ *
+ * The mapping is pure: it does not translate, so a message can be classified once and
+ * translated later, during rendering, in the language that is active at that moment.
+ * An unrecognized message has no key and must be displayed exactly as it arrived.
+ */
+export function knownErrorKey(message: string): string | undefined {
+  return ({
     'Введите корректный email': 'auth.validation_email',
     'Email или имя пользователя уже заняты': 'auth.identifier_taken',
     'Неверный email/имя пользователя или пароль': 'auth.invalid_credentials',
@@ -74,11 +81,19 @@ export function knownError(message: string): string {
     'Новый пароль должен содержать минимум 8 символов': 'account.new_password_min',
     'Неверный текущий пароль': 'account.invalid_current_password',
     'Сессия изменилась': 'auth.session_changed',
+    'Не удалось выполнить запрос. Попробуйте ещё раз.': 'auth.request_failed',
+    'Аккаунт создан, но сессия изменилась. Войдите вручную.': 'auth.registered_session_changed',
+    'Аккаунт создан, но войти не удалось. Попробуйте войти позже.': 'auth.registered_sign_in_failed',
     'Не удалось изменить пароль': 'account.password_change_error',
     'Можно загрузить только JPG, PNG или WebP': 'account.avatar_error_type',
     'Изображение должно быть меньше 5 МБ': 'account.avatar_error_size',
     'Файл изображения повреждён': 'account.avatar_error_corrupt',
     'Невозможно обработать изображение': 'account.avatar_error_process',
   } as Record<string, string>)[message]
+}
+
+/** The localized text of one message, using the mapping above. */
+export function knownError(message: string): string {
+  const key = knownErrorKey(message)
   return key ? i18n.t(key) : message
 }

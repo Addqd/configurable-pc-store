@@ -129,6 +129,22 @@ describe('custom build names', () => {
     expect(cartItems(cartWith(buildItem()))[0].name).toBe('Сборка ПК')
   })
 
+  it('localizes only the fallback labels, never a stored name', async () => {
+    try {
+      await i18n.changeLanguage('en')
+      // A configuration without a captured name gets the English generic label…
+      expect(cartItems(cartWith(buildItem()))[0].name).toBe('PC build')
+      // …and a product line whose product is gone gets the English fallback too.
+      expect(cartItems(cartWith({
+        ...buildItem('X'), kind: 'product', product_id: null, product: null, saved_build_id: null, build_snapshot: null,
+      }))[0].name).toBe('Product unavailable')
+      // Real source text is passed through untouched in the same language.
+      expect(cartItems(cartWith(buildItem('Игровой ПК «Титан»')))[0].name).toBe('Игровой ПК «Титан»')
+    } finally {
+      await i18n.changeLanguage('ru')
+    }
+  })
+
   it('reads the purchased name from the immutable order snapshot', () => {
     const name = 'Gaming PC 2026'
     const order = orderFromServer({

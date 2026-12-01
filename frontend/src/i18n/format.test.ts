@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from './index'
-import { localeDate, localeDateTime, relativeSavedDate } from './format'
+import { knownError, knownErrorKey, localeDate, localeDateTime, relativeSavedDate } from './format'
 
 /**
  * Every public timestamp is presented in Moscow time regardless of the host or
@@ -136,5 +136,30 @@ describe('relativeSavedDate', () => {
     expect(relativeSavedDate(iso('2026-10-12T22:30:00Z'))).toBe('Today')
     expect(relativeSavedDate(iso('2026-10-12T06:00:00Z'))).toBe('Yesterday')
     expect(relativeSavedDate(iso('2026-10-10T06:00:00Z'))).toBe('3 days ago')
+  })
+})
+
+describe('knownError mapping', () => {
+  it('classifies a recognized store message without translating it', () => {
+    // The classification is pure: the same answer in either interface language, which
+    // is what lets a page store it once and translate it while rendering.
+    expect(knownErrorKey('Email или имя пользователя уже заняты')).toBe('auth.identifier_taken')
+    expect(knownErrorKey('Неверный текущий пароль')).toBe('account.invalid_current_password')
+    expect(knownErrorKey('Не удалось выполнить запрос. Попробуйте ещё раз.')).toBe('auth.request_failed')
+  })
+
+  it('leaves an unrecognized message without a key', () => {
+    expect(knownErrorKey('Сервер вернул что-то нестандартное')).toBeUndefined()
+    expect(knownErrorKey('')).toBeUndefined()
+  })
+
+  it('translates a recognized message at call time and keeps an unknown one intact', async () => {
+    expect(knownError('Email или имя пользователя уже заняты')).toBe('Email или имя пользователя уже заняты')
+    await i18n.changeLanguage('en')
+    expect(knownError('Email или имя пользователя уже заняты')).toBe('Email or username is already taken')
+    // Unknown text is shown exactly as it arrived, in both languages.
+    expect(knownError('Сервер вернул что-то нестандартное')).toBe('Сервер вернул что-то нестандартное')
+    await i18n.changeLanguage('ru')
+    expect(knownError('Сервер вернул что-то нестандартное')).toBe('Сервер вернул что-то нестандартное')
   })
 })

@@ -44,6 +44,46 @@ describe('TASK 008 localization', () => {
     expect(catalogDisplay('16 ГБ DDR5')).toBe('16 GB DDR5')
   })
 
+  it('never rewrites source-owned product names in either language', async () => {
+    // A product name is catalogue data, not interface copy: switching the interface
+    // language must not replace its prefix or any other part of it.
+    const names = [
+      'Игровой ПК RTX 4070 SUPER',
+      'Стриминговый ПК StreamX',
+      'Рабочая станция WorkPro',
+      'Компактный ПК MiniCube',
+      'MSI GeForce RTX 4070 SUPER Gaming X Slim 12G',
+    ]
+    for (const language of ['en', 'ru'] as const) {
+      await i18n.changeLanguage(language)
+      for (const name of names) expect(catalogDisplay(name)).toBe(name)
+    }
+  })
+
+  it('keeps catalogue reference labels, units and known values localized', async () => {
+    await i18n.changeLanguage('en')
+    // Categories and product types.
+    expect(catalogDisplay('Готовые сборки')).toBe('Prebuilt PCs')
+    expect(catalogDisplay('Процессоры')).toBe('Processors')
+    expect(catalogDisplay('Игровые ПК')).toBe('Gaming PCs')
+    // Builder slot names.
+    expect(catalogDisplay('Видеокарта')).toBe('Graphics card')
+    // Characteristic labels and units.
+    expect(catalogDisplay('Тип видеопамяти')).toBe('Video memory type')
+    expect(catalogDisplay('32 ГБ DDR5')).toBe('32 GB DDR5')
+    // Recognized categorical values.
+    expect(catalogDisplay('Чёрный')).toBe('Black')
+  })
+
+  it('leaves an unknown value as its source text instead of inventing a translation', async () => {
+    await i18n.changeLanguage('en')
+    expect(catalogDisplay('Неизвестная категория')).toBe('Неизвестная категория')
+    expect(catalogDisplay('Собственное значение')).toBe('Собственное значение')
+    // Russian is returned untouched as well.
+    await i18n.changeLanguage('ru')
+    expect(catalogDisplay('Неизвестная категория')).toBe('Неизвестная категория')
+  })
+
   it('persists the language choice and formats RUB without converting amounts', async () => {
     await i18n.changeLanguage('en')
     saveLanguage('en')

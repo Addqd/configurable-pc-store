@@ -7,6 +7,7 @@
     "builder_description": "The PC Configurator helps you pick compatible components and calculate the build cost.",
     "builder_button": "Go to configurator",
     "why_choose_us": "Why choose us",
+    "why_choose_us_alt": "Why customers choose us: quality guarantee, fast delivery, expert support, fair prices, PC configurator, rare components, prebuilt PCs",
     "categories": {
       "prebuilt": "Prebuilt PCs",
       "gpu": "Graphics Cards",
@@ -187,7 +188,9 @@
     "free_shipping_remaining": "${{amount}} more for free shipping",
     "custom_build": "Custom build",
     "order_guest": "Guest demo order saved in this browser without account linking. Future purchases can be linked to your profile by logging in before checkout.",
-    "order_saved": "Order saved in <link>your order history</link>."
+    "order_saved": "Order saved in <link>your order history</link>.",
+    "unnamed_build": "PC build",
+    "product_unavailable": "Product unavailable"
   },
   "builder": {
     "title": "Build your PC",
@@ -428,6 +431,7 @@
     "password_changed": "Password changed",
     "passwords_mismatch": "New passwords do not match",
     "password_change_error": "Could not change password",
+    "invalid_current_password": "Incorrect current password",
     "delete_profile": "Delete Profile",
     "delete_profile_desc": "Your demo account and associated personal data will be deleted. This action cannot be undone.",
     "delete_btn": "Delete profile",

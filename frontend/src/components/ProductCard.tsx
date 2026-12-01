@@ -1,5 +1,4 @@
 import { useTranslation } from 'react-i18next'
-import { catalogDisplay } from '../i18n/catalogDisplay'
 import type { Product } from '../data/product'
 import { useServerCart } from '../api/useServerCart'
 import { useFormatPrice } from '../utils/useFormatPrice'
@@ -40,7 +39,7 @@ export function ProductCard({ product }: ProductCardProps) {
             <img
               ref={imgRef}
               src={product.image}
-              alt={catalogDisplay(product.name)}
+              alt={product.name}
               onLoad={onLoad}
               onError={onError}
               className="h-16 w-16 shrink-0 rounded-md bg-surface-3 object-contain"
@@ -49,7 +48,7 @@ export function ProductCard({ product }: ProductCardProps) {
           <div className="min-w-0 flex-1">
             <FadeOverflowLine>
               <h3 className="text-sm font-medium text-text-primary transition-colors group-hover:text-primary">
-                {catalogDisplay(product.name)}
+                {product.name}
               </h3>
             </FadeOverflowLine>
             {summaryLines.map((spec) => (

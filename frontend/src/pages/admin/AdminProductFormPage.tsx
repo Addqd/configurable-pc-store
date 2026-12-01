@@ -1592,7 +1592,7 @@ export function AdminProductFormPage() {
               </button>
               {createdProduct && (
                 <p className="mt-2 text-center text-xs text-text-muted">
-                  {formatMoney(createdProduct.price)} В· {t('admin.form.created')}
+                  {formatMoney(createdProduct.price)} · {t('admin.form.created')}
                 </p>
               )}
             </div>

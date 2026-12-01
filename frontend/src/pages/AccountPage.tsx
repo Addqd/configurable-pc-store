@@ -4,6 +4,7 @@ import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { useAccountStore, selectActiveAccount, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { notifications } from '../lib/notifications'
+import { knownError } from '../i18n/format'
 import { useGetOrdersApiV1CartOrdersGet, useGetProfileApiV1ProfileGet } from '../api/generated/client'
 import { useUIStore } from '../stores/uiStore'
 import placeholder from '../assets/placeholder.jpg'
@@ -28,7 +29,9 @@ function PasswordField({ id, labelKey, value, onChange }: {
         <button
           type="button" onClick={() => setVisible((v) => !v)}
           className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-md flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface-3"
-          aria-label={visible ? `Скрыть: ${t(labelKey)}` : `Показать: ${t(labelKey)}`}
+          aria-label={visible
+            ? t('auth.hide_password', { label: t(labelKey) })
+            : t('auth.show_password', { label: t(labelKey) })}
         >{visible ? <FiEye className="w-4 h-4" /> : <FiEyeOff className="w-4 h-4" />}</button>
       </div>
     </div>
@@ -37,20 +40,22 @@ function PasswordField({ id, labelKey, value, onChange }: {
 
 async function imageToAvatar(file: File): Promise<string> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error('Можно загрузить только JPG, PNG или WebP')
+    // A translation key, not a sentence: the caller displays it with `t()` so the
+    // message follows the interface language.
+    throw new Error('account.avatar_error_type')
   }
-  if (file.size > 5 * 1024 * 1024) throw new Error('Изображение должно быть меньше 5 МБ')
+  if (file.size > 5 * 1024 * 1024) throw new Error('account.avatar_error_size')
   const objectUrl = URL.createObjectURL(file)
   try {
     const image = new Image()
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve()
-      image.onerror = () => reject(new Error('Файл изображения повреждён'))
+      image.onerror = () => reject(new Error('account.avatar_error_corrupt'))
       image.src = objectUrl
     })
     const canvas = document.createElement('canvas')
     const context = canvas.getContext('2d')
-    if (!context) throw new Error('Невозможно обработать изображение')
+    if (!context) throw new Error('account.avatar_error_process')
     const side = Math.min(image.naturalWidth, image.naturalHeight)
     // The existing backend accepts avatar URLs up to 2048 characters.
     for (const size of [128, 96, 64, 48, 32, 24]) {
@@ -70,6 +75,17 @@ async function imageToAvatar(file: File): Promise<string> {
   }
 }
 
+/**
+ * Error text kept in component state.
+ *
+ * Stored errors stay language-independent: either a translation key of this
+ * application (`{ key }`) or the untranslated message a store or server returned
+ * (`{ message }`). The visible wording is derived while rendering, so switching RU/EN
+ * updates an error that is already on screen, and an unrecognized message is shown
+ * exactly as it arrived.
+ */
+type ErrorRef = { key: string } | { message: string }
+
 function AccountContent() {
   const { t } = useTranslation()
   const account = useAccountStore(selectActiveAccount)
@@ -78,18 +94,22 @@ function AccountContent() {
   const changePassword = useAccountStore((s) => s.changePassword)
   const deleteAccount = useAccountStore((s) => s.deleteAccount)
   const openAuthModal = useUIStore((s) => s.openAuthModal)
+  // One render-time translation for every stored error reference.
+  const errorText = (error: ErrorRef | null) => error === null
+    ? ''
+    : 'key' in error ? t(error.key) : knownError(error.message)
   const orders = useGetOrdersApiV1CartOrdersGet({ query: { enabled: !!account, retry: false } })
   const profileStats = useGetProfileApiV1ProfileGet({ query: { enabled: !!account, retry: false } })
   const inputRef = useRef<HTMLInputElement>(null)
   const [profileDraft, setProfileDraft] = useState<{
     originalName: string; originalEmail: string; name: string; email: string
   } | null>(null)
-  const [profileError, setProfileError] = useState('')
-  const [avatarError, setAvatarError] = useState('')
+  const [profileError, setProfileError] = useState<ErrorRef | null>(null)
+  const [avatarError, setAvatarError] = useState<ErrorRef | null>(null)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [repeatPassword, setRepeatPassword] = useState('')
-  const [passwordError, setPasswordError] = useState('')
+  const [passwordError, setPasswordError] = useState<ErrorRef | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
@@ -120,16 +140,18 @@ function AccountContent() {
 
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    setProfileError('')
+    setProfileError(null)
     // Session that starts the save: the confirmation cannot be reported to
     // another account, nor to a later login of this one.
     const session = currentSessionIdentity()
     const result = await updateProfile({ displayName: name, email })
     if (result.success) notifications.success('notifications.account.saved', { session })
     else {
-      // The server's own wording (e.g. a taken email) stays next to the fields as
-      // the actionable detail; the shared notification reports the failure.
-      setProfileError(result.error)
+      // The store answers with its own wording (e.g. a taken email). The raw message is
+      // stored; `knownError()` maps the known ones to the language that is active when
+      // the error is displayed, and leaves an unrecognized message untouched. The
+      // shared notification reports the failure.
+      setProfileError({ message: result.error })
       notifications.error('notifications.account.save_failed', { session })
     }
   }
@@ -137,8 +159,8 @@ function AccountContent() {
   const savePassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (changingPassword) return
-    setPasswordError('')
-    if (newPassword !== repeatPassword) { setPasswordError(t('account.passwords_mismatch')); return }
+    setPasswordError(null)
+    if (newPassword !== repeatPassword) { setPasswordError({ key: 'account.passwords_mismatch' }); return }
     setChangingPassword(true)
     try {
       const result = await changePassword(currentPassword, newPassword)
@@ -150,8 +172,8 @@ function AccountContent() {
         // account-specific result stays bound to its session.
         notifications.success('notifications.account.password_changed', { session: null })
         openAuthModal('login')
-      } else setPasswordError(result.error)
-    } catch { setPasswordError(t('account.password_change_error')) }
+      } else setPasswordError({ message: result.error })
+    } catch { setPasswordError({ key: 'account.password_change_error' }) }
     finally { setChangingPassword(false) }
   }
 
@@ -159,7 +181,7 @@ function AccountContent() {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    setAvatarError('')
+    setAvatarError(null)
     // Session that selected this file: neither the upload nor its confirmation may
     // cross into another session, including a later login of the same account.
     const session = currentSessionIdentity()
@@ -188,8 +210,9 @@ function AccountContent() {
       if (!isCurrentSession(session)) return
 
       // File type/size problems are form validation: they stay next to the control.
-      const msg = error instanceof Error ? t(error.message) : t('account.avatar_error_load')
-      setAvatarError(msg)
+      // `imageToAvatar()` throws translation keys, so the key is stored and translated
+      // while rendering; any other error keeps its own message.
+      setAvatarError({ key: error instanceof Error ? error.message : 'account.avatar_error_load' })
     }
   }
 
@@ -212,7 +235,7 @@ function AccountContent() {
               </button>
               <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
                 onChange={changeAvatar} aria-label={t('account.avatar_file')} />
-              {avatarError && <p className="text-sm text-red-500 mt-2" role="alert">{avatarError}</p>}
+              {avatarError && <p className="text-sm text-red-500 mt-2" role="alert">{errorText(avatarError)}</p>}
             </div>
             <div className="grid grid-cols-2 gap-4 w-full lg:w-auto lg:grid-cols-3">
               <Link to="/account/favorites" className="min-w-0 lg:w-[160px] rounded-xl border border-border bg-surface-2 p-5 hover:border-primary transition-colors">
@@ -257,7 +280,7 @@ function AccountContent() {
                   className="w-full h-12 px-4 rounded-lg border border-border bg-surface-2 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary" />
               </div>
             </div>
-            {profileError && <p role="alert" className="text-sm text-red-500 mb-3 flex items-center gap-2"><FiAlertCircle />{profileError}</p>}
+            {profileError && <p role="alert" className="text-sm text-red-500 mb-3 flex items-center gap-2"><FiAlertCircle />{errorText(profileError)}</p>}
             <button type="submit" className="rounded-lg px-7 py-3 bg-primary text-white dark:text-[#08090C] font-medium hover:bg-primary-hover transition-colors">{t('account.save_changes')}</button>
           </form>
         </section>
@@ -270,7 +293,7 @@ function AccountContent() {
               <PasswordField id="pwd-new" labelKey="account.new_password" value={newPassword} onChange={setNewPassword} />
               <PasswordField id="pwd-confirm" labelKey="account.repeat_new_password" value={repeatPassword} onChange={setRepeatPassword} />
             </div>
-            {passwordError && <p role="alert" className="text-sm text-red-500 mb-3 flex items-center gap-2"><FiAlertCircle />{passwordError}</p>}
+            {passwordError && <p role="alert" className="text-sm text-red-500 mb-3 flex items-center gap-2"><FiAlertCircle />{errorText(passwordError)}</p>}
             <button type="submit" disabled={changingPassword}
               className="rounded-lg px-7 py-3 bg-primary text-white dark:text-[#08090C] font-medium hover:bg-primary-hover disabled:opacity-50 transition-colors">{t('account.change_password')}</button>
           </form>
@@ -287,7 +310,7 @@ function AccountContent() {
             </div>
             {showDeleteConfirm ? (
               <div className="flex gap-2 flex-wrap">
-                <button type="button" onClick={async () => { if (!await deleteAccount()) setProfileError(t('common.load_error')); setShowDeleteConfirm(false) }}
+                <button type="button" onClick={async () => { if (!await deleteAccount()) setProfileError({ key: 'common.load_error' }); setShowDeleteConfirm(false) }}
                   className="rounded-lg bg-red-600 text-white px-4 py-2.5 text-sm font-medium hover:bg-red-700">{t('account.delete_confirm')}</button>
                 <button type="button" onClick={() => setShowDeleteConfirm(false)}
                   className="rounded-lg border border-border px-4 py-2.5 text-sm text-text-primary hover:bg-surface-3">{t('account.delete_cancel')}</button>

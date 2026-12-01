@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
 import { AccountPage } from './AccountPage'
+import { i18n } from '../i18n'
 import { useAccountStore } from '../stores/accountStore'
 import { useCartStore } from '../stores/cartStore'
 import { useUIStore } from '../stores/uiStore'
@@ -43,6 +44,31 @@ describe('account page session isolation', () => {
     expect((screen.getByLabelText('Текущий пароль') as HTMLInputElement).value).toBe('')
     expect(screen.queryByRole('button', { name: 'Да, удалить' })).toBeNull()
     expect(screen.queryByDisplayValue('Unsaved secret name')).toBeNull()
+  })
+})
+
+describe('account password field accessibility', () => {
+  const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
+  beforeEach(() => {
+    act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
+  })
+  afterEach(async () => { await act(async () => { await i18n.changeLanguage('ru') }) })
+
+  it('labels the visibility toggle in Russian', () => {
+    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать: Текущий пароль' }))
+    expect(screen.getByRole('button', { name: 'Скрыть: Текущий пароль' })).toBeTruthy()
+  })
+
+  it('labels the visibility toggle in English', async () => {
+    await act(async () => { await i18n.changeLanguage('en') })
+    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show: Current password' }))
+    expect(screen.getByRole('button', { name: 'Hide: Current password' })).toBeTruthy()
+    // No Russian accessibility label survives the switch.
+    expect(screen.queryByRole('button', { name: /Показать|Скрыть/ })).toBeNull()
   })
 })
 
@@ -310,5 +336,71 @@ describe('account page session restore', () => {
 
     expect(await screen.findByText('Войдите в аккаунт, чтобы управлять профилем и заказами.')).toBeTruthy()
     expect(screen.queryByTestId('account-skeleton')).toBeNull()
+  })
+})
+
+describe('account errors follow the interface language', () => {
+  const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
+  const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+
+  /**
+   * Renders the signed-in page with an owned profile response and an owned profile
+   * PATCH answer. Returns the number of profile requests actually sent.
+   */
+  const renderPage = (patchAnswer: (attempt: number) => Response) => {
+    let patches = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/v1/auth/profile') && init?.method === 'PATCH') {
+        patches += 1
+        return patchAnswer(patches)
+      }
+      if (url.includes('/api/v1/profile')) {
+        return json({ ...account, order_count: 1, review_count: 2, favorite_count: 3 })
+      }
+      if (url.includes('/api/v1/cart/orders')) return json([])
+      if (url.includes('/api/v1/cart')) return json({ id: 1, items: [], item_count: 0 })
+      return json({ detail: 'not found' }, 404)
+    }))
+    act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
+    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    return () => patches
+  }
+
+  const submitProfile = async (name: string) => {
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: name } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+  }
+
+  afterEach(async () => { await act(async () => { await i18n.changeLanguage('ru') }) })
+
+  it('re-localizes an already visible known error on every language change', async () => {
+    // 409 is the store's known "identifier taken" failure.
+    const patches = renderPage(() => json({ detail: 'taken' }, 409))
+
+    await submitProfile('Renamed User')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Email или имя пользователя уже заняты')
+
+    await act(async () => { await i18n.changeLanguage('en') })
+    expect(screen.getByRole('alert').textContent).toBe('Email or username is already taken')
+
+    await act(async () => { await i18n.changeLanguage('ru') })
+    expect(screen.getByRole('alert').textContent).toBe('Email или имя пользователя уже заняты')
+
+    // Switching the language re-renders; it never repeats the profile request.
+    expect(patches()).toBe(1)
+  })
+
+  it('clears the stored error on the next attempt and shows the new outcome', async () => {
+    const updated = { ...account, display_name: 'Renamed User' }
+    const patches = renderPage((attempt) => attempt === 1 ? json({ detail: 'taken' }, 409) : json(updated))
+
+    await submitProfile('Renamed User')
+    expect((await screen.findByRole('alert')).textContent).toBe('Email или имя пользователя уже заняты')
+
+    await submitProfile('Renamed User')
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(patches()).toBe(2)
   })
 })

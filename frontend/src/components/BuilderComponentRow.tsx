@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { catalogDisplay } from '../i18n/catalogDisplay'
 import { characteristicLines } from '../i18n/characteristics'
 import { useBuilderStore, type BuilderCategory } from '../stores/builderStore'
 import { useFormatPrice } from '../utils/useFormatPrice'
@@ -41,7 +40,7 @@ export function BuilderComponentRow({ category, conflicts = [] }: BuilderCompone
                 onError={(event) => { if (event.currentTarget.src !== placeholder) event.currentTarget.src = placeholder }}
                 className="h-14 w-16 shrink-0 rounded-md bg-surface object-contain" />
               <div className="min-w-0 flex-1">
-                <p className="break-words text-sm font-semibold text-text-primary">{catalogDisplay(product.name)}</p>
+                <p className="break-words text-sm font-semibold text-text-primary">{product.name}</p>
                 <p className="mt-0.5 line-clamp-2 text-xs text-text-muted">{lines.join(', ')}</p>
               </div>
             </div>

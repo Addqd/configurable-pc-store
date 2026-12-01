@@ -53,7 +53,7 @@ export function ProductInfo({
   return (
     <article className="flex min-w-0 flex-col">
       <p className="mb-2 text-sm font-medium text-primary">{catalogDisplay(product.category)}</p>
-      <h1 className="text-xl font-bold leading-tight text-text-primary sm:text-2xl">{catalogDisplay(product.name)}</h1>
+      <h1 className="text-xl font-bold leading-tight text-text-primary sm:text-2xl">{product.name}</h1>
 
       <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-primary">
         {specs.map((spec, index) => (

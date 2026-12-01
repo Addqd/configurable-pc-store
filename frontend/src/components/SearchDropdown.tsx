@@ -1,5 +1,4 @@
 import { useTranslation } from 'react-i18next'
-import { catalogDisplay } from '../i18n/catalogDisplay'
 import { useUIStore } from '../stores/uiStore'
 import { useListProductsApiV1ProductsGet, useSearchSuggestionsApiV1ProductsSearchSuggestionsGet } from '../api/generated/client'
 import { useDebouncedValue } from '../utils/useDebouncedValue'
@@ -38,9 +37,9 @@ export function SearchDropdown() {
       <div className="px-2 space-y-1">
         {results.slice(0, 5).map((product) => (
           <a key={product.id} href={`/products/${product.slug}`} className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-3 transition-colors" onClick={closeSearch}>
-            <img src={product.cover_image_url} alt={catalogDisplay(product.name)} className="w-12 h-12 rounded-lg object-cover bg-surface-3" />
+            <img src={product.cover_image_url} alt={product.name} className="w-12 h-12 rounded-lg object-cover bg-surface-3" />
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-text-primary truncate">{catalogDisplay(product.name)}</p>
+              <p className="text-sm font-medium text-text-primary truncate">{product.name}</p>
             </div>
             <span className="text-sm font-semibold text-text-primary shrink-0">{formatPrice(Number(product.price))}</span>
           </a>

@@ -1,4 +1,3 @@
-import { catalogDisplay } from '../i18n/catalogDisplay'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import placeholder from '../assets/placeholder.jpg'
@@ -53,7 +52,7 @@ export function ProductGallery({ product }: ProductGalleryProps) {
         <GalleryImage
           key={current.url}
           url={current.url}
-          alt={current.alt?.trim() || catalogDisplay(product.name)}
+          alt={current.alt?.trim() || product.name}
           className="aspect-square w-full object-contain"
         />
       </div>

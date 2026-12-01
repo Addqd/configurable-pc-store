@@ -110,7 +110,10 @@
     "invalid_credentials": "Incorrect email/username or password",
     "session_changed": "Session changed. Please try again.",
     "create_failed": "Could not create an account. Check the browser secure context.",
-    "no_session": "No active session"
+    "no_session": "No active session",
+    "request_failed": "Could not complete the request. Please try again.",
+    "registered_session_changed": "Account created, but the session changed. Please sign in manually.",
+    "registered_sign_in_failed": "Account created, but signing in failed. Please try again later."
   },
   "currency": {
     "label": "Currency",

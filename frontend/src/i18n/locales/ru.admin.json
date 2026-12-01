@@ -418,6 +418,7 @@
       "date_not_applied": "Дата не применена.",
       "date_incomplete": "Введите дату полностью.",
       "date_previous_active": "Действует прежний фильтр: {{date}}.",
+      "date_placeholder": "ДД.ММ.ГГГГ",
       "col_time": "Время",
       "col_username": "Имя пользователя",
       "col_user_id": "ID пользователя",

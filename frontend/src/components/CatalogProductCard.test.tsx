@@ -329,4 +329,20 @@ describe('CatalogProductCard — similar-products carousel', () => {
 
     expect(line.textContent).toBe('Black • ATX')
   })
+
+  it('shows the product name exactly as stored while the category is localized', async () => {
+    await act(async () => { await i18n.changeLanguage('en') })
+    // The seeded catalogue stores Russian names; the interface language translates the
+    // taxonomy, never the product name itself.
+    const card = product({ name: 'Игровой ПК RTX 4070 SUPER', category: 'Готовые сборки' })
+    const { container } = renderCard(<CatalogProductCard product={card} />)
+    const article = container.querySelector('article') as HTMLElement
+
+    expect(article.textContent).toContain('Игровой ПК RTX 4070 SUPER')
+    expect(article.textContent).not.toContain('Gaming PC RTX')
+    // The category reference label is still translated.
+    expect(article.textContent).toContain('Prebuilt PCs')
+    // Accessible names keep the stored product name too.
+    expect(within(article).getByRole('link').getAttribute('aria-label')).toBe('View details: Игровой ПК RTX 4070 SUPER')
+  })
 })
