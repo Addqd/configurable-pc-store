@@ -26,11 +26,19 @@
     <script>
       /*
         Resolve the interface language before the first paint with exactly the rules
-        `src/i18n/index.ts` applies: a saved manual choice wins, then the browser's
-        primary preferred language (`ru` / `ru-*` → Russian), then English. The splash
-        message, `<html lang>` and the window title therefore never start in the wrong
-        language. Nothing is persisted here — only an explicit choice in the language
-        switcher is.
+        `src/i18n/index.ts` applies — one algorithm in two places:
+          1. a saved manual choice (`pc-builder-lang`, only `ru`/`en`) wins;
+          2. otherwise the browser's PRIMARY preference (`navigator.languages[0]`)
+             decides, but only when it is a valid, non-empty string; an unsupported
+             primary preference yields English, never a secondary entry;
+          3. only when that entry is missing or unusable does `navigator.language`
+             decide;
+          4. the tag is trimmed and lower-cased; `ru`, `ru-*`, `ru_*` → Russian,
+             everything else → English;
+          5. missing or unreadable browser information → English.
+        The splash message, `<html lang>` and the window title therefore never start
+        in the wrong language. Nothing is persisted here — only an explicit choice in
+        the language switcher is.
       */
       (function () {
         var lang = null;
@@ -41,14 +49,24 @@
           /* Blocked storage cannot hold a manual choice; the browser decides. */
         }
         if (!lang) {
+          var normalize = function (value) {
+            return typeof value === 'string' ? value.trim().toLowerCase() : '';
+          };
+          var primary = '';
           try {
-            var preferred = (navigator.languages && navigator.languages[0]) || navigator.language || '';
-            var primary = String(preferred).trim().toLowerCase();
-            lang = (primary === 'ru' || primary.indexOf('ru-') === 0 || primary.indexOf('ru_') === 0) ? 'ru' : 'en';
+            var preferences = navigator.languages;
+            if (Array.isArray(preferences) && typeof preferences[0] === 'string') {
+              primary = normalize(preferences[0]);
+            }
           } catch {
-            /* No usable browser preference: English. */
-            lang = 'en';
+            /* Unreadable list: the single-value preference decides below. */
           }
+          if (!primary) {
+            try { primary = normalize(navigator.language); } catch { primary = ''; }
+          }
+          lang = (primary !== '' && (primary === 'ru' || primary.indexOf('ru-') === 0 || primary.indexOf('ru_') === 0))
+            ? 'ru'
+            : 'en';
         }
         document.documentElement.lang = lang;
         document.title = lang === 'en'

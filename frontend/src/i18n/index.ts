@@ -44,25 +44,37 @@ export function savedLanguage(): SupportedLanguage | undefined {
 
 /** `ru`, `ru-RU`, `RU_ru` … are Russian; every other well-formed code is not. */
 function isRussian(code: string): boolean {
-  const normalized = code.trim().toLowerCase()
-  return normalized === 'ru' || normalized.startsWith('ru-') || normalized.startsWith('ru_')
+  return code === 'ru' || code.startsWith('ru-') || code.startsWith('ru_')
+}
+
+/** Trimmed, lower-cased language tag, or `''` for anything that is not a usable string. */
+function normalizeLanguageCode(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
 }
 
 /**
- * Language of the browser itself: the visitor's primary preferred language decides
- * (`ru`/`ru-*` → Russian), and every other or unavailable preference falls back to
- * English. The web interface language is authoritative here, never the OS locale.
+ * Language of the browser itself.
+ *
+ * Exactly one algorithm, mirrored by the pre-React bootstrap in `index.html`:
+ * the visitor's *primary* preference (`navigator.languages[0]`) decides when it is a
+ * valid, non-empty string; only when that entry is missing or unusable does
+ * `navigator.language` decide. A valid but unsupported primary preference therefore
+ * yields English — a secondary entry is never consulted. `ru`/`ru-*`/`ru_*` (after
+ * trimming and lower-casing) select Russian, everything else selects English, and
+ * missing or unreadable browser information defaults to English. The web interface
+ * language is authoritative here, never the OS locale.
  */
 export function detectBrowserLanguage(nav: Navigator | undefined = typeof navigator === 'undefined' ? undefined : navigator): SupportedLanguage {
   if (!nav) return 'en'
+  let primary = ''
   try {
-    const preferred = Array.isArray(nav.languages) ? nav.languages : []
-    // `languages[0]` is the primary preference; `language` is the single-value
-    // fallback for browsers that expose no list. Malformed entries are ignored.
-    const primary = [...preferred, nav.language]
-      .find((code): code is string => typeof code === 'string' && code.trim() !== '')
-    return primary && isRussian(primary) ? 'ru' : 'en'
-  } catch { return 'en' }
+    const preferences = nav.languages
+    if (Array.isArray(preferences) && typeof preferences[0] === 'string') primary = normalizeLanguageCode(preferences[0])
+  } catch { /* unreadable list: the single-value preference decides */ }
+  if (!primary) {
+    try { primary = normalizeLanguageCode(nav.language) } catch { primary = '' }
+  }
+  return primary !== '' && isRussian(primary) ? 'ru' : 'en'
 }
 
 /**

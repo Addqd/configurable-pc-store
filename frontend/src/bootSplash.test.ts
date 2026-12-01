@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import indexHtml from '../index.html?raw'
 import appSource from './App.tsx?raw'
-import { initialLanguage } from './i18n'
+import { detectBrowserLanguage, initialLanguage } from './i18n'
 
 /**
  * The first-paint placeholder lives in `index.html` and cannot import a module, so
@@ -44,14 +44,23 @@ const EN_TITLE = 'PC Builder — Components, Prebuilts & Configurator'
 
 interface SandboxResult { lang: string; title: string; written: Array<[string, string]> }
 
-/** Runs the inline bootstrap with fake `localStorage`, `navigator` and `document`. */
-function runLanguageScript(options: {
+/** Browser-preference inputs shared by the parity matrix of both implementations. */
+interface BrowserCase {
+  name: string
+  /** `undefined` = no saved preference is set, `null` = the key is absent. */
   stored?: string | null
-  storageThrows?: boolean
   languages?: unknown
   language?: unknown
+  languagesThrow?: boolean
+  languageThrow?: boolean
   navigatorMissing?: boolean
-}): SandboxResult {
+  expected: 'ru' | 'en'
+}
+
+type SandboxOptions = Omit<BrowserCase, 'name' | 'expected'>
+
+/** Runs the inline bootstrap with fake `localStorage`, `navigator` and `document`. */
+function runLanguageScript(options: SandboxOptions & { storageThrows?: boolean }): SandboxResult {
   const written: Array<[string, string]> = []
   const storage = {
     getItem: (key: string) => {
@@ -61,9 +70,45 @@ function runLanguageScript(options: {
     setItem: (key: string, value: string) => { written.push([key, value]) },
   }
   const documentStub: { documentElement: { lang: string }; title: string } = { documentElement: { lang: '' }, title: '' }
-  const navStub = options.navigatorMissing ? undefined : { languages: options.languages, language: options.language }
+  const navStub = options.navigatorMissing ? undefined : {
+    get languages() {
+      if (options.languagesThrow) throw new Error('blocked')
+      return options.languages
+    },
+    get language() {
+      if (options.languageThrow) throw new Error('blocked')
+      return options.language
+    },
+  }
   new Function('localStorage', 'navigator', 'document', languageScript)(storage, navStub, documentStub)
   return { lang: documentStub.documentElement.lang, title: documentStub.title, written }
+}
+
+/** The same inputs through the module implementation of the application. */
+function moduleLanguage(options: SandboxOptions): 'ru' | 'en' {
+  const stub = options.navigatorMissing ? undefined : ({
+    get languages() {
+      if (options.languagesThrow) throw new Error('blocked')
+      return options.languages
+    },
+    get language() {
+      if (options.languageThrow) throw new Error('blocked')
+      return options.language
+    },
+  } as unknown as Navigator)
+  // The module reads the ambient browser, so the case's navigator is installed first.
+  vi.stubGlobal('navigator', stub)
+  const stored = options.stored
+  if (stored !== undefined) {
+    if (stored === null) localStorage.removeItem('pc-builder-lang')
+    else localStorage.setItem('pc-builder-lang', stored)
+  }
+  try {
+    return stored !== undefined ? initialLanguage() : detectBrowserLanguage()
+  } finally {
+    vi.unstubAllGlobals()
+    localStorage.removeItem('pc-builder-lang')
+  }
 }
 
 const assetPath = (name: string) => resolve(process.cwd(), 'src/assets/logo', name)
@@ -257,5 +302,60 @@ describe('boot splash language', () => {
     // `initialLanguage()` is the module-level twin of the inline bootstrap.
     expect(typeof initialLanguage()).toBe('string')
     expect(['ru', 'en']).toContain(initialLanguage())
+  })
+})
+
+/**
+ * One algorithm, two implementations.
+ *
+ * The pre-React bootstrap in `index.html` and `detectBrowserLanguage()` /
+ * `initialLanguage()` must answer identically for the same visitor, otherwise the
+ * splash paints one language and React switches to another.
+ */
+describe('browser language parity (index.html ↔ i18n module)', () => {
+  const MATRIX: BrowserCase[] = [
+    { name: 'saved RU beats an English browser', stored: 'ru', languages: ['en-US'], language: 'en-US', expected: 'ru' },
+    { name: 'saved EN beats a Russian browser', stored: 'en', languages: ['ru-RU'], language: 'ru-RU', expected: 'en' },
+    { name: 'an unsupported saved value is ignored', stored: 'de', languages: ['ru-RU'], language: 'ru-RU', expected: 'ru' },
+    { name: 'a Russian primary preference', stored: null, languages: ['ru-RU'], language: 'en-US', expected: 'ru' },
+    { name: 'a bare Russian code', stored: null, languages: ['RU'], language: 'en', expected: 'ru' },
+    { name: 'a Russian underscore variant', stored: null, languages: ['ru_BY'], language: 'en', expected: 'ru' },
+    { name: 'surrounding whitespace and mixed case', stored: null, languages: ['  RU-ru\t'], language: 'en', expected: 'ru' },
+    { name: 'an English primary preference', stored: null, languages: ['en-GB'], language: 'ru-RU', expected: 'en' },
+    { name: 'another valid but unsupported language', stored: null, languages: ['ja-JP'], language: 'ru-RU', expected: 'en' },
+    { name: 'an unsupported primary never falls through to a Russian secondary', stored: null, languages: ['de-DE', 'ru-RU'], language: 'ru-RU', expected: 'en' },
+    { name: 'an empty first entry falls back to navigator.language', stored: null, languages: ['', 'ru-RU'], language: 'ru-RU', expected: 'ru' },
+    { name: 'an empty first entry never promotes a Russian secondary entry', stored: null, languages: ['', 'ru-RU'], language: 'en-US', expected: 'en' },
+    { name: 'an empty first entry with no language', stored: null, languages: [''], language: '', expected: 'en' },
+    { name: 'non-string entries fall back to navigator.language', stored: null, languages: [null, 42], language: 'ru-RU', expected: 'ru' },
+    { name: 'a non-array languages value falls back to navigator.language', stored: null, languages: 'ru-RU', language: 'ru-RU', expected: 'ru' },
+    { name: 'no list at all, only navigator.language', stored: null, languages: undefined, language: 'ru-RU', expected: 'ru' },
+    { name: 'an unreadable language list', stored: null, languagesThrow: true, languages: ['ru-RU'], language: 'ru-RU', expected: 'ru' },
+    { name: 'both browser properties unreadable', stored: null, languagesThrow: true, languageThrow: true, expected: 'en' },
+    { name: 'no navigator at all', stored: null, navigatorMissing: true, expected: 'en' },
+    { name: 'a saved choice is read before the browser', stored: 'en', languagesThrow: true, languageThrow: true, expected: 'en' },
+  ]
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.removeItem('pc-builder-lang')
+  })
+
+  it.each(MATRIX)('the pre-React bootstrap resolves $name to $expected', (entry) => {
+    const result = runLanguageScript(entry)
+    expect(result.lang).toBe(entry.expected)
+    // A detected language is never persisted as a manual choice.
+    expect(result.written).toEqual([])
+  })
+
+  it.each(MATRIX)('the i18n module resolves $name to $expected', (entry) => {
+    expect(moduleLanguage(entry)).toBe(entry.expected)
+  })
+
+  it.each(MATRIX)('both implementations agree for $name', (entry) => {
+    const fromBootstrap = runLanguageScript(entry).lang
+    const fromModule = moduleLanguage(entry)
+    expect(fromBootstrap).toBe(fromModule)
+    expect(fromBootstrap).toBe(entry.expected)
   })
 })

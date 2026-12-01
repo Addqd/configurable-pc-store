@@ -40,12 +40,32 @@ describe('browser language detection', () => {
   it('only the primary preference decides', () => {
     expect(detectBrowserLanguage(nav(['ru-RU', 'en-US'], 'en-US'))).toBe('ru')
     expect(detectBrowserLanguage(nav(['en-US', 'ru-RU'], 'ru-RU'))).toBe('en')
+    // A valid but unsupported primary preference is English: a later, Russian entry is
+    // never consulted. `index.html` implements the same rule.
+    expect(detectBrowserLanguage(nav(['de-DE', 'ru-RU'], 'ru-RU'))).toBe('en')
   })
 
   it('falls back to navigator.language when no list is exposed', () => {
     expect(detectBrowserLanguage(nav(undefined, 'ru-RU'))).toBe('ru')
     expect(detectBrowserLanguage(nav([], 'ru'))).toBe('ru')
     expect(detectBrowserLanguage(nav(undefined, 'fr-FR'))).toBe('en')
+    // A non-array list is unusable information, not a preference list.
+    expect(detectBrowserLanguage(nav('ru-RU', 'ru-RU'))).toBe('ru')
+  })
+
+  it('falls back to navigator.language when the first entry is unusable', () => {
+    // An empty or non-string primary entry does not promote a secondary array entry.
+    expect(detectBrowserLanguage(nav(['', 'ru-RU'], 'ru-RU'))).toBe('ru')
+    expect(detectBrowserLanguage(nav(['', 'ru-RU'], 'en-US'))).toBe('en')
+    expect(detectBrowserLanguage(nav([null, 'ru-RU'], 'en-US'))).toBe('en')
+    expect(detectBrowserLanguage(nav([42], 'ru-RU'))).toBe('ru')
+    expect(detectBrowserLanguage(nav(['   '], 'ru-RU'))).toBe('ru')
+  })
+
+  it('trims and lower-cases the chosen tag', () => {
+    expect(detectBrowserLanguage(nav(['  RU-ru\t'], 'en'))).toBe('ru')
+    expect(detectBrowserLanguage(nav(['ru_BY'], 'en'))).toBe('ru')
+    expect(detectBrowserLanguage(nav(undefined, ' RU '))).toBe('ru')
   })
 
   it('defaults to English for missing, empty or malformed preferences', () => {
@@ -54,6 +74,20 @@ describe('browser language detection', () => {
     expect(detectBrowserLanguage(nav([''], ''))).toBe('en')
     expect(detectBrowserLanguage(nav([null, 42], undefined))).toBe('en')
     expect(detectBrowserLanguage(nav('ru-RU', ''))).toBe('en')
+  })
+
+  it('falls back to navigator.language when the list itself cannot be read', () => {
+    const throwingList = {
+      get languages(): unknown { throw new Error('blocked') },
+      get language() { return 'ru-RU' },
+    } as unknown as Navigator
+    expect(detectBrowserLanguage(throwingList)).toBe('ru')
+
+    const nothingReadable = {
+      get languages(): unknown { throw new Error('blocked') },
+      get language(): string { throw new Error('blocked') },
+    } as unknown as Navigator
+    expect(detectBrowserLanguage(nothingReadable)).toBe('en')
   })
 
   it('uses the ambient browser when the argument is omitted, and English without one', () => {
