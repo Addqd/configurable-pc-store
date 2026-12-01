@@ -38,7 +38,7 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
   return (
     <article className={`group relative flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:border-border-hover hover:shadow-md${compact ? ' h-full' : ''}`}>
       {/* One accessible stretched link makes the entire card a details target; the cart button stays above it. */}
-      <Link to={`/products/${product.slug}`} className="absolute inset-0 z-10 rounded-lg" aria-label={t('product.details_label', { name: catalogDisplay(product.name) })} />
+      <Link to={`/products/${product.slug}`} className="absolute inset-0 z-10 rounded-lg" aria-label={t('product.details_label', { name: product.name })} />
       <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-surface-3">
         {imageState === 'loading' && <Skeleton className="absolute inset-0 rounded-none" />}
         <img ref={imgRef} src={product.image} alt={product.name} loading="lazy" onLoad={onLoad} onError={onError} className="h-full w-full object-contain p-2" />
@@ -58,7 +58,7 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
           : 'flex min-h-[6.25rem] flex-1 flex-col justify-between'}>
           <p className={compact
             ? 'text-sm font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'
-            : 'mb-1 text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'} title={catalogDisplay(product.name)}>{catalogDisplay(product.name)}</p>
+            : 'mb-1 text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'} title={product.name}>{product.name}</p>
           {compact
             ? lines.length > 0 && <p className="overflow-hidden whitespace-nowrap text-[11px] leading-4 text-text-muted mask-r-from-85%" title={compactLine}>
               {lines.map((spec, i) => (
@@ -77,14 +77,14 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
         {compact ? (
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="whitespace-nowrap text-lg font-bold text-text-primary">{formatPrice(product.price)}</p>
-            <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-text-secondary transition-colors hover:border-primary hover:text-primary disabled:opacity-60" aria-label={t('product.add_to_cart_named', { name: catalogDisplay(product.name) })}>
+            <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-text-secondary transition-colors hover:border-primary hover:text-primary disabled:opacity-60" aria-label={t('product.add_to_cart_named', { name: product.name })}>
               <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
             </button>
           </div>
         ) : (
           <>
             <p className="mt-1 mb-1.5 whitespace-nowrap text-sm font-bold text-text-primary">{formatPrice(product.price)}</p>
-            <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: catalogDisplay(product.name) })}>
+            <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: product.name })}>
               <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
             </button>
           </>

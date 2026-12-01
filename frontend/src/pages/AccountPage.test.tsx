@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
 import { AccountPage } from './AccountPage'
+import { i18n } from '../i18n'
 import { useAccountStore } from '../stores/accountStore'
 import { useCartStore } from '../stores/cartStore'
 import { useUIStore } from '../stores/uiStore'
@@ -43,6 +44,31 @@ describe('account page session isolation', () => {
     expect((screen.getByLabelText('Текущий пароль') as HTMLInputElement).value).toBe('')
     expect(screen.queryByRole('button', { name: 'Да, удалить' })).toBeNull()
     expect(screen.queryByDisplayValue('Unsaved secret name')).toBeNull()
+  })
+})
+
+describe('account password field accessibility', () => {
+  const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
+  beforeEach(() => {
+    act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
+  })
+  afterEach(async () => { await act(async () => { await i18n.changeLanguage('ru') }) })
+
+  it('labels the visibility toggle in Russian', () => {
+    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать: Текущий пароль' }))
+    expect(screen.getByRole('button', { name: 'Скрыть: Текущий пароль' })).toBeTruthy()
+  })
+
+  it('labels the visibility toggle in English', async () => {
+    await act(async () => { await i18n.changeLanguage('en') })
+    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show: Current password' }))
+    expect(screen.getByRole('button', { name: 'Hide: Current password' })).toBeTruthy()
+    // No Russian accessibility label survives the switch.
+    expect(screen.queryByRole('button', { name: /Показать|Скрыть/ })).toBeNull()
   })
 })
 

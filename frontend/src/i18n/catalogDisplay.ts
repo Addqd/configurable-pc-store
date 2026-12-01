@@ -5,11 +5,16 @@ import {
   translateCharacteristicUnits,
 } from './characteristics'
 
-/** Localize existing demo-catalog descriptions at render time only.
- * Never mutate product.category, product.specs, cart snapshots, or saved builds.
+/** Localize catalogue reference labels at render time only.
+ * Never mutate product.category, product.specs, cart snapshots, or saved builds, and
+ * never rewrite source-owned text: product names, descriptions, review bodies, store
+ * replies, usernames and build names are displayed exactly as they are stored.
  *
- * Characteristic labels, units and categorical values are resolved by
- * `./characteristics`, which owns that dictionary for every consumer.
+ * What this function localizes is the structured catalogue vocabulary: category and
+ * product-type names, builder slot names, characteristic labels, units and the
+ * recognized categorical characteristic values (`./characteristics` owns that
+ * dictionary for every consumer). An unknown value is returned unchanged, never
+ * replaced with an invented translation.
  */
 const catalogNames: Record<string, string> = {
   'Готовые сборки': 'Prebuilt PCs', 'Видеокарты': 'Graphics cards',
@@ -44,34 +49,11 @@ const catalogNames: Record<string, string> = {
   'Недостаточно данных о потреблении CPU/GPU или мощности БП': 'Insufficient CPU/GPU draw or PSU wattage data',
   'Нужен список поддерживаемых форм-факторов корпуса': 'Case-supported form factors must be confirmed',
 }
-const replacements: ReadonlyArray<[RegExp, string]> = [
-  [/^Игровой ПК/g, 'Gaming PC'],
-  [/^Стриминговый ПК/g, 'Streaming PC'],
-  [/^Рабочая станция/g, 'Workstation'],
-  [/^Компактный ПК/g, 'Compact PC'],
-]
 export function catalogDisplay(value: string, language = i18n.resolvedLanguage): string {
   if (language !== 'en') return value
   // Labels, categorical values and units come from the shared characteristic
   // dictionary, so the storefront never keeps a second, drifting copy of them.
   let out = translateCharacteristicLabel(translateCharacteristicCategoricalValue(value), language)
   out = catalogNames[out] ?? out
-  out = translateCharacteristicUnits(out, language)
-  for (const [pattern, replacement] of replacements) out = out.replace(pattern, replacement)
-  return out
-}
-
-const demoReviewsEN: Record<string, string> = {
-  'Демонстрационный отзыв: карточка видеокарты удобна для сравнения характеристик.': 'Demo review: the graphics card page makes it easy to compare specifications.',
-  'Демонстрационный отзыв: хотелось бы больше фотографий товара.': 'Demo review: more product photos would be helpful.',
-  'Демонстрационный отзыв: описание помогло ознакомиться с параметрами.': 'Demo review: the description helped me understand the specifications.',
-  'Демонстрационный отзыв: основные параметры процессора видны сразу.': 'Demo review: key processor specs are immediately visible.',
-  'Демонстрационный отзыв: удобно смотреть сокет и количество ядер.': 'Demo review: easy to check the socket and core count.',
-  'Демонстрационный отзыв: удобно проверять форм-фактор и тип памяти.': 'Demo review: convenient form-factor and memory-type details.',
-  'Демонстрационный отзыв: информация о разъёмах пригодилась бы подробнее.': 'Demo review: more detailed connectivity information would be useful.',
-  'Демонстрационный отзыв: состав сборки показан понятно.': 'Demo review: the build components are clearly presented.',
-  'Демонстрационный отзыв: удобно видеть основные комплектующие.': 'Demo review: key components are easy to see.',
-}
-export function demoReviewDisplay(text: string): string {
-  return i18n.resolvedLanguage === 'en' ? (demoReviewsEN[text] ?? text) : text
+  return translateCharacteristicUnits(out, language)
 }

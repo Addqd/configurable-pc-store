@@ -288,4 +288,25 @@ describe('ProductReviews store replies', () => {
       await act(async () => { await i18n.changeLanguage('ru') })
     }
   })
+
+  it('shows the customer text and the store reply exactly as stored in English', async () => {
+    await act(async () => { await i18n.changeLanguage('en') })
+    const stored = {
+      ...repliedReview(1, 'Спасибо за отзыв! Рады, что сборка подошла.'),
+      text: 'Отличная видеокарта: тихая и быстрая, рекомендую.',
+      author: 'Иван П.',
+    }
+    try {
+      render(<ProductReviews {...base} reviews={[stored]} />)
+
+      // The interface label is translated…
+      expect(screen.getByText('Store reply')).toBeTruthy()
+      // …while the review body and the store answer keep their stored wording.
+      expect(screen.getByText(stored.text)).toBeTruthy()
+      expect(screen.getByText('Спасибо за отзыв! Рады, что сборка подошла.')).toBeTruthy()
+      expect(screen.getByText('Иван П.')).toBeTruthy()
+    } finally {
+      await act(async () => { await i18n.changeLanguage('ru') })
+    }
+  })
 })

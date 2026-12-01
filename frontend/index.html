@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PC Builder — Комплектующие, сборки, конфигуратор</title>
+    <title>PC Builder — Комплектующие, Сборки и Конфигуратор</title>
     <script>
       /*
         Apply the saved theme before anything becomes visible. The splash below and
@@ -21,6 +21,39 @@
         } catch {
           /* Missing, blocked or malformed preferences keep the light default. */
         }
+      })();
+    </script>
+    <script>
+      /*
+        Resolve the interface language before the first paint with exactly the rules
+        `src/i18n/index.ts` applies: a saved manual choice wins, then the browser's
+        primary preferred language (`ru` / `ru-*` → Russian), then English. The splash
+        message, `<html lang>` and the window title therefore never start in the wrong
+        language. Nothing is persisted here — only an explicit choice in the language
+        switcher is.
+      */
+      (function () {
+        var lang = null;
+        try {
+          var saved = localStorage.getItem('pc-builder-lang');
+          if (saved === 'ru' || saved === 'en') lang = saved;
+        } catch {
+          /* Blocked storage cannot hold a manual choice; the browser decides. */
+        }
+        if (!lang) {
+          try {
+            var preferred = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+            var primary = String(preferred).trim().toLowerCase();
+            lang = (primary === 'ru' || primary.indexOf('ru-') === 0 || primary.indexOf('ru_') === 0) ? 'ru' : 'en';
+          } catch {
+            /* No usable browser preference: English. */
+            lang = 'en';
+          }
+        }
+        document.documentElement.lang = lang;
+        document.title = lang === 'en'
+          ? 'PC Builder — Components, Prebuilts & Configurator'
+          : 'PC Builder — Комплектующие, Сборки и Конфигуратор';
       })();
     </script>
     <style>
@@ -162,6 +195,25 @@
         color: #cfeaf7;
       }
 
+      /*
+        The message follows the document language resolved above. Both wordings are
+        present in the first frame and only the matching one is painted, so a visitor
+        never sees the other language flash before the application mounts. The
+        hidden wording is `display: none`, keeping it out of the layout and out of the
+        accessibility tree; typography and spacing stay those of `.boot-message`.
+      */
+      #boot-splash .boot-message[lang="en"] {
+        display: none;
+      }
+
+      html[lang="en"] #boot-splash .boot-message[lang="ru"] {
+        display: none;
+      }
+
+      html[lang="en"] #boot-splash .boot-message[lang="en"] {
+        display: block;
+      }
+
       @keyframes boot-splash-spin {
         from { transform: rotate(269deg); }
         to { transform: rotate(629deg); }
@@ -198,7 +250,8 @@
         <circle class="boot-spinner-track" cx="50" cy="50" r="44.57" />
         <circle class="boot-spinner-arc" cx="50" cy="50" r="44.57" />
       </svg>
-      <p class="boot-message">Подождите, страница загружается...</p>
+      <p class="boot-message" lang="ru">Подождите, страница загружается...</p>
+      <p class="boot-message" lang="en">Please wait, the page is loading...</p>
     </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

@@ -418,6 +418,7 @@
       "date_not_applied": "The date was not applied.",
       "date_incomplete": "Enter the complete date.",
       "date_previous_active": "The previous filter is still active: {{date}}.",
+      "date_placeholder": "DD.MM.YYYY",
       "col_time": "Time",
       "col_username": "Username",
       "col_user_id": "User ID",

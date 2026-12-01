@@ -148,7 +148,7 @@ export function DateFilterField({
         selected={dateFromIso(value)}
         dateFormat="dd.MM.yyyy"
         locale={i18n.resolvedLanguage === 'en' ? enGB : ru}
-        placeholderText="ДД.ММ.ГГГГ"
+        placeholderText={t('admin.events.date_placeholder')}
         autoComplete="off"
         className={`${adminControl} h-9`}
         popperPlacement="bottom-start"

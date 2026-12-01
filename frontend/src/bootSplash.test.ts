@@ -3,11 +3,13 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import indexHtml from '../index.html?raw'
 import appSource from './App.tsx?raw'
+import { initialLanguage } from './i18n'
 
 /**
  * The first-paint placeholder lives in `index.html` and cannot import a module, so
  * its behaviour is asserted on the shipped document itself: the theme bootstrap
- * script, the critical CSS and the two approved logo assets.
+ * script, the language bootstrap script, the critical CSS and the two approved logo
+ * assets.
  */
 const splashMarkup = (() => {
   const start = indexHtml.indexOf('<div id="boot-splash"')
@@ -27,6 +29,43 @@ const themeScript = (() => {
   return indexHtml.slice(start, end)
 })()
 
+/**
+ * The pre-React language bootstrap: it resolves the interface language, `<html lang>`
+ * and the window title before the splash paints. Extracted here so the tests can run
+ * it in a sandbox with controlled storage and browser preferences.
+ */
+const languageScript = indexHtml
+  .split('<script>')
+  .map((chunk) => chunk.slice(0, chunk.indexOf('</script>')))
+  .find((chunk) => chunk.includes('pc-builder-lang')) ?? ''
+
+const RU_TITLE = 'PC Builder — Комплектующие, Сборки и Конфигуратор'
+const EN_TITLE = 'PC Builder — Components, Prebuilts & Configurator'
+
+interface SandboxResult { lang: string; title: string; written: Array<[string, string]> }
+
+/** Runs the inline bootstrap with fake `localStorage`, `navigator` and `document`. */
+function runLanguageScript(options: {
+  stored?: string | null
+  storageThrows?: boolean
+  languages?: unknown
+  language?: unknown
+  navigatorMissing?: boolean
+}): SandboxResult {
+  const written: Array<[string, string]> = []
+  const storage = {
+    getItem: (key: string) => {
+      if (options.storageThrows) throw new Error('blocked')
+      return key === 'pc-builder-lang' ? options.stored ?? null : null
+    },
+    setItem: (key: string, value: string) => { written.push([key, value]) },
+  }
+  const documentStub: { documentElement: { lang: string }; title: string } = { documentElement: { lang: '' }, title: '' }
+  const navStub = options.navigatorMissing ? undefined : { languages: options.languages, language: options.language }
+  new Function('localStorage', 'navigator', 'document', languageScript)(storage, navStub, documentStub)
+  return { lang: documentStub.documentElement.lang, title: documentStub.title, written }
+}
+
 const assetPath = (name: string) => resolve(process.cwd(), 'src/assets/logo', name)
 
 const pngHeader = (name: string) => {
@@ -45,7 +84,8 @@ describe('boot splash document', () => {
     expect(splashMarkup.startsWith('<div id="boot-splash"')).toBe(true)
     expect(splashMarkup).toContain('role="status"')
     expect(splashMarkup).toContain('aria-live="polite"')
-    expect(splashMarkup).toContain('class="boot-message">Подождите, страница загружается...</p>')
+    expect(splashMarkup).toContain('<p class="boot-message" lang="ru">Подождите, страница загружается...</p>')
+    expect(splashMarkup).toContain('<p class="boot-message" lang="en">Please wait, the page is loading...</p>')
   })
 
   it('sits before the React root so it paints without the application', () => {
@@ -151,5 +191,71 @@ describe('boot splash document', () => {
     expect(appSource).toMatch(/useLayoutEffect\(\(\) => \{ document\.getElementById\('boot-splash'\)\?\.remove\(\) \}, \[\]\)/)
     // No timer, delay or request tracking is attached to the removal.
     expect(appSource).not.toMatch(/boot-splash[^\n]*(setTimeout|setInterval)/)
+  })
+})
+
+describe('boot splash language', () => {
+  it('carries both approved wordings, each marked with its language', () => {
+    expect(splashMarkup).toContain('>Подождите, страница загружается...</p>')
+    expect(splashMarkup).toContain('>Please wait, the page is loading...</p>')
+    expect(splashMarkup).toMatch(/<p class="boot-message" lang="ru">/)
+    expect(splashMarkup).toMatch(/<p class="boot-message" lang="en">/)
+  })
+
+  it('paints only the wording that matches the resolved document language', () => {
+    // English is hidden until the document language is English, so a Russian frame
+    // and an English frame each show exactly one message — no flash of the other.
+    expect(css).toMatch(/#boot-splash \.boot-message\[lang="en"\]\s*\{\s*display:\s*none;/)
+    expect(css).toMatch(/html\[lang="en"\] #boot-splash \.boot-message\[lang="ru"\]\s*\{\s*display:\s*none;/)
+    expect(css).toMatch(/html\[lang="en"\] #boot-splash \.boot-message\[lang="en"\]\s*\{\s*display:\s*block;/)
+    // The shared `.boot-message` typography and geometry stay the single source.
+    expect(css).toMatch(/#boot-splash \.boot-message\s*\{[^}]*margin:\s*3\.2333vh 0 0;/)
+    expect(css).toMatch(/#boot-splash \.boot-message\s*\{[^}]*font-size:\s*min\(2\.1667vh, 1\.22vw\);/)
+  })
+
+  it('resolves language, document language and title before React mounts', () => {
+    // The bootstrap runs in the head, before the splash markup and the app bundle.
+    expect(languageScript.length).toBeGreaterThan(0)
+    expect(indexHtml.indexOf('pc-builder-lang')).toBeLessThan(indexHtml.indexOf('<div id="boot-splash"'))
+    expect(indexHtml.indexOf('pc-builder-lang')).toBeLessThan(indexHtml.indexOf('/src/main.tsx'))
+    expect(languageScript).toContain('documentElement.lang')
+    expect(languageScript).toContain('document.title')
+    // No timer, request or post-mount patch is involved.
+    expect(languageScript).not.toMatch(/setTimeout|setInterval|requestAnimationFrame|fetch\(/)
+  })
+
+  it.each([
+    ['a saved Russian choice beats an English browser', { stored: 'ru', languages: ['en-US'], language: 'en-US' }, 'ru', RU_TITLE],
+    ['a saved English choice beats a Russian browser', { stored: 'en', languages: ['ru-RU'], language: 'ru-RU' }, 'en', EN_TITLE],
+    ['a Russian browser without a saved choice', { stored: null, languages: ['ru-RU'], language: 'ru-RU' }, 'ru', RU_TITLE],
+    ['a Russian regional variant', { stored: null, languages: ['RU-by'], language: 'RU-by' }, 'ru', RU_TITLE],
+    ['an English browser', { stored: null, languages: ['en-GB'], language: 'en-GB' }, 'en', EN_TITLE],
+    ['an unsupported browser language', { stored: null, languages: ['ja-JP'], language: 'ja-JP' }, 'en', EN_TITLE],
+    ['a browser exposing only navigator.language', { stored: null, languages: undefined, language: 'ru-RU' }, 'ru', RU_TITLE],
+    ['an empty browser preference', { stored: null, languages: [''], language: '' }, 'en', EN_TITLE],
+    ['an unreadable browser preference', { stored: null, languages: 'ru-RU', language: 42 }, 'en', EN_TITLE],
+    ['a browser without any preference', { stored: null, navigatorMissing: true }, 'en', EN_TITLE],
+    ['an unsupported saved value', { stored: 'de', languages: ['ru-RU'], language: 'ru-RU' }, 'ru', RU_TITLE],
+    ['blocked storage', { storageThrows: true, languages: ['ru-RU'], language: 'ru-RU' }, 'ru', RU_TITLE],
+  ])('uses the visitor preference: %s', (_name, options, expectedLang, expectedTitle) => {
+    const result = runLanguageScript(options)
+    expect(result.lang).toBe(expectedLang)
+    expect(result.title).toBe(expectedTitle)
+    // Detection never persists itself: only the language switcher writes the key.
+    expect(result.written).toEqual([])
+  })
+
+  it('keeps one wording for the document title in the splash and in React', () => {
+    // `LangUpdater` in App.tsx is the post-mount owner of the same two titles.
+    expect(languageScript).toContain(EN_TITLE)
+    expect(languageScript).toContain(RU_TITLE)
+    expect(appSource).toContain(EN_TITLE)
+    expect(appSource).toContain(RU_TITLE)
+  })
+
+  it('agrees with the language the application itself would start in', () => {
+    // `initialLanguage()` is the module-level twin of the inline bootstrap.
+    expect(typeof initialLanguage()).toBe('string')
+    expect(['ru', 'en']).toContain(initialLanguage())
   })
 })

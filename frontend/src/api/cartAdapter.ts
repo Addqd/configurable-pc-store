@@ -1,6 +1,7 @@
 import type { CartOut, OrderOut } from './generated/model'
 import type { BuildComponent, CartItem, Order } from '../stores/cartStore'
 import type { ProductCharacteristic } from '../data/product'
+import i18n from '../i18n'
 import placeholder from '../assets/placeholder.jpg'
 
 /** Structured short characteristics of a cart line, when the API sent them. */
@@ -38,13 +39,17 @@ function components(value: unknown): BuildComponent[] {
 export function cartItems(cart: CartOut): CartItem[] {
   return (cart.items ?? []).map(item => {
     if (item.kind === 'custom_build') return {
-      id: item.id, name: typeof item.build_snapshot?.name === 'string' ? item.build_snapshot.name : 'Сборка ПК', price: Number(item.unit_price), quantity: item.quantity,
+      // Only the display fallback for an unnamed build is localized; a real build
+      // name is the customer's own text and is shown exactly as it was saved.
+      id: item.id, name: typeof item.build_snapshot?.name === 'string' ? item.build_snapshot.name : i18n.t('cart.unnamed_build'), price: Number(item.unit_price), quantity: item.quantity,
       image: placeholder, description: '', components: components(item.build_snapshot?.components), isExpanded: true,
     }
     const product = item.product
     const characteristics = shortCharacteristics(product?.short_characteristics)
     return {
-      id: item.id, name: typeof product?.name === 'string' ? product.name : 'Товар недоступен',
+      // The product name is source-owned data and is never rewritten; this label is
+      // only the fallback for a line whose product is no longer available.
+      id: item.id, name: typeof product?.name === 'string' ? product.name : i18n.t('cart.product_unavailable'),
       price: Number(item.unit_price), quantity: item.quantity,
       image: typeof product?.cover_image_url === 'string' ? product.cover_image_url : placeholder,
       category: typeof product?.category === 'string' ? product.category : '',

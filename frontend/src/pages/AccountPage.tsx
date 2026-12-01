@@ -4,6 +4,7 @@ import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
 import { useAccountStore, selectActiveAccount, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { notifications } from '../lib/notifications'
+import { knownError } from '../i18n/format'
 import { useGetOrdersApiV1CartOrdersGet, useGetProfileApiV1ProfileGet } from '../api/generated/client'
 import { useUIStore } from '../stores/uiStore'
 import placeholder from '../assets/placeholder.jpg'
@@ -28,7 +29,9 @@ function PasswordField({ id, labelKey, value, onChange }: {
         <button
           type="button" onClick={() => setVisible((v) => !v)}
           className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-md flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface-3"
-          aria-label={visible ? `Скрыть: ${t(labelKey)}` : `Показать: ${t(labelKey)}`}
+          aria-label={visible
+            ? t('auth.hide_password', { label: t(labelKey) })
+            : t('auth.show_password', { label: t(labelKey) })}
         >{visible ? <FiEye className="w-4 h-4" /> : <FiEyeOff className="w-4 h-4" />}</button>
       </div>
     </div>
@@ -37,20 +40,22 @@ function PasswordField({ id, labelKey, value, onChange }: {
 
 async function imageToAvatar(file: File): Promise<string> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error('Можно загрузить только JPG, PNG или WebP')
+    // A translation key, not a sentence: the caller displays it with `t()` so the
+    // message follows the interface language.
+    throw new Error('account.avatar_error_type')
   }
-  if (file.size > 5 * 1024 * 1024) throw new Error('Изображение должно быть меньше 5 МБ')
+  if (file.size > 5 * 1024 * 1024) throw new Error('account.avatar_error_size')
   const objectUrl = URL.createObjectURL(file)
   try {
     const image = new Image()
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve()
-      image.onerror = () => reject(new Error('Файл изображения повреждён'))
+      image.onerror = () => reject(new Error('account.avatar_error_corrupt'))
       image.src = objectUrl
     })
     const canvas = document.createElement('canvas')
     const context = canvas.getContext('2d')
-    if (!context) throw new Error('Невозможно обработать изображение')
+    if (!context) throw new Error('account.avatar_error_process')
     const side = Math.min(image.naturalWidth, image.naturalHeight)
     // The existing backend accepts avatar URLs up to 2048 characters.
     for (const size of [128, 96, 64, 48, 32, 24]) {
@@ -127,9 +132,11 @@ function AccountContent() {
     const result = await updateProfile({ displayName: name, email })
     if (result.success) notifications.success('notifications.account.saved', { session })
     else {
-      // The server's own wording (e.g. a taken email) stays next to the fields as
-      // the actionable detail; the shared notification reports the failure.
-      setProfileError(result.error)
+      // The store answers with its own wording (e.g. a taken email); the shared
+      // `knownError()` turns the known ones into the current interface language and
+      // leaves an unrecognized message untouched. The shared notification reports
+      // the failure.
+      setProfileError(knownError(result.error))
       notifications.error('notifications.account.save_failed', { session })
     }
   }
@@ -150,7 +157,7 @@ function AccountContent() {
         // account-specific result stays bound to its session.
         notifications.success('notifications.account.password_changed', { session: null })
         openAuthModal('login')
-      } else setPasswordError(result.error)
+      } else setPasswordError(knownError(result.error))
     } catch { setPasswordError(t('account.password_change_error')) }
     finally { setChangingPassword(false) }
   }
