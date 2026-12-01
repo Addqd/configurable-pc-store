@@ -123,18 +123,20 @@ export function ProductGalleryEditor({
   }
 
   const handleDrop = (event: DragEvent<HTMLDivElement>, index: number) => {
+    // External files belong to the parent gallery upload handler: this handler must
+    // not cancel them, or the file dropped on an occupied tile would be lost.
+    if (!isInternalDrag(event)) return
+
     event.preventDefault()
-    // Never let the outer file-drop zone see a tile drop: its handler would otherwise
-    // import the dragged image as a new gallery item. The marker already prevents that;
-    // stopping propagation keeps the boundary independent of whether a browser exposes
-    // custom drag types during dragover/drop.
+    // An internal move is handled here only: the outer file-drop zone must never see
+    // it, because a browser reports `Files` for a dragged image.
     event.stopPropagation()
+
     const from = dragIndexRef.current
-    if (disabled || from === null || from === index) {
-      endDrag()
-      return
+    if (!disabled && from !== null && from !== index) {
+      onReorder(from, index)
     }
-    onReorder(from, index)
+
     endDrag()
   }
 

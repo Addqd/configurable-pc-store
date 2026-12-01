@@ -186,14 +186,35 @@ describe('gallery internal drag with a browser-native file payload', () => {
     expect(onAddFiles).not.toHaveBeenCalled()
   })
 
-  it('never forwards a tile drop to the file importer, even without our marker', () => {
-    // A browser that hides the custom drag type during drop still must not let a tile
-    // drop reach the outer import handler.
+  it('imports a file dropped onto an occupied tile exactly once', () => {
     const { onAddFiles, onReorder, zone } = setup({ items })
-    const foreignDrop = dragTransfer(['Files'], [droppedFile()])
+    const file = droppedFile()
+    const osDrop = dragTransfer(['Files'], [file])
 
-    fireEvent.drop(tileAt(zone, 1), { dataTransfer: foreignDrop })
+    // A real external drag over a tile: the tile itself must not swallow it, so the
+    // gallery shows its file-hover state and receives the drop for importing.
+    fireEvent.dragEnter(tileAt(zone, 0), { dataTransfer: osDrop })
+    fireEvent.dragOver(tileAt(zone, 0), { dataTransfer: osDrop })
+    expect(zone.className).toContain('border-primary')
 
+    fireEvent.drop(tileAt(zone, 0), { dataTransfer: osDrop })
+
+    expect(onAddFiles).toHaveBeenCalledTimes(1)
+    expect(onAddFiles.mock.calls[0]?.[0]).toEqual([file])
+    expect(onReorder).not.toHaveBeenCalled()
+  })
+
+  it('does not append an image when the gallery is already at its maximum', () => {
+    const fullGallery = Array.from({ length: 10 }, (_, index) => ({
+      key: `item-${index}`,
+      id: index + 1,
+      url: `/photo-${index}.png`,
+    }))
+    const { onAddFiles, onReorder, zone } = setup({ items: fullGallery })
+
+    fireEvent.drop(tileAt(zone, 0), { dataTransfer: dragTransfer(['Files'], [droppedFile()]) })
+
+    // The limit is enforced by the gallery before it asks for an upload.
     expect(onAddFiles).not.toHaveBeenCalled()
     expect(onReorder).not.toHaveBeenCalled()
   })
@@ -214,6 +235,11 @@ describe('gallery internal drag with a browser-native file payload', () => {
     fireEvent.drop(tileAt(zone, 1), { dataTransfer: drag })
     expect(onReorder).not.toHaveBeenCalled()
     expect(onAddFiles).not.toHaveBeenCalled()
+
+    // A genuine external file cannot be imported into a disabled gallery either.
+    fireEvent.drop(tileAt(zone, 1), { dataTransfer: dragTransfer(['Files'], [droppedFile()]) })
+    expect(onAddFiles).not.toHaveBeenCalled()
+    expect(onReorder).not.toHaveBeenCalled()
   })
 
   it('still imports a genuine operating-system drop onto the gallery', () => {
