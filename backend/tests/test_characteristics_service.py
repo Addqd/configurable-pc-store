@@ -18,6 +18,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from app.services import spec_service
 from app.services.errors import InvalidInputError
@@ -684,3 +685,95 @@ def test_editor_payload_exposes_ids_editor_limits_and_the_full_dictionary() -> N
         "max_value": "1000",
         "decimal_places": 2,
     }
+
+
+# ── ensure_option: dictionary uniquess without a database ──────────────────────
+
+
+class _Result:
+    def __init__(self, value):
+        self._value = value
+
+    def scalar_one_or_none(self):
+        return self._value
+
+
+class _RecordingSession:
+    """Minimal `Session` double: answers the reads in order and records statements."""
+
+    def __init__(self, reads: list[int | None], inserted: int | None = None) -> None:
+        self._reads = list(reads)
+        self._inserted = inserted
+        self.reads: list[object] = []
+        self.inserts: list[object] = []
+
+    def scalar(self, statement):
+        self.reads.append(statement)
+        return self._reads.pop(0)
+
+    def execute(self, statement):
+        self.inserts.append(statement)
+        return _Result(self._inserted)
+
+
+def _compiled(statement) -> str:
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def test_ensure_option_returns_an_existing_case_and_whitespace_variant() -> None:
+    # `am4` normalises to the canonical `AM4` row: nothing is inserted.
+    db = _RecordingSession(reads=[7])
+
+    option_id = spec_service.ensure_option(db, 5, "  am4 ")
+
+    assert option_id == 7
+    assert db.inserts == []
+    lookup = _compiled(db.reads[0])
+    assert "lower(btrim(characteristic_options.value)) = lower(btrim(" in lookup
+    assert "characteristic_options.characteristic_name_id =" in lookup
+
+
+def test_ensure_option_inserts_a_new_value_with_expression_conflict_target() -> None:
+    db = _RecordingSession(reads=[None], inserted=11)
+
+    option_id = spec_service.ensure_option(db, 5, "AM4")
+
+    assert option_id == 11
+    # One lookup before the insert, none afterwards.
+    assert len(db.reads) == 1
+    insert_sql = _compiled(db.inserts[0])
+    # The conflict target is the expression index the database enforces, so a
+    # case/whitespace duplicate can never surface as a unique violation.
+    assert (
+        "ON CONFLICT (characteristic_name_id, lower(btrim(value))) DO NOTHING"
+        in insert_sql
+    )
+    assert "RETURNING characteristic_options.id" in insert_sql
+
+
+def test_ensure_option_returns_the_winner_row_after_a_lost_race() -> None:
+    # A concurrent editor stored the equivalent value between our lookup and insert.
+    db = _RecordingSession(reads=[None, 13], inserted=None)
+
+    option_id = spec_service.ensure_option(db, 5, "am5")
+
+    assert option_id == 13
+    assert len(db.inserts) == 1
+    assert len(db.reads) == 2
+
+
+def test_ensure_option_raises_when_the_conflict_has_no_row_to_return() -> None:
+    db = _RecordingSession(reads=[None, None], inserted=None)
+
+    with pytest.raises(InvalidInputError):
+        spec_service.ensure_option(db, 5, "AM5")
+
+
+def test_ensure_option_never_inserts_a_normalised_value() -> None:
+    # The caller's wording is stored unchanged; only the lookup and the conflict
+    # target are normalised.
+    db = _RecordingSession(reads=[None], inserted=21)
+
+    assert spec_service.ensure_option(db, 5, "  AM5 ") == 21
+    insert = db.inserts[0]
+    assert insert.compile().params["value"] == "  AM5 "

@@ -4,7 +4,35 @@ import '../../i18n'
 import { ProductGalleryEditor } from './ProductGalleryEditor'
 
 const droppedFile = () => new File([new Uint8Array([1, 2, 3])], 'photo.png', { type: 'image/png' })
-const fileTransfer = (files: File[]) => ({ files, types: ['Files'] })
+
+/**
+ * Minimal `DataTransfer` double for drag events.
+ *
+ * `fireEvent` copies the provided `dataTransfer` object onto the event, so a browser
+ * drag session is reproduced by keeping one instance for every event of the same
+ * drag and letting `setData`/`getData` write into it, exactly like the real API.
+ */
+const dragTransfer = (types: string[] = [], files: File[] = []) => {
+  const data = new Map<string, string>()
+  const transfer = {
+    files,
+    types,
+    effectAllowed: 'none',
+    dropEffect: 'none',
+    setData: (type: string, value: string) => {
+      data.set(type, value)
+      if (!transfer.types.includes(type)) transfer.types.push(type)
+    },
+    getData: (type: string) => data.get(type) ?? '',
+    clearData: () => {
+      data.clear()
+      transfer.types.length = 0
+    },
+  }
+  return transfer
+}
+
+const fileTransfer = (files: File[]) => dragTransfer(['Files'], files)
 
 function setup(overrides: Partial<React.ComponentProps<typeof ProductGalleryEditor>> = {}) {
   const onAddFiles = vi.fn()
@@ -70,9 +98,135 @@ describe('product gallery external file drop', () => {
     ]
     const { onReorder, zone } = setup({ items })
     const tiles = zone.querySelectorAll('[data-gallery-index]')
-    fireEvent.dragStart(tiles[0] as HTMLElement, { dataTransfer: { files: [], types: [] } })
-    fireEvent.drop(tiles[1] as HTMLElement, { dataTransfer: { files: [], types: [] } })
+    const drag = dragTransfer()
+    fireEvent.dragStart(tiles[0] as HTMLElement, { dataTransfer: drag })
+    fireEvent.drop(tiles[1] as HTMLElement, { dataTransfer: drag })
     expect(onReorder).toHaveBeenCalledWith(0, 1)
+  })
+})
+
+describe('gallery internal drag with a browser-native file payload', () => {
+  const items = [
+    { key: 'a', id: 1, url: '/a.png' },
+    { key: 'b', id: 2, url: '/b.png' },
+    { key: 'c', id: 3, url: '/c.png' },
+  ]
+
+  /**
+   * What Chromium reports while a gallery image is dragged: the browser packages the
+   * dragged picture as a file, so `Files` appears in `types` even though this is a
+   * move inside the gallery, not an import from Explorer.
+   */
+  const nativeImageDrag = () => {
+    const file = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' })
+    return dragTransfer(['Files', 'text/uri-list', 'text/html'], [file])
+  }
+
+  const tileAt = (zone: HTMLElement, index: number) =>
+    zone.querySelectorAll('[data-gallery-index]')[index] as HTMLElement
+
+  it('moves the item without importing it as a file', () => {
+    const { onAddFiles, onReorder, zone } = setup({ items })
+    const drag = nativeImageDrag()
+
+    fireEvent.dragStart(tileAt(zone, 0), { dataTransfer: drag })
+    fireEvent.dragEnter(zone, { dataTransfer: drag })
+    fireEvent.dragOver(tileAt(zone, 1), { dataTransfer: drag })
+    fireEvent.drop(tileAt(zone, 1), { dataTransfer: drag })
+
+    // One user operation, one callback: the move only.
+    expect(onReorder).toHaveBeenCalledTimes(1)
+    expect(onReorder).toHaveBeenCalledWith(0, 1)
+    expect(onAddFiles).not.toHaveBeenCalled()
+  })
+
+  it('never treats the internal drag as an external file hover', () => {
+    const { zone } = setup({ items })
+    const drag = nativeImageDrag()
+
+    fireEvent.dragStart(tileAt(zone, 0), { dataTransfer: drag })
+    fireEvent.dragEnter(zone, { dataTransfer: drag })
+    fireEvent.dragOver(zone, { dataTransfer: drag })
+
+    // The gallery keeps its normal border and the hint stays the drag hint.
+    expect(zone.className).not.toContain('bg-primary-light/40')
+    expect(screen.queryByText('Отпустите файлы, чтобы добавить их в галерею')).toBeNull()
+    expect(screen.getByText(/попробуйте перетаскивать картинки/)).toBeTruthy()
+  })
+
+  it('drops the file payload for every tile position, adjacent and distant', () => {
+    const { onAddFiles, onReorder, zone } = setup({ items })
+    const drag = nativeImageDrag()
+
+    fireEvent.dragStart(tileAt(zone, 0), { dataTransfer: drag })
+    fireEvent.drop(tileAt(zone, 2), { dataTransfer: drag })
+    expect(onReorder).toHaveBeenLastCalledWith(0, 2)
+
+    fireEvent.dragStart(tileAt(zone, 2), { dataTransfer: drag })
+    fireEvent.drop(tileAt(zone, 1), { dataTransfer: drag })
+    expect(onReorder).toHaveBeenLastCalledWith(2, 1)
+    expect(onReorder).toHaveBeenCalledTimes(2)
+    expect(onAddFiles).not.toHaveBeenCalled()
+  })
+
+  it('ignores a drop on the same tile and a cancelled drag', () => {
+    const { onAddFiles, onReorder, zone } = setup({ items })
+    const drag = nativeImageDrag()
+
+    fireEvent.dragStart(tileAt(zone, 1), { dataTransfer: drag })
+    fireEvent.drop(tileAt(zone, 1), { dataTransfer: drag })
+    expect(onReorder).not.toHaveBeenCalled()
+
+    // Escape cancels a drag: dragend fires without a drop, and a later drop must
+    // not move anything either.
+    fireEvent.dragStart(tileAt(zone, 0), { dataTransfer: drag })
+    fireEvent.dragEnd(tileAt(zone, 0), { dataTransfer: drag })
+    fireEvent.drop(tileAt(zone, 1), { dataTransfer: drag })
+    expect(onReorder).not.toHaveBeenCalled()
+    expect(onAddFiles).not.toHaveBeenCalled()
+  })
+
+  it('never forwards a tile drop to the file importer, even without our marker', () => {
+    // A browser that hides the custom drag type during drop still must not let a tile
+    // drop reach the outer import handler.
+    const { onAddFiles, onReorder, zone } = setup({ items })
+    const foreignDrop = dragTransfer(['Files'], [droppedFile()])
+
+    fireEvent.drop(tileAt(zone, 1), { dataTransfer: foreignDrop })
+
+    expect(onAddFiles).not.toHaveBeenCalled()
+    expect(onReorder).not.toHaveBeenCalled()
+  })
+
+  it('keeps the browser from starting a native file drag on the image', () => {
+    const { zone } = setup({ items })
+    const image = tileAt(zone, 0).querySelector('img') as HTMLImageElement
+    expect(image.getAttribute('draggable')).toBe('false')
+    // The tile itself stays draggable, so pressing anywhere on the card moves it.
+    expect(tileAt(zone, 0).getAttribute('draggable')).toBe('true')
+  })
+
+  it('does not reorder or import when the gallery is disabled', () => {
+    const { onAddFiles, onReorder, zone } = setup({ items, disabled: true })
+    const drag = nativeImageDrag()
+
+    fireEvent.dragStart(tileAt(zone, 0), { dataTransfer: drag })
+    fireEvent.drop(tileAt(zone, 1), { dataTransfer: drag })
+    expect(onReorder).not.toHaveBeenCalled()
+    expect(onAddFiles).not.toHaveBeenCalled()
+  })
+
+  it('still imports a genuine operating-system drop onto the gallery', () => {
+    const { onAddFiles, onReorder, zone } = setup({ items })
+    const files = [droppedFile(), new File(['x'], 'second.png', { type: 'image/png' })]
+    const osDrop = dragTransfer(['Files'], files)
+
+    fireEvent.dragEnter(zone, { dataTransfer: osDrop })
+    fireEvent.drop(zone, { dataTransfer: osDrop })
+
+    expect(onAddFiles).toHaveBeenCalledTimes(1)
+    expect(onAddFiles.mock.calls[0]?.[0]).toEqual(files)
+    expect(onReorder).not.toHaveBeenCalled()
   })
 })
 

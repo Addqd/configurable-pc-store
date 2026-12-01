@@ -90,9 +90,11 @@ function EntryContent({ label }: { label: string }) {
 export function Footer() {
   const { t } = useTranslation()
   const isDark = useThemeStore((state) => state.isDark)
-  // The key of the entry that opened the modal; `null` means the modal is closed.
-  const [infoTitleKey, setInfoTitleKey] = useState<string | null>(null)
-  const closeInfo = useCallback(() => setInfoTitleKey(null), [])
+  // Every placeholder entry opens the same modal; the entry label never decides its
+  // content, so only an open flag is kept here.
+  const [infoOpen, setInfoOpen] = useState(false)
+  const openInfo = useCallback(() => setInfoOpen(true), [])
+  const closeInfo = useCallback(() => setInfoOpen(false), [])
 
   return (
     <footer className="mt-12 shrink-0 pb-8">
@@ -116,7 +118,7 @@ export function Footer() {
                         <button
                           type="button"
                           className={COLUMN_ENTRY_CLASS}
-                          onClick={() => setInfoTitleKey(link.labelKey)}
+                          onClick={openInfo}
                         >
                           <EntryContent label={t(link.labelKey)} />
                         </button>
@@ -168,7 +170,7 @@ export function Footer() {
           </div>
         </div>
       </div>
-      <DemoInfoModal titleKey={infoTitleKey} onClose={closeInfo} />
+      <DemoInfoModal open={infoOpen} onClose={closeInfo} />
     </footer>
   )
 }

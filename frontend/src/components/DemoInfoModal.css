@@ -1,5 +1,5 @@
 /*
- * Surface of the demo-information modal.
+ * Surface and typography of the demo-information modal.
  *
  * The card tones of the two themes are different tokens: the light theme uses
  * the white surface, the dark theme the approved card tone (#14171D,
@@ -13,4 +13,21 @@
 
 .dark .pc-demo-modal {
   background-color: var(--color-surface-3);
+}
+
+/* Tektur carries the single display line; the body stays in the storefront's
+   Inter so the long legal text keeps the approved reading rhythm. */
+.pc-demo-modal__title {
+  font-family: "Tektur Variable", var(--font-sans);
+  letter-spacing: -0.01em;
+}
+
+.pc-demo-modal__body {
+  font-family: "Inter Variable", var(--font-sans);
+}
+
+/* The two emphasised passages: weight only, no colour change, so the paragraphs
+   still read as one document in both themes. */
+.pc-demo-modal__strong {
+  font-weight: 700;
 }

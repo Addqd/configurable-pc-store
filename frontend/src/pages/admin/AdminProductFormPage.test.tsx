@@ -402,8 +402,9 @@ describe('admin product editing', () => {
 
     // A reorder the server rejects must roll back to the server order only.
     const tiles = document.querySelectorAll('[data-gallery-index]')
-    fireEvent.dragStart(tiles[0] as HTMLElement, { dataTransfer: { files: [], types: [] } })
-    fireEvent.drop(tiles[1] as HTMLElement, { dataTransfer: { files: [], types: [] } })
+    const rollbackDrag = dragData()
+    fireEvent.dragStart(tiles[0] as HTMLElement, { dataTransfer: rollbackDrag })
+    fireEvent.drop(tiles[1] as HTMLElement, { dataTransfer: rollbackDrag })
 
     await waitFor(() => expect(document.querySelectorAll('[data-gallery-index]')).toHaveLength(2))
     const srcs = Array.from(document.querySelectorAll('[data-gallery-index] img')).map((img) => img.getAttribute('src'))
@@ -444,8 +445,9 @@ describe('admin product editing', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-gallery-index]')).toHaveLength(2))
 
     const tiles = document.querySelectorAll('[data-gallery-index]')
-    fireEvent.dragStart(tiles[0] as HTMLElement, { dataTransfer: { files: [], types: [] } })
-    fireEvent.drop(tiles[1] as HTMLElement, { dataTransfer: { files: [], types: [] } })
+    const pendingDrag = dragData()
+    fireEvent.dragStart(tiles[0] as HTMLElement, { dataTransfer: pendingDrag })
+    fireEvent.drop(tiles[1] as HTMLElement, { dataTransfer: pendingDrag })
 
     // While the order request is pending the gallery cannot start a delete.
     await waitFor(() => {
@@ -731,6 +733,30 @@ const addGalleryFiles = (files: File[]) => {
   Object.defineProperty(input, 'files', { value: files, configurable: true })
   fireEvent.change(input)
 }
+
+/** Minimal `DataTransfer` double: one instance per drag session, like the browser. */
+const dragData = (types: string[] = [], files: File[] = []) => {
+  const data = new Map<string, string>()
+  const transfer = {
+    files,
+    types,
+    effectAllowed: 'none',
+    dropEffect: 'none',
+    setData: (type: string, value: string) => {
+      data.set(type, value)
+      if (!transfer.types.includes(type)) transfer.types.push(type)
+    },
+    getData: (type: string) => data.get(type) ?? '',
+    clearData: () => { data.clear(); transfer.types.length = 0 },
+  }
+  return transfer
+}
+
+/**
+ * A tile drag as Chromium reports it: the dragged picture is also packaged as a file,
+ * so `Files` appears in `types` although this is a move inside the gallery.
+ */
+const internalImageDrag = () => dragData(['Files', 'text/uri-list', 'text/html'], [tileFile('photo-1.png')])
 
 const requestsTo = (fetchMock: ReturnType<typeof vi.fn>, pathname: string, method: string) =>
   callsTo(fetchMock, pathname).filter(([, init]) => init.method === method)
@@ -1340,8 +1366,9 @@ describe('admin product gallery concurrency', () => {
     await waitFor(() => expect(galleryTiles()).toHaveLength(3))
 
     const tiles = galleryTiles()
-    fireEvent.dragStart(tiles[0] as HTMLElement, { dataTransfer: { files: [], types: [] } })
-    fireEvent.drop(tiles[2] as HTMLElement, { dataTransfer: { files: [], types: [] } })
+    const uploadDrag = dragData()
+    fireEvent.dragStart(tiles[0] as HTMLElement, { dataTransfer: uploadDrag })
+    fireEvent.drop(tiles[2] as HTMLElement, { dataTransfer: uploadDrag })
     // The reorder is rejected instead of racing the upload, and nothing moved.
     expect(requestsTo(fetchMock, '/api/v1/admin/products/7/images/order', 'PUT')).toHaveLength(0)
     expect(tileSources()[0]).toBe('/photo-1.png')
@@ -2614,5 +2641,33 @@ describe('admin product creation completion confirmations', () => {
     // replaced it (here: the same account after a logout and a new login).
     expect(await screen.findByText('EDIT PAGE')).toBeTruthy()
     expect(creationConfirmations()).toBe(0)
+  })
+})
+
+describe('admin gallery internal drag persistence', () => {
+  it('persists the moved order after a drag that carries a native file payload', async () => {
+    const fetchMock = setupEditGallery((url, init) => {
+      const method = init.method ?? 'GET'
+      if (url.pathname === '/api/v1/admin/products/7/images/order' && method === 'PUT') return jsonResponse([])
+      return undefined
+    })
+
+    await screen.findByRole('heading', { name: 'Редактирование товара' })
+    await waitFor(() => expect(galleryTiles()).toHaveLength(2))
+    expect(tileSources()).toEqual(['/photo-1.png', '/photo-2.png'])
+
+    const drag = internalImageDrag()
+    fireEvent.dragStart(galleryTiles()[0] as HTMLElement, { dataTransfer: drag })
+    fireEvent.drop(galleryTiles()[1] as HTMLElement, { dataTransfer: drag })
+
+    // The move changed the cover order and was persisted once, with both ids.
+    await waitFor(() => expect(requestsTo(fetchMock, '/api/v1/admin/products/7/images/order', 'PUT')).toHaveLength(1))
+    const orders = requestsTo(fetchMock, '/api/v1/admin/products/7/images/order', 'PUT')
+    expect((requestBody(orders[0]?.[1] ?? {}) as { image_ids: number[] }).image_ids).toEqual([72, 71])
+    expect(tileSources()).toEqual(['/photo-2.png', '/photo-1.png'])
+
+    // The drag imported nothing: no upload request and no duplicated tile.
+    expect(requestsTo(fetchMock, '/api/v1/admin/products/7/images', 'POST')).toHaveLength(0)
+    expect(galleryTiles()).toHaveLength(2)
   })
 })

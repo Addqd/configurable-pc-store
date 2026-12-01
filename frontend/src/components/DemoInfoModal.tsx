@@ -2,6 +2,11 @@ import { useEffect, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FiX } from 'react-icons/fi'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+// Local Fontsource files only: the modal owns its display typography (Tektur
+// heading, Inter body) and never changes the storefront's global font stack.
+// These are the same definitions the order confirmation and error pages use.
+import '@fontsource-variable/tektur/wght.css'
+import '@fontsource-variable/inter/wght.css'
 import './DemoInfoModal.css'
 
 /** Elements that can receive keyboard focus inside the dialog, in DOM order. */
@@ -18,30 +23,34 @@ const INSTANT_TRANSITION = { duration: 0 } as const
 const PANEL_SHIFT = 8
 
 interface DemoInfoModalProps {
-  /** `footer.*` key of the clicked entry — its translation becomes the heading. */
-  titleKey: string | null
+  /** Whether the dialog is shown; every footer placeholder entry opens this one modal. */
+  open: boolean
   onClose: () => void
 }
 
 /**
- * One informational modal shared by every non-navigating footer entry: the
- * heading follows the clicked entry, the explanation never changes.
+ * One informational modal shared by every non-navigating footer entry.
  *
- * `AnimatePresence` stays mounted for the whole lifetime of the footer and only
- * its keyed child is conditional, so closing runs the exit animation first and
- * React removes the dialog afterwards. One dialog therefore exists at a time,
- * and reopening while the exit is still running resumes the same instance
- * instead of stacking a second one.
+ * The heading is fixed: the modal explains the demonstration project itself, so
+ * the clicked footer entry no longer decides the title, and every entry opens the
+ * same dialog. The copy lives in `demo_info.*` as six paragraphs; the two emphasised
+ * passages are rendered as real `<strong>` elements, never as injected HTML.
+ *
+ * `AnimatePresence` stays mounted for the whole lifetime of the footer and only its
+ * keyed child is conditional, so closing runs the exit animation first and React
+ * removes the dialog afterwards. One dialog therefore exists at a time, and reopening
+ * while the exit is still running resumes the same instance instead of stacking a
+ * second one.
  */
-export function DemoInfoModal({ titleKey, onClose }: DemoInfoModalProps) {
+export function DemoInfoModal({ open, onClose }: DemoInfoModalProps) {
   return (
     <AnimatePresence>
-      {titleKey ? <DemoInfoDialog key="demo-info-modal" titleKey={titleKey} onClose={onClose} /> : null}
+      {open ? <DemoInfoDialog key="demo-info-modal" onClose={onClose} /> : null}
     </AnimatePresence>
   )
 }
 
-function DemoInfoDialog({ titleKey, onClose }: { titleKey: string; onClose: () => void }) {
+function DemoInfoDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation()
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
@@ -113,37 +122,61 @@ function DemoInfoDialog({ titleKey, onClose }: { titleKey: string; onClose: () =
         animate={{ opacity: 1, transition: enter }}
         exit={{ opacity: 0, transition: exit }}
       />
+      {/* Moderately larger than the first approved frame (≈720px instead of ≈642px) so
+          six paragraphs stay readable; the body scrolls while the heading and the
+          controls keep their place. No scaling transform is used. */}
       <motion.div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="pc-demo-modal relative w-full max-w-[641.54px] overflow-hidden rounded-[13.85px] border border-border shadow-[0_13.85px_38.46px_rgba(0,0,0,0.28)] focus:outline-none"
+        className="pc-demo-modal relative flex max-h-[min(720px,calc(100dvh-64px))] w-full max-w-[720px] flex-col overflow-hidden rounded-[13.85px] border border-border shadow-[0_13.85px_38.46px_rgba(0,0,0,0.28)] focus:outline-none"
         initial={{ opacity: 0, y: shift }}
         animate={{ opacity: 1, y: 0, transition: enter }}
         exit={{ opacity: 0, y: shift, transition: exit }}
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t('demo_info.close')}
-          className="absolute right-[17.69px] top-[22.31px] flex h-[30.77px] w-[30.77px] items-center justify-center text-text-secondary transition-colors hover:text-text-primary"
-        >
-          <FiX className="h-[29.23px] w-[29.23px]" />
-        </button>
-
-        <div className="px-[36.92px] pt-[23.08px] pb-[35.38px]">
+        <div className="flex items-start justify-between gap-4 px-[36.92px] pt-[23.08px]">
           <h2
             id={titleId}
-            className="pr-[49.23px] text-[26.15px] font-bold leading-[30.77px] text-text-primary"
+            className="pc-demo-modal__title text-[26.15px] font-bold leading-[30.77px] text-text-primary"
           >
-            {t(titleKey)}
+            {t('demo_info.title')}
           </h2>
-          <p className="mt-[30.77px] text-[15.38px] leading-[22.31px] text-text-primary">{t('demo_info.body_1')}</p>
-          <p className="mt-[22.31px] text-[15.38px] leading-[22.31px] text-text-primary">{t('demo_info.body_2')}</p>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('demo_info.close')}
+            className="mt-[6.15px] flex h-[30.77px] w-[30.77px] shrink-0 items-center justify-center text-text-secondary transition-colors hover:text-text-primary"
+          >
+            <FiX className="h-[29.23px] w-[29.23px]" />
+          </button>
         </div>
-        <div className="border-t border-border px-[36.92px] pt-[21.54px] pb-[23.08px]">
+
+        {/* The only scrollable region: the heading and the confirmation band below
+            never leave the viewport, and `overscroll-contain` keeps the page behind
+            the dialog still. A stable gutter inside the body avoids a layout jump
+            when the scrollbar appears. */}
+        <div
+          className="pc-demo-modal__body min-h-0 flex-1 overflow-y-auto overscroll-contain px-[36.92px] pb-[28px] pt-[26px] [scrollbar-gutter:stable]"
+        >
+          <div className="space-y-[18px] text-[16px] leading-[24px] text-text-primary">
+            <p>{t('demo_info.p1')}</p>
+            <p>{t('demo_info.p2')}</p>
+            <p>
+              <strong className="pc-demo-modal__strong">{t('demo_info.p3_bold')}</strong>{' '}
+              {t('demo_info.p3_rest')}
+            </p>
+            <p>{t('demo_info.p4')}</p>
+            <p>{t('demo_info.p5')}</p>
+            <p>
+              <strong className="pc-demo-modal__strong">{t('demo_info.p6_bold')}</strong>
+              {t('demo_info.p6_rest')}
+            </p>
+          </div>
+        </div>
+
+        <div className="shrink-0 border-t border-border px-[36.92px] pt-[21.54px] pb-[23.08px]">
           <div className="flex justify-center">
             <button
               type="button"
