@@ -254,8 +254,14 @@ def _type_prefix(value: str, length: int) -> str:
     return cleaned[:length] or "PC"
 
 
-def generate_sku(db: Session, product_type_slug: str, manufacturer_slug: str) -> str:
-    base = f"{_type_prefix(product_type_slug, 4)}-{_type_prefix(manufacturer_slug, 3)}"
+def generate_sku(db: Session, category_slug: str, manufacturer_slug: str) -> str:
+    """Category and manufacturer prefix plus a random hexadecimal suffix.
+
+    The category carries the readable prefix; product type slugs are generated as
+    `type-<hash>` by the seeder, so using one would make every SKU start with
+    `TYPE`.
+    """
+    base = f"{_type_prefix(category_slug, 4)}-{_type_prefix(manufacturer_slug, 3)}"
     for _ in range(12):
         candidate = f"{base}-{secrets.token_hex(3).upper()}"
         if db.scalar(select(Product.id).where(Product.sku == candidate)) is None:
@@ -401,7 +407,7 @@ def create_product(
         product_type.category_id,
         _submitted_characteristics(data),
     )
-    sku = data.sku or generate_sku(db, product_type.slug, manufacturer.slug)
+    sku = data.sku or generate_sku(db, product_type.category.slug, manufacturer.slug)
     if data.sku:
         _assert_sku_free(db, sku)
     slug = data.slug or unique_slug(db, data.name)
