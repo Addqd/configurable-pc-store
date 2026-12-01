@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 from io import BytesIO
 from pathlib import Path
@@ -31,7 +32,7 @@ from app.schemas.admin_products import (
     CharacteristicOptionsIn,
 )
 from app.services import product_admin_service, product_image_service
-from app.services.errors import InvalidInputError
+from app.services.errors import ConflictError, InvalidInputError
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 MEDIA_URL_PREFIX = "/api/v1/media/products"
@@ -260,7 +261,9 @@ def test_create_generates_unique_sku_and_slug(
     first = _create(api_client, admin_user, sample_products)
     assert first.status_code == 201, first.text
     created = first.json()
-    assert created["sku"].startswith("TEST-")
+    # The fixture manufacturer slug is `test-maker-<hex>`, so its prefix is stable.
+    sku = created["sku"]
+    assert re.fullmatch(r"[A-Z0-9]{1,4}-TES-[0-9A-F]{6}", sku), sku
     assert created["sku"] != sample_products["gpu"].sku
     assert created["slug"] == "admin-probe-gpu"
     assert created["is_active"] is True
@@ -285,6 +288,180 @@ def test_create_generates_unique_sku_and_slug(
     public = api_client.get("/api/v1/products", params={"q": "Admin Probe GPU"})
     assert public.status_code == 200
     assert public.json()["total"] == 2
+
+
+# ── Automatic SKU generation ────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def sku_scope(test_db_session: Session) -> dict:
+    """Category, product type and manufacturer with deliberately known slugs.
+
+    The product type slug mirrors the production ``type-<hash>`` shape, so a SKU
+    prefix taken from the type instead of the category becomes visible as ``TYPE``.
+    """
+    suffix = uuid4().hex[:8]
+    category = Category(slug=f"videocards-{suffix}", name=f"SKU category {suffix}")
+    test_db_session.add(category)
+    test_db_session.flush()
+    product_type = ProductType(
+        category_id=category.id,
+        slug=f"type-{uuid4().hex[:16]}",
+        name=f"SKU type {suffix}",
+    )
+    manufacturer = Manufacturer(slug=f"asus-{suffix}", name=f"SKU maker {suffix}")
+    test_db_session.add_all([product_type, manufacturer])
+    test_db_session.flush()
+    return {
+        "category": category,
+        "product_type": product_type,
+        "manufacturer": manufacturer,
+    }
+
+
+def _create_in_scope(
+    api_client: TestClient, admin_user: dict, sku_scope: dict, **extra
+):
+    suffix = uuid4().hex[:8]
+    payload = {
+        "name": f"SKU probe {suffix}",
+        "product_type_id": sku_scope["product_type"].id,
+        "manufacturer_id": sku_scope["manufacturer"].id,
+        "price": "199.99",
+        "stock_quantity": 2,
+        "description": "Проверка артикула",
+    }
+    payload.update(extra)
+    return api_client.post(
+        "/api/v1/admin/products", headers=admin_user["headers"], json=payload
+    )
+
+
+class _SkuSession:
+    """Session double for `generate_sku`: the first `taken` candidates are used.
+
+    `generate_sku` only asks whether a candidate SKU already exists, so a counter
+    models an occupied SKU space exactly and the retry behaviour is checkable
+    without a database. Real uniqueness against the products table is covered by
+    the admin API tests below.
+    """
+
+    def __init__(self, taken: int = 0) -> None:
+        self.taken = taken
+        self.checks = 0
+
+    def scalar(self, _statement: object) -> int | None:
+        self.checks += 1
+        return 1 if self.checks <= self.taken else None
+
+
+def test_create_uses_category_and_manufacturer_prefixes(
+    api_client: TestClient, admin_user: dict, sku_scope: dict
+):
+    response = _create_in_scope(api_client, admin_user, sku_scope)
+    assert response.status_code == 201, response.text
+    sku = response.json()["sku"]
+
+    # Category `videocards-…` -> VIDE, manufacturer `asus-…` -> ASU.
+    assert re.fullmatch(r"VIDE-ASU-[0-9A-F]{6}", sku), sku
+    # The product type slug starts with `type-`; it must not reach the SKU.
+    assert not sku.startswith("TYPE-")
+
+
+@pytest.mark.parametrize(
+    ("category_slug", "manufacturer_slug", "expected"),
+    [
+        ("gpu", "asus", r"GPU-ASU-[0-9A-F]{6}"),
+        ("cpu", "amd", r"CPU-AMD-[0-9A-F]{6}"),
+        ("ram", "kingston", r"RAM-KIN-[0-9A-F]{6}"),
+        # Category slugs longer than the prefix keep the first four characters.
+        ("storage", "samsung", r"STOR-SAM-[0-9A-F]{6}"),
+        # Non-alphanumerics are dropped before the truncation: `video-cards`
+        # becomes `VIDEOCARDS`, so the four-character prefix is `VIDE`.
+        ("video-cards", "be-quiet", r"VIDE-BEQ-[0-9A-F]{6}"),
+        # A slug without any alphanumeric character keeps the `PC` fallback.
+        ("--!!", "", r"PC-PC-[0-9A-F]{6}"),
+    ],
+)
+def test_generate_sku_prefixes(
+    category_slug: str,
+    manufacturer_slug: str,
+    expected: str,
+):
+    sku = product_admin_service.generate_sku(
+        _SkuSession(), category_slug, manufacturer_slug
+    )
+    assert re.fullmatch(expected, sku), sku
+
+
+def test_generate_sku_retries_a_taken_candidate(monkeypatch: pytest.MonkeyPatch):
+    session = _SkuSession(taken=1)
+    draws = iter(["aaaaaa", "bbbbbb"])
+    monkeypatch.setattr(
+        product_admin_service.secrets, "token_hex", lambda _size: next(draws)
+    )
+
+    sku = product_admin_service.generate_sku(session, "gpu", "asus")
+
+    assert sku == "GPU-ASU-BBBBBB"
+    assert session.checks == 2
+
+
+def test_generate_sku_gives_up_after_twelve_taken_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    session = _SkuSession(taken=12)
+    sizes: list[int] = []
+
+    def always_colliding(size: int) -> str:
+        sizes.append(size)
+        return "000000"
+
+    monkeypatch.setattr(product_admin_service.secrets, "token_hex", always_colliding)
+
+    with pytest.raises(ConflictError):
+        product_admin_service.generate_sku(session, "cpu", "amd")
+
+    assert sizes == [3] * 12
+
+
+def test_create_regenerates_a_taken_generated_sku(
+    api_client: TestClient,
+    admin_user: dict,
+    sku_scope: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    draws = iter(["aaaaaa", "aaaaaa", "bbbbbb"])
+    monkeypatch.setattr(
+        product_admin_service.secrets, "token_hex", lambda _size: next(draws)
+    )
+
+    first = _create_in_scope(api_client, admin_user, sku_scope)
+    assert first.status_code == 201, first.text
+    assert first.json()["sku"] == "VIDE-ASU-AAAAAA"
+
+    second = _create_in_scope(api_client, admin_user, sku_scope)
+    assert second.status_code == 201, second.text
+    assert second.json()["sku"] == "VIDE-ASU-BBBBBB"
+
+
+def test_create_keeps_an_explicitly_supplied_sku(
+    api_client: TestClient,
+    admin_user: dict,
+    sku_scope: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def generator_must_not_run(_size: int) -> str:
+        raise AssertionError("generate_sku must not run for an explicit SKU")
+
+    monkeypatch.setattr(
+        product_admin_service.secrets, "token_hex", generator_must_not_run
+    )
+
+    response = _create_in_scope(api_client, admin_user, sku_scope, sku="custom-sku-1")
+
+    assert response.status_code == 201, response.text
+    assert response.json()["sku"] == "CUSTOM-SKU-1"
 
 
 def test_create_validation(
