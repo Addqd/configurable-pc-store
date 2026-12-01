@@ -45,6 +45,25 @@ describe('OrderSuccessModal', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('renders nothing for a session-invalidated confirmation', () => {
+    render(<OrderSuccessModal order={order()} revoked onClose={() => {}} />)
+    expect(dialog()).toBeNull()
+    expect(screen.queryByText(/#000042/)).toBeNull()
+  })
+
+  it('unmounts immediately when an open confirmation is revoked, releasing the scroll lock', () => {
+    const { rerender } = render(<OrderSuccessModal order={order()} onClose={() => {}} />)
+    expect(dialog()).not.toBeNull()
+    expect(document.body.style.overflow).toBe('hidden')
+
+    // A revoked confirmation is not a dismissal: no exit animation may keep the
+    // private order data on screen.
+    rerender(<OrderSuccessModal order={null} revoked onClose={() => {}} />)
+    expect(dialog()).toBeNull()
+    expect(screen.queryByText(/#000042/)).toBeNull()
+    expect(document.body.style.overflow).toBe('')
+  })
+
   it('shows the confirmed order number, quantity and total', () => {
     render(<OrderSuccessModal order={order()} onClose={() => {}} />)
     expect(dialog()?.querySelector('h2')?.textContent).toBe('Спасибо!')

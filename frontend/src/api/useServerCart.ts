@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { currentSessionIdentity, useAccountStore } from '../stores/accountStore'
+import { currentSessionIdentity, isCurrentSession, useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { notifications } from '../lib/notifications'
 import {
@@ -88,14 +88,21 @@ export function useServerCart() {
       notifications.error(removeMessages(variables.kind, false), { session: context.session })
     },
   })
-  const checkout = useMutation({ mutationFn: () => checkoutApiV1CartCheckoutPost(), onSuccess: async () => {
+  const checkout = useMutation({ mutationFn: () => checkoutApiV1CartCheckoutPost(), onMutate: ownerContext, onSuccess: async (_data, _variables, context) => {
     // The server emptied the cart as part of this checkout, so the confirmed empty
     // state is written into the cache before the refresh. A refresh that then fails
     // keeps that state: the purchased contents can neither reappear nor be bought a
     // second time, and the confirmation is not affected by the refetch result.
-    client.setQueryData<CartOut>(getGetCartApiV1CartGetQueryKey(), previous => previous
-      ? { ...previous, items: [], subtotal: '0.00', item_count: 0 }
-      : previous)
+    //
+    // That write belongs to the session that paid for it only. A checkout started by
+    // one account and settled after the session changed must never empty another
+    // account's cached cart — and the invalidation below cannot repair it while the
+    // refetch keeps failing.
+    if (context?.session && isCurrentSession(context.session)) {
+      client.setQueryData<CartOut>(getGetCartApiV1CartGetQueryKey(), previous => previous
+        ? { ...previous, items: [], subtotal: '0.00', item_count: 0 }
+        : previous)
+    }
     await Promise.all([save(), client.invalidateQueries({ queryKey: getGetOrdersApiV1CartOrdersGetQueryKey() })])
   } })
   const addProduct = (productId: number, quantity = 1) => {

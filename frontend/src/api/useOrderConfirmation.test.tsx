@@ -47,7 +47,7 @@ function PurchaseHost({ next = order(), destination = 'product' }: { next?: Orde
         купить
       </button>
       <button type="button" onClick={confirmation.close}>сбросить</button>
-      <OrderSuccessModal order={confirmation.order} onClose={dismiss} />
+      <OrderSuccessModal order={confirmation.order} revoked={confirmation.revoked} onClose={dismiss} />
     </>
   )
 }
@@ -228,6 +228,37 @@ describe('useOrderConfirmation', () => {
     await waitFor(() => expect(dialog()).toBeNull())
     // The dialog disappeared on its own: the customer dismissed nothing.
     expect(reloadPage).not.toHaveBeenCalled()
+  })
+
+  it('removes another account\u2019s order from the DOM in the same commit as the switch', async () => {
+    render(<PurchaseHost />)
+    fireEvent.click(screen.getByRole('button', { name: 'купить' }))
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+
+    // No `waitFor`: an invalidated confirmation must not keep the previous account's
+    // order number, quantity and total mounted for an exit animation.
+    act(() => signIn('99'))
+    expect(dialog()).toBeNull()
+    expect(screen.queryByText(/#000042/)).toBeNull()
+    expect(screen.queryByText(/на 2 товара/)).toBeNull()
+    expect(screen.queryByText(/89\s*990/)).toBeNull()
+  })
+
+  it('removes the order in the same commit when the same account signs in again', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'Logged out' })))
+    render(<PurchaseHost />)
+    fireEvent.click(screen.getByRole('button', { name: 'купить' }))
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+
+    // A logout invalidates the session, so the private order leaves the DOM now.
+    await act(async () => { await useAccountStore.getState().logout() })
+    expect(dialog()).toBeNull()
+    expect(screen.queryByText(/#000042/)).toBeNull()
+
+    // The same account returns with a new session generation: still nothing to show.
+    act(() => signIn('42'))
+    expect(dialog()).toBeNull()
+    expect(screen.queryByText(/#000042/)).toBeNull()
   })
 
   it('never reloads when a dismissal arrives after the session ended', async () => {

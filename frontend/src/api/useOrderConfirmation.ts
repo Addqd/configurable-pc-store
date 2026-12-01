@@ -20,6 +20,13 @@ export interface PurchaseConfirmation {
 export interface OrderConfirmation {
   /** Confirmed order of the current session, or `null` when nothing is confirmed. */
   order: Order | null
+  /**
+   * The stored confirmation belongs to a session that is no longer current
+   * (logout, account switch, session expiry or a new generation): its private order
+   * data must leave the DOM immediately instead of waiting for a dialog exit
+   * animation. `false` while nothing is confirmed and for a customer dismissal.
+   */
+  revoked: boolean
   /** Records the server-confirmed order together with the session that started it. */
   confirm: (order: Order, session: SessionIdentity) => void
   /** Closes the confirmation without navigating: internal cleanup before another purchase. */
@@ -67,6 +74,11 @@ export function useOrderConfirmation(): OrderConfirmation {
   // A captured identity can never become current again — the generation only
   // grows — so a stale confirmation is dropped for good instead of being restored.
   const current = confirmation !== null && isCurrentSession(confirmation.session)
+  // A stored confirmation whose session is gone was invalidated, not dismissed: the
+  // pages render the dialog without its exit animation in that case, so no private
+  // order detail outlives the session that owned it. `close()` and a customer
+  // dismissal clear the state itself, so they never count as revoked.
+  const revoked = confirmation !== null && !current
 
   const confirm = useCallback((order: Order, session: SessionIdentity) => {
     latest.current = { order, session }
@@ -99,5 +111,5 @@ export function useOrderConfirmation(): OrderConfirmation {
   const dismissAndReload = useCallback(() => dismiss(reloadPage), [dismiss])
   const dismissAndGoHome = useCallback(() => dismiss(goHome), [dismiss])
 
-  return { order: current ? confirmation.order : null, confirm, close, dismissAndReload, dismissAndGoHome }
+  return { order: current ? confirmation.order : null, revoked, confirm, close, dismissAndReload, dismissAndGoHome }
 }

@@ -115,7 +115,7 @@ function CartContent() {
           )}
         </div>
     </StorefrontLayout>
-    <OrderSuccessModal order={confirmation.order} onClose={confirmation.dismissAndGoHome} />
+    <OrderSuccessModal order={confirmation.order} revoked={confirmation.revoked} onClose={confirmation.dismissAndGoHome} />
     </>
   )
 }

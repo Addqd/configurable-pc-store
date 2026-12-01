@@ -27,6 +27,13 @@ const PANEL_SHIFT = 8
 export interface OrderSuccessModalProps {
   /** Confirmed server order, or `null` while there is nothing to confirm. */
   order: Order | null
+  /**
+   * The stored confirmation was invalidated by a session change instead of being
+   * dismissed by the customer. The dialog then unmounts immediately: private order
+   * data must never outlive the session that owned it, not even for the duration of
+   * an exit animation.
+   */
+  revoked?: boolean
   onClose: () => void
 }
 
@@ -42,7 +49,11 @@ const orderNumber = (id: number) => String(id).padStart(6, '0')
  * runs the same exit convention as the other storefront dialogs and does nothing
  * else: no navigation, no request, no change to the order.
  */
-export function OrderSuccessModal({ order, onClose }: OrderSuccessModalProps) {
+export function OrderSuccessModal({ order, revoked = false, onClose }: OrderSuccessModalProps) {
+  // A revoked confirmation is not a dismissal: nothing was closed, so nothing may be
+  // animated out. Returning before `AnimatePresence` unmounts the dialog — its order
+  // details, focus trap, key listener and scroll lock — in the same commit.
+  if (revoked) return null
   return (
     <AnimatePresence>
       {order ? <OrderSuccessDialog key="order-success-modal" order={order} onClose={onClose} /> : null}

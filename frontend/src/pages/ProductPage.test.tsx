@@ -520,7 +520,9 @@ describe('product purchase confirmation', () => {
 
     act(() => useAccountStore.setState({ accounts: {}, activeAccountId: null }))
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The session is gone, so the private order leaves the DOM in this very commit:
+    // no exit animation may keep the previous account's details on screen.
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByText(/#000042/)).toBeNull()
     expect(reloadPage).not.toHaveBeenCalled()
     expect(goHome).not.toHaveBeenCalled()
