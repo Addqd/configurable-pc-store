@@ -1,10 +1,12 @@
 ﻿import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, act, waitFor } from '@testing-library/react'
 import { useEffect } from 'react'
-import { render } from '../test-utils'
+import { render, createTestQueryClient } from '../test-utils'
 import { useServerCart } from './useServerCart'
 import { notifications } from '../lib/notifications'
 import { useAccountStore } from '../stores/accountStore'
+import { getGetCartApiV1CartGetQueryKey } from './generated/client'
+import type { CartOut } from './generated/model'
 
 /**
  * Cart notification boundary.
@@ -206,5 +208,99 @@ describe('useServerCart notifications', () => {
     renderProbe()
     act(() => { hookOf().addProduct(7) })
     expect(messages()).toHaveLength(0)
+  })
+})
+
+/**
+ * Checkout writes the confirmed empty cart into the shared cache.
+ *
+ * That write belongs to the account that paid for the order: a checkout that
+ * settles after the session changed must not empty the cart of whoever is signed
+ * in now, and a failing refresh cannot repair such a write afterwards.
+ */
+describe('cart checkout cache ownership', () => {
+  const cartKey = getGetCartApiV1CartGetQueryKey()
+  const line = (id: number, name: string, quantity = 1) => ({
+    id, kind: 'product', product_id: 4, product: { id: 4, name }, quantity,
+    unit_price: '5990.00', line_total: String(5990 * quantity), created_at: date, updated_at: date,
+  })
+  const cartWith = (items: ReturnType<typeof line>[]) => ({
+    id: 1, items, subtotal: '5990.00', item_count: items.length, created_at: date, updated_at: date,
+  })
+  /** Fresh response per request: a `Response` body can only be read once. */
+  const checkoutAnswer = () => json({
+    order: { id: 5, user_id: 7, status: 'completed_demo', total_amount: '5990.00', item_count: 1, items: [], created_at: date },
+  })
+  const accountOf = (id: string) => ({ account: { id, email: `${id}@example.test`, username: id, displayName: id, avatar: '', createdAt: 0 } })
+
+  it('never empties another account cart when a checkout settles after a switch', async () => {
+    signIn()
+    const client = createTestQueryClient()
+    let resolveCheckout: ((response: Response) => void) | null = null
+    let cartFails = false
+    let checkouts = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/cart/checkout') && init?.method === 'POST') {
+        checkouts += 1
+        return new Promise<Response>((resolve) => { resolveCheckout = resolve })
+      }
+      if (url === '/api/v1/cart' || url.startsWith('/api/v1/cart?')) {
+        return cartFails ? json({ detail: 'boom' }, 503) : json(cartBody)
+      }
+      return json({ items: [] })
+    }))
+    render(<Probe />, { client })
+    await waitFor(() => expect(client.getQueryData(cartKey)).toBeTruthy())
+
+    act(() => { hookOf().checkout.mutate() })
+    await waitFor(() => expect(resolveCheckout).not.toBeNull())
+
+    // The customer switches accounts — the new account's cart is on screen — and
+    // every later cart refresh fails, so only a correct guard can protect it.
+    const otherCart = cartWith([line(21, 'Other account item')])
+    act(() => {
+      useAccountStore.setState({ accounts: { '99': accountOf('99') }, activeAccountId: '99' })
+      client.setQueryData(cartKey, otherCart)
+    })
+    cartFails = true
+
+    await act(async () => { resolveCheckout?.(checkoutAnswer()) })
+    await waitFor(() => expect(hookOf().checkout.isPending).toBe(false))
+
+    const cached = client.getQueryData<CartOut>(cartKey)
+    expect(cached?.items).toHaveLength(1)
+    expect(cached?.items?.[0]).toMatchObject({ id: 21, product: { name: 'Other account item' } })
+    expect(cached?.item_count).toBe(1)
+    // One purchase, never a second request from the cache write.
+    expect(checkouts).toBe(1)
+  })
+
+  it('still empties the cart right after a same-session checkout, even when the refresh fails', async () => {
+    signIn()
+    const client = createTestQueryClient()
+    let cartFails = false
+    let checkouts = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/cart/checkout') && init?.method === 'POST') {
+        checkouts += 1
+        return checkoutAnswer()
+      }
+      if (url === '/api/v1/cart' || url.startsWith('/api/v1/cart?')) {
+        return cartFails ? json({ detail: 'boom' }, 503) : json(cartBody)
+      }
+      return json({ items: [] })
+    }))
+    render(<Probe />, { client })
+    await waitFor(() => expect(client.getQueryData(cartKey)).toBeTruthy())
+
+    // The confirmed empty cart must survive a refresh that never answers with data.
+    cartFails = true
+    await act(async () => { await hookOf().checkout.mutateAsync() })
+
+    const cached = client.getQueryData<CartOut>(cartKey)
+    expect(cached?.items).toEqual([])
+    expect(cached?.item_count).toBe(0)
+    expect(cached?.subtotal).toBe('0.00')
+    expect(checkouts).toBe(1)
   })
 })

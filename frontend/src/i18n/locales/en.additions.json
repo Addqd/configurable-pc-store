@@ -34,6 +34,14 @@
     "reviews_few": "{{count}} reviews",
     "reviews_many": "{{count}} reviews"
   },
+  "order_confirmation": {
+    "title": "Thank you!",
+    "close": "Close",
+    "description_one": "Your demo order #{{order}} for {{count}} item totaling {{total}} has been placed.",
+    "description_few": "Your demo order #{{order}} for {{count}} items totaling {{total}} has been placed.",
+    "description_many": "Your demo order #{{order}} for {{count}} items totaling {{total}} has been placed.",
+    "description_other": "Your demo order #{{order}} for {{count}} items totaling {{total}} has been placed."
+  },
   "cart": {
     "shipping": "Shipping",
     "in_stock": "In stock",
@@ -44,7 +52,6 @@
     "remove_named": "Remove: {{name}}",
     "saved_intro": "Order saved in",
     "saved_link": "your order history",
-    "order_success_desc": "Your demo order #{{id}} for {{count}} items totaling {{price}} has been placed.",
     "free_shipping_remaining": "{{price}} until free shipping",
     "free_shipping_desc": "On orders of 50,000 RUB or more",
     "items_count": "{{count}} items"

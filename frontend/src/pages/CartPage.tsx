@@ -1,5 +1,4 @@
 import { BackButton } from '../components/BackButton'
-import { formatPrice } from '../utils/formatPrice'
 import { useTranslation } from 'react-i18next'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { ProductCartItem } from '../components/ProductCartItem'
@@ -7,20 +6,17 @@ import { BuildCartCard } from '../components/BuildCartCard'
 import { OrderSummary } from '../components/OrderSummary'
 import { useServerCart } from '../api/useServerCart'
 import { cartItems, orderFromServer } from '../api/cartAdapter'
+import { useOrderConfirmation } from '../api/useOrderConfirmation'
+import { OrderSuccessModal } from '../components/OrderSuccessModal'
 import { primaryQueryErrorStatus } from '../api/errorStatus'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { useUIStore } from '../stores/uiStore'
-import { useAccountStore } from '../stores/accountStore'
-import type { RegularCartItem, BuildCartItem, Order } from '../stores/cartStore'
-import { useState } from 'react'
+import { useAccountStore, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
+import type { RegularCartItem, BuildCartItem } from '../stores/cartStore'
+import { useRef } from 'react'
 import { Link } from 'react-router'
 import { FiShoppingCart } from 'react-icons/fi'
 import { CartSkeleton } from '../components/skeletons/StoreSkeletons'
-
-interface DemoOrderMessage {
-  type: 'success'
-  order: Order
-}
 
 export function CartPage() {
   const accountId = useAccountStore(state => state.activeAccountId)
@@ -32,12 +28,17 @@ function CartContent() {
   const { accountId, cart, update, remove, checkout } = useServerCart()
   const openAuth = useUIStore(state => state.openAuthModal)
   const items = cart.data ? cartItems(cart.data) : []
-  const [orderMessage, setOrderMessage] = useState<DemoOrderMessage | null>(null)
+  // The confirmed checkout of this page: it replaces the old full-page success
+  // branch and stays independent from the cart query it followed.
+  const confirmation = useOrderConfirmation()
+  // Synchronous duplicate guard for the order button: a second click inside the
+  // same tick must never start a second checkout of the same cart.
+  const checkingOut = useRef(false)
 
   // The authenticated cart is the page. A guest keeps the login requirement, a
-  // checkout success and retained cart data keep their own state, and mutation
-  // errors stay local — only a cart request that failed without data replaces it.
-  const errorStatus = accountId && !orderMessage ? primaryQueryErrorStatus(cart) : null
+  // confirmed checkout keeps its own state, and mutation errors stay local — only
+  // a cart request that failed without data replaces the page.
+  const errorStatus = accountId && !confirmation.order ? primaryQueryErrorStatus(cart) : null
   if (errorStatus) return <ErrorPage status={errorStatus} />
 
   const regularItems = items.filter((i): i is RegularCartItem => !('components' in i))
@@ -45,33 +46,30 @@ function CartContent() {
   const pending = update.isPending || remove.isPending || checkout.isPending || cart.isFetching
 
   const handleCheckout = async () => {
-    if (items.length === 0) return
-    try { const result = await checkout.mutateAsync(); setOrderMessage({ type: 'success', order: orderFromServer(result.order) }) }
+    if (checkingOut.current || items.length === 0) return
+    // The session is captured before the request starts, so the confirmation is
+    // only ever shown to the sessions that placed this order.
+    const session = currentSessionIdentity()
+    checkingOut.current = true
+    try {
+      // The confirmation is the order the server created, not the contents of the
+      // cart that is being emptied.
+      const result = await checkout.mutateAsync()
+      if (isCurrentSession(session)) confirmation.confirm(orderFromServer(result.order), session)
+    }
     catch { /* The error is displayed below. */ }
+    finally { checkingOut.current = false }
   }
 
   return (
     // The cart is the one storefront page without a Footer (an approved product
     // decision), so it uses the shared shell without the shared Footer.
+    <>
     <StorefrontLayout showFooter={false} mainClassName="pt-20 px-4">
         <div className="max-w-[1320px] mx-auto py-8">
           <BackButton className="mb-4" />
           {cart.isError || checkout.isError ? <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p> : null}
-          {!accountId ? <div className="py-16 text-center"><p className="mb-4 text-text-muted">{t('orders.login_desc')}</p><button type="button" onClick={() => openAuth('login')} className="rounded-lg bg-primary px-6 py-2.5 font-medium text-white hover:bg-primary-hover">{t('orders.login_btn')}</button></div> : cart.isLoading ? <CartSkeleton /> : !cart.data && cart.isError ? null : orderMessage ? (
-            <div className="bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 rounded-xl p-8 text-center">
-              <svg className="w-16 h-16 text-green-500 mx-auto mb-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M22 4L12 14.01l-3-3" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-              <h2 className="text-2xl font-bold text-green-700 dark:text-green-400 mb-2">{t('cart.order_success')}</h2>
-              <p className="text-text-muted mb-4">
-                {t('cart.order_success_desc', { id: String(orderMessage.order.id).padStart(6, '0'), count: orderMessage.order.itemCount, price: formatPrice(orderMessage.order.total) })}
-              </p>
-              <p className="text-sm text-text-muted">
-                {t('orders.title')}
-              </p>
-            </div>
-          ) : items.length === 0 ? (
+          {!accountId ? <div className="py-16 text-center"><p className="mb-4 text-text-muted">{t('orders.login_desc')}</p><button type="button" onClick={() => openAuth('login')} className="rounded-lg bg-primary px-6 py-2.5 font-medium text-white hover:bg-primary-hover">{t('orders.login_btn')}</button></div> : cart.isLoading ? <CartSkeleton /> : !cart.data && cart.isError ? null : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               {/* Same cart glyph the header uses, scaled to the previous illustration size. */}
               <FiShoppingCart className="w-20 h-20 text-text-muted mb-4" aria-hidden="true" />
@@ -117,5 +115,7 @@ function CartContent() {
           )}
         </div>
     </StorefrontLayout>
+    <OrderSuccessModal order={confirmation.order} revoked={confirmation.revoked} onClose={confirmation.dismissAndGoHome} />
+    </>
   )
 }

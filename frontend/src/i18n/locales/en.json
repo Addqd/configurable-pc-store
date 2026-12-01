@@ -186,8 +186,6 @@
     "free_shipping_desc": "On orders over $500",
     "free_shipping_remaining": "${{amount}} more for free shipping",
     "custom_build": "Custom build",
-    "order_success": "Thank you!",
-    "order_success_desc": "Your demo order #{{id}} for {{count}} item(s) totaling {{amount}} ₽ has been placed.",
     "order_guest": "Guest demo order saved in this browser without account linking. Future purchases can be linked to your profile by logging in before checkout.",
     "order_saved": "Order saved in <link>your order history</link>."
   },

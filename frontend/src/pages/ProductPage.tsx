@@ -10,11 +10,14 @@ import { ProductDescription } from '../components/ProductDescription'
 import { ProductSpecs } from '../components/ProductSpecs'
 import { ProductReviews, type ReviewSort } from '../components/ProductReviews'
 import { SimilarProducts } from '../components/SimilarProducts'
-import { useAccountStore, selectActiveAccount, currentSessionIdentity } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { notifications } from '../lib/notifications'
 import { useUIStore } from '../stores/uiStore'
 import { useServerCart } from '../api/useServerCart'
 import { productFromDetail } from '../api/catalogAdapter'
+import { orderFromServer } from '../api/cartAdapter'
+import { useOrderConfirmation } from '../api/useOrderConfirmation'
+import { OrderSuccessModal } from '../components/OrderSuccessModal'
 import { useProductReviews } from '../api/useProductReviews'
 import type { EnrichedProduct, Review } from '../data/productDetails'
 import { ReviewOut, type ReviewOut as ReviewResponse } from '../api/generated/model'
@@ -64,9 +67,11 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   const openAuth = useUIStore(state => state.openAuthModal)
   const client = useQueryClient()
   const cart = useServerCart()
+  // The confirmed purchase of this page: separate from the request state below,
+  // so a failed background refresh can neither hide nor repeat the confirmation.
+  const confirmation = useOrderConfirmation()
   const buying = useRef(false)
   const [buyPending, setBuyPending] = useState(false)
-  const [purchased, setPurchased] = useState(false)
   const [quantity, setQuantity] = useState(1)
   const [sort, setSort] = useState<ReviewSort>('newest')
   const [actionError, setActionError] = useState(false)
@@ -131,17 +136,24 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   const buy = async (count: number) => {
     if (buying.current || !requireAccount() || !account) return
     const accountId = account.id
+    // The session that owns this purchase is captured before the first await, so
+    // a slow answer can never be confirmed to another session.
+    const session = currentSessionIdentity()
     const idempotencyKey = buyNowKey(accountId, product.id, count)
     buying.current = true
     setBuyPending(true)
     setActionError(false)
-    setPurchased(false)
+    // A new purchase replaces the previous confirmation instead of stacking a second one.
+    confirmation.close()
     try {
-      await buyNowApiV1CartBuyNowPost({ product_id: product.id, quantity: count, idempotency_key: idempotencyKey })
+      // The confirmation is the order the server actually created, never a locally
+      // calculated total or a locally counted quantity.
+      const response = await buyNowApiV1CartBuyNowPost({ product_id: product.id, quantity: count, idempotency_key: idempotencyKey })
       clearBuyNowKey(accountId, product.id, count)
-      if (useAccountStore.getState().activeAccountId === accountId) { setPurchased(true); void client.invalidateQueries() }    } catch (error) {
-      if (useAccountStore.getState().activeAccountId === accountId && error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) clearBuyNowKey(accountId, product.id, count)
-      if (useAccountStore.getState().activeAccountId === accountId) setActionError(true)
+      if (isCurrentSession(session)) { confirmation.confirm(orderFromServer(response.order), session); void client.invalidateQueries() }
+    } catch (error) {
+      if (isCurrentSession(session) && error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) clearBuyNowKey(accountId, product.id, count)
+      if (isCurrentSession(session)) setActionError(true)
     }
     finally { buying.current = false; setBuyPending(false) }
   }
@@ -155,11 +167,11 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   }
 
   // `w-full` keeps the previous content width now that main is a flex item.
-  return <StorefrontLayout
+  return <>
+  <StorefrontLayout
     mainClassName="mx-auto w-full max-w-[1320px] px-4 pb-8 pt-24"
   >
       <BackButton className="mb-5" />
-      {purchased && <p role="status" className="mb-4 rounded-xl border border-green-200 bg-green-50 p-4 text-green-700 dark:border-green-800 dark:bg-green-950/20 dark:text-green-400">{t('cart.order_success')}</p>}
       {(actionError || favorite.isError || ownQuery.isError) && <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p>}
       <div className="grid grid-cols-1 gap-6 rounded-2xl border border-border bg-surface p-4 sm:p-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
         <div className="min-w-0 lg:pr-4"><ProductGallery product={current} /></div>
@@ -182,4 +194,6 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
         onAddReview={async review => { if (!requireAccount()) throw new Error('Authentication required'); await reviewMutation.mutateAsync(review) }} /></div>
       <div className="mb-8 mt-6"><SimilarProducts productId={product.id} /></div>
   </StorefrontLayout>
+  <OrderSuccessModal order={confirmation.order} revoked={confirmation.revoked} onClose={confirmation.dismissAndReload} />
+  </>
 }

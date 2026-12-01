@@ -34,6 +34,14 @@
     "item_two": "товара",
     "review_two": "отзыва"
   },
+  "order_confirmation": {
+    "title": "Спасибо!",
+    "close": "Закрыть",
+    "description_one": "Ваш демо-заказ #{{order}} на {{count}} товар на сумму {{total}} оформлен.",
+    "description_few": "Ваш демо-заказ #{{order}} на {{count}} товара на сумму {{total}} оформлен.",
+    "description_many": "Ваш демо-заказ #{{order}} на {{count}} товаров на сумму {{total}} оформлен.",
+    "description_other": "Ваш демо-заказ #{{order}} на {{count}} товара на сумму {{total}} оформлен."
+  },
   "cart": {
     "shipping": "Доставка",
     "in_stock": "В наличии",
@@ -44,7 +52,6 @@
     "remove_named": "Удалить: {{name}}",
     "saved_intro": "Заказ сохранён в",
     "saved_link": "истории ваших заказов",
-    "order_success_desc": "Ваш демо-заказ #{{id}} на {{count}} товаров на сумму {{price}} оформлен.",
     "free_shipping_remaining": "Осталось {{price}} до бесплатной доставки",
     "free_shipping_desc": "При заказе от 50 000 ₽",
     "items_count": "{{count}} товаров"
