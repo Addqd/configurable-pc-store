@@ -142,19 +142,31 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
         return
       }
 
-      const data: AdminReviewUpdate = {
-        is_published: form.isPublished,
-        store_reply: form.storeReply.trim() || null,
-      }
+      // #6: only fields that actually differ from the version on screen are sent.
+      // Re-sending an untouched field would overwrite whatever another
+      // administrator changed in it in the meantime. `expected_updated_at` is the
+      // precondition the server compares under its row lock; a stale value is
+      // answered with 409 and this draft stays exactly as it is.
+      const data: AdminReviewUpdate = { expected_updated_at: review.updated_at }
       if (!lockedContent) {
-        data.author_name = form.author.trim()
-        data.rating = form.rating
-        data.body = form.body.trim()
+        if (form.author.trim() !== initial.author.trim()) data.author_name = form.author.trim()
+        if (form.rating !== initial.rating) data.rating = form.rating
+        if (form.body.trim() !== initial.body.trim()) data.body = form.body.trim()
       }
+      if (form.isPublished !== initial.isPublished) data.is_published = form.isPublished
+      // An empty reply becomes `null` only when the administrator really cleared a
+      // stored reply — never as an artefact of re-sending the same value.
+      const replyDraft = form.storeReply.trim() || null
+      if (replyDraft !== (initial.storeReply.trim() || null)) data.store_reply = replyDraft
       if (timestampChanged) {
         const displayedAt = moscowTimestamp(form.date, form.time)
         if (!displayedAt) return
         data.displayed_at = displayedAt
+      }
+      if (Object.keys(data).filter((key) => key !== 'expected_updated_at').length === 0) {
+        // Nothing changed: no request, no toast, no false confirmation.
+        onClose()
+        return
       }
       await updateReview.mutateAsync({ reviewId: review.id, data })
       void invalidate()

@@ -150,10 +150,13 @@ describe('product review administration', () => {
     expect(await screen.findByText('Ответ магазина сохранён')).toBeTruthy()
     const patch = callsTo(fetchMock, '/api/v1/admin/reviews/1').find(([, init]) => init.method === 'PATCH')
     const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
-    // `displayed_at` is omitted so the stored seconds survive an unrelated edit.
-    expect(Object.keys(body).sort()).toEqual(['is_published', 'store_reply'])
+    // #6: only the field that actually changed travels, plus the precondition.
+    // `displayed_at` is omitted so the stored seconds survive an unrelated edit, and
+    // `is_published` is omitted because it was not touched: re-sending it would
+    // overwrite a concurrent publication change by another administrator.
+    expect(Object.keys(body).sort()).toEqual(['expected_updated_at', 'store_reply'])
     expect(body.store_reply).toBe('Новый ответ')
-    expect(body.is_published).toBe(true)
+    expect(body.expected_updated_at).toBe(reviewFixture.updated_at)
   })
 
   it('sends the Moscow instant when only the time control was changed', async () => {
@@ -206,9 +209,12 @@ describe('product review administration', () => {
     await waitFor(() => expect(callsTo(fetchMock, '/api/v1/admin/reviews/5').some(([, init]) => init.method === 'PATCH')).toBe(true))
     const patch = callsTo(fetchMock, '/api/v1/admin/reviews/5').find(([, init]) => init.method === 'PATCH')
     const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
-    expect(Object.keys(body).sort()).toEqual(['author_name', 'body', 'is_published', 'rating', 'store_reply'])
+    // `author_name` is unchanged here, so it is not re-sent (#6).
+    expect(Object.keys(body).sort()).toEqual(['body', 'expected_updated_at', 'is_published', 'rating'])
     expect(body.rating).toBe(3)
     expect(body.is_published).toBe(false)
+    // The unchanged shop reply is not re-sent (#6).
+    expect(body.store_reply).toBeUndefined()
   })
 
   it('does not rewrite a stored timestamp that carries seconds', async () => {

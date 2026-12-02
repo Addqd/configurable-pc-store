@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import { render as appRender } from '../test-utils'
+import { MemoryRouter } from 'react-router'
 import { mockCatalogFetch } from '../test-api'
 import { SearchDropdown } from './SearchDropdown'
 import { useUIStore } from '../stores/uiStore'
@@ -23,7 +24,7 @@ describe('search suggestions', () => {
   it('makes no request for an empty query', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    const view = appRender(<SearchDropdown />)
+    const view = appRender(<MemoryRouter><SearchDropdown /></MemoryRouter>)
     expect(view.container.firstChild).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -31,7 +32,7 @@ describe('search suggestions', () => {
   it('shows server suggestions and links to the full search', async () => {
     mockCatalogFetch()
     type('ryzen')
-    appRender(<SearchDropdown />)
+    appRender(<MemoryRouter><SearchDropdown /></MemoryRouter>)
     expect(await screen.findByText('AMD Ryzen 5 7600')).toBeTruthy()
     expect(screen.getByRole('link', { name: /показать все/i }).getAttribute('href')).toBe('/catalog?q=ryzen')
     expect(suggestionsCalls(vi.mocked(fetch)).length).toBe(1)
@@ -40,7 +41,7 @@ describe('search suggestions', () => {
   it('distinguishes a failed request from an empty search result', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 503 })))
     type('ryzen')
-    appRender(<SearchDropdown />)
+    appRender(<MemoryRouter><SearchDropdown /></MemoryRouter>)
     expect((await screen.findByRole('alert', {}, { timeout: 4000 })).textContent).toContain('Не удалось загрузить')
   })
 
@@ -51,7 +52,7 @@ describe('search suggestions', () => {
       return json({ items: [], total: 0, page: 1, page_size: 1, total_pages: 1 })
     })
     vi.stubGlobal('fetch', fetchMock)
-    appRender(<SearchDropdown />)
+    appRender(<MemoryRouter><SearchDropdown /></MemoryRouter>)
 
     type('r')
     type('ry')
@@ -67,7 +68,7 @@ describe('search suggestions', () => {
   it('does not request suggestions after the query is cleared', async () => {
     const fetchMock = vi.fn(async () => json([]))
     vi.stubGlobal('fetch', fetchMock)
-    appRender(<SearchDropdown />)
+    appRender(<MemoryRouter><SearchDropdown /></MemoryRouter>)
 
     type('ryzen')
     type('')
@@ -88,7 +89,7 @@ describe('search suggestions', () => {
       return json({ items: [], total: 0, page: 1, page_size: 1, total_pages: 1 })
     })
     vi.stubGlobal('fetch', fetchMock)
-    appRender(<SearchDropdown />)
+    appRender(<MemoryRouter><SearchDropdown /></MemoryRouter>)
 
     type('ryzen')
     await waitFor(() => expect(suggestionsCalls(fetchMock)).toHaveLength(1))
@@ -113,7 +114,7 @@ describe('search suggestions staleness', () => {
       return new Response(JSON.stringify({ items: [], total: term === 'ryzen' ? 12 : 3, page: 1, page_size: 1, total_pages: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetchMock)
-    appRender(<SearchDropdown />)
+    appRender(<MemoryRouter><SearchDropdown /></MemoryRouter>)
 
     type('ryzen')
     expect(await screen.findByText('Result for ryzen')).toBeTruthy()
@@ -137,7 +138,7 @@ describe('search suggestions staleness', () => {
       return new Response(JSON.stringify({ items: [], total: 1, page: 1, page_size: 1, total_pages: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetchMock)
-    appRender(<SearchDropdown />)
+    appRender(<MemoryRouter><SearchDropdown /></MemoryRouter>)
 
     type('ryzen')
     expect(await screen.findByText('Result for ryzen')).toBeTruthy()

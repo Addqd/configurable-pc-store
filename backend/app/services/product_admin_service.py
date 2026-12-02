@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
+from fastapi import UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -27,6 +28,9 @@ from app.schemas.admin_products import (
     CharacteristicEditorLimitsOut,
     CharacteristicNumericIn,
     CharacteristicOptionOut,
+    DesiredGalleryItem,
+    FullProductCreateMetadata,
+    FullProductUpdateMetadata,
     ProductFormOptionsOut,
     ProductTypeWithCategoryOut,
 )
@@ -37,7 +41,7 @@ from app.schemas.catalog import (
     ProductTypeOut,
 )
 from app.services import catalog as catalog_service
-from app.services import event_service, spec_service
+from app.services import event_service, product_image_service, spec_service
 from app.services.errors import ConflictError, InvalidInputError, NotFoundError
 from app.services.product_image_service import normalize_media_url
 from app.services.sql_utils import like_pattern
@@ -95,6 +99,29 @@ ORDER_BY: dict[str, tuple[Any, ...]] = {
     "id_desc": (Product.id.desc(),),
 }
 DEFAULT_SORT = "created_desc"
+
+
+def touch_product(db: Session, product: Product) -> None:
+    """Advance `Product.updated_at` on a real change, monotonically.
+
+    `updated_at` is the optimistic-concurrency version exposed by
+    `AdminProductDetailOut` (#4), so it must strictly increase on every real
+    write and must never move on a no-op. Callers own the `Product` row lock and
+    call this exactly once at the end of the mutating operation (#5).
+
+    `max(now, old + 1µs)` keeps the version monotonic even when two writes land
+    inside the same clock tick or the database clock lags behind Python's.
+    """
+    previous = product.updated_at
+    now = datetime.now(UTC)
+    if previous is None:
+        # Only reachable for an unflushed instance; the column is NOT NULL.
+        product.updated_at = now
+    else:
+        product.updated_at = max(
+            now, previous.astimezone(UTC) + timedelta(microseconds=1)
+        )
+    db.flush()
 
 
 def _category_out(category: Category) -> CategoryOut:
@@ -210,6 +237,30 @@ def load_product(db: Session, product_id: int) -> Product:
     )
     if product is None:
         raise NotFoundError("Product not found")
+    return product
+
+
+def lock_product_for_gallery(db: Session, product_id: int) -> Product:
+    """Lock the parent `Product` row and reload its gallery for a write (#23).
+
+    Gallery writes are serialized on the parent row instead of on the existing
+    `ProductImage` rows: an empty gallery has no child rows to lock, yet two
+    concurrent first uploads would still read the same `_next_sort_order()` and
+    collide on `uq_product_images_order`. The lock is held until the outermost
+    commit, because `get_db_session()` owns that transaction.
+
+    `refresh(..., ["images"])` runs *after* the lock: a relation already loaded
+    earlier in the request would otherwise stay cached and stale.
+    """
+    product = db.scalar(
+        select(Product)
+        .where(Product.id == product_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if product is None:
+        raise NotFoundError("Product not found")
+    db.refresh(product, ["images"])
     return product
 
 
@@ -457,10 +508,33 @@ def create_product(
     return _detail(db, load_product(db, product.id))
 
 
-def update_product(
-    db: Session, actor: User, product_id: int, data: AdminProductUpdate
-) -> AdminProductDetailOut:
-    product = load_product(db, product_id)
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def check_version(product: Product, expected_updated_at: datetime | None) -> None:
+    """Refuse an edit that was prepared against an older version (#4).
+
+    Called *after* the row lock, so the value compared is the committed one and
+    the loser of a race cannot overwrite the winner.
+    """
+    if expected_updated_at is None:
+        return
+    if _utc(product.updated_at) != _utc(expected_updated_at):
+        raise ConflictError(
+            "The product was changed by someone else; reload it and try again"
+        )
+
+
+def _apply_product_fields(
+    db: Session, product: Product, data: AdminProductUpdate
+) -> list[str]:
+    """Apply the validated field and characteristic changes in place.
+
+    Returns the names of the values that actually changed. Reporting the diff lets
+    the caller decide whether the version must advance, so the unified save (#2)
+    can advance it exactly once after the gallery is written too.
+    """
     provided = data.model_fields_set
     changed: list[str] = []
 
@@ -547,11 +621,36 @@ def update_product(
         spec_service.replace_values(db, product.id, definitions, values)
         changed.append("characteristics")
 
-    if not changed:
-        return _detail(db, product)
+    return changed
 
+
+def update_product(
+    db: Session,
+    actor: User,
+    product_id: int,
+    data: AdminProductUpdate,
+    expected_updated_at: datetime | None = None,
+) -> AdminProductDetailOut:
+    """Legacy partial update, still protected by the optimistic precondition (#4).
+
+    The row is locked before anything is read for comparison, so a stale edit is
+    rejected with 409 instead of silently overwriting a concurrent change.
+    """
+    product = lock_product_for_gallery(db, product_id)
+    check_version(product, expected_updated_at)
+    changed = _apply_product_fields(db, product, data)
+    if not changed:
+        # A no-op PATCH is not a change: the version must stay put (#5).
+        return _detail(db, product)
+    return _commit_product_update(db, actor, product, changed)
+
+
+def _commit_product_update(
+    db: Session, actor: User, product: Product, changed: list[str]
+) -> AdminProductDetailOut:
+    """Bump the version, journal the change and return the fresh detail."""
     try:
-        db.flush()
+        touch_product(db, product)
     except IntegrityError:
         db.rollback()
         event_service.record_failure(
@@ -560,7 +659,7 @@ def update_product(
             event_type="catalog.product_updated",
             actor=actor,
             target_type="product",
-            target_id=product_id,
+            target_id=product.id,
             reason="SKU or slug conflict",
         )
         raise ConflictError("SKU or slug already exists") from None
@@ -577,13 +676,22 @@ def update_product(
     return _detail(db, load_product(db, product.id))
 
 
-def deactivate_product(db: Session, actor: User, product_id: int) -> None:
-    product = load_product(db, product_id)
+def deactivate_product(
+    db: Session,
+    actor: User,
+    product_id: int,
+    expected_updated_at: datetime | None = None,
+) -> None:
+    # The lock makes deactivation serialize with an open edit form and with the
+    # gallery writes, and the version moves so a stale editor detects it (#4, #5).
+    product = lock_product_for_gallery(db, product_id)
+    check_version(product, expected_updated_at)
     if not product.is_active:
         # Idempotent soft delete: no business change, therefore no duplicate event.
         return
     product.is_active = False
-    db.flush()
+    # Deactivation is a real Product change, so the optimistic version moves.
+    touch_product(db, product)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -593,6 +701,129 @@ def deactivate_product(db: Session, actor: User, product_id: int) -> None:
         target_id=product.id,
         details={"name": product.name, "sku": product.sku},
     )
+
+
+def _validate_desired_gallery(
+    gallery: list[DesiredGalleryItem], uploads: list[UploadFile]
+) -> None:
+    """Reject malformed gallery/upload pairings before anything is written (#2).
+
+    The `upload_index` values must cover exactly `0..len(uploads)-1` with no gaps
+    and no repeats: an unreferenced file or a dangling reference is a client bug
+    that must not leave a half-applied gallery behind.
+    """
+    indices = sorted(
+        item.require_upload_index() for item in gallery if item.kind == "new"
+    )
+    if indices != list(range(len(uploads))):
+        raise InvalidInputError(
+            "Every uploaded file must be referenced exactly once by upload_index"
+        )
+    existing = [item.require_image_id() for item in gallery if item.kind == "existing"]
+    if len(set(existing)) != len(existing):
+        raise InvalidInputError("Duplicate image_id in gallery")
+
+
+def create_product_full(
+    db: Session,
+    actor: User,
+    payload: FullProductCreateMetadata,
+    uploads: list[UploadFile],
+) -> AdminProductDetailOut:
+    """Create product, characteristics and gallery in one transaction (#2).
+
+    The endpoint does not answer 201 before every stage succeeded: the product row,
+    every upload and the final order all belong to the request transaction, and
+    `get_db_session()` rolls the whole unit back on any error.
+    """
+    _validate_desired_gallery(payload.gallery, uploads)
+    detail = create_product(db, actor, payload.product)
+    product = load_product(db, detail.id)
+    ordered: list[int] = []
+    for item in payload.gallery:
+        stored = product_image_service.save_upload(
+            db,
+            actor,
+            product,
+            uploads[item.require_upload_index()],
+            item.alt_text,
+            touch=False,
+        )
+        ordered.append(stored.id)
+    if ordered:
+        product_image_service.reorder_images(db, actor, product, ordered)
+    return _detail(db, load_product(db, product.id))
+
+
+def update_product_full(
+    db: Session,
+    actor: User,
+    product_id: int,
+    payload: FullProductUpdateMetadata,
+    uploads: list[UploadFile],
+) -> AdminProductDetailOut:
+    """Save fields, characteristics and gallery as one atomic edit (#2, #4, #23).
+
+    Order matters for the existing unique `(product_id, sort_order)` index: obsolete
+    rows are deleted and flushed first, new files are appended with the ordinary
+    next order, and only then does the two-phase `reorder_images` apply the target
+    order. The version advances exactly once, at the end.
+    """
+    _validate_desired_gallery(payload.gallery, uploads)
+    # Same lock as every other gallery write, taken once and held to the commit.
+    product = lock_product_for_gallery(db, product_id)
+    check_version(product, payload.expected_updated_at)
+
+    current = {row.id for row in product.images}
+    requested = [
+        item.require_image_id() for item in payload.gallery if item.kind == "existing"
+    ]
+    if set(requested) - current:
+        # An id that belongs to another product is rejected before any mutation.
+        raise InvalidInputError("Gallery references an image of another product")
+
+    changed = _apply_product_fields(db, product, payload.product)
+
+    removed = sorted(current - set(requested))
+    for image_id in removed:
+        product_image_service.delete_image(db, actor, product, image_id, touch=False)
+    if removed:
+        db.flush()
+        db.refresh(product, ["images"])
+
+    added: dict[int, int] = {}
+    for item in payload.gallery:
+        if item.kind != "new":
+            continue
+        stored = product_image_service.save_upload(
+            db,
+            actor,
+            product,
+            uploads[item.require_upload_index()],
+            item.alt_text,
+            touch=False,
+        )
+        added[item.require_upload_index()] = stored.id
+
+    target = [
+        item.require_image_id()
+        if item.kind == "existing"
+        else added[item.require_upload_index()]
+        for item in payload.gallery
+    ]
+    reordered = False
+    if target:
+        db.refresh(product, ["images"])
+        before = [
+            row.id
+            for row in sorted(product.images, key=lambda row: (row.sort_order, row.id))
+        ]
+        product_image_service.reorder_images(db, actor, product, target, touch=False)
+        reordered = before != target
+
+    if not changed and not removed and not added and not reordered:
+        return _detail(db, load_product(db, product.id))
+    return _commit_product_update(db, actor, product, changed or ["gallery"])
 
 
 def form_options(db: Session) -> ProductFormOptionsOut:

@@ -6,16 +6,32 @@
  */
 import * as zod from 'zod';
 
+export const cartItemOutProductOneSpecsDefault = [];
+export const cartItemOutProductOneShortCharacteristicsDefault = [];
+export const cartItemOutIsAvailableDefault = true;
 export const CartItemOut = zod.object({
   "id": zod.int(),
   "kind": zod.string(),
   "product_id": zod.union([zod.int(),zod.null()]).optional(),
   "saved_build_id": zod.union([zod.int(),zod.null()]).optional(),
-  "product": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
+  "product": zod.union([zod.object({
+  "id": zod.int(),
+  "slug": zod.string(),
+  "name": zod.string(),
+  "category": zod.string(),
+  "specs": zod.array(zod.string()).default(cartItemOutProductOneSpecsDefault),
+  "short_characteristics": zod.array(zod.record(zod.string(), zod.unknown())).default(cartItemOutProductOneShortCharacteristicsDefault),
+  "price": zod.string(),
+  "cover_image_url": zod.string(),
+  "is_active": zod.boolean(),
+  "stock_quantity": zod.int()
+}).describe('Minimal, typed product view of a cart line (#15).\n\n`is_active` and `stock_quantity` are part of the contract so the client can\nexplain why a line cannot be bought instead of guessing from a zero price.\nThis is a response DTO; no database column is added.'),zod.null()]).optional(),
   "build_snapshot": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
   "quantity": zod.int(),
   "unit_price": zod.string(),
   "line_total": zod.string(),
+  "is_available": zod.boolean().default(cartItemOutIsAvailableDefault),
+  "unavailable_reason": zod.union([zod.enum(['inactive', 'insufficient_stock', 'missing', 'invalid_build']),zod.null()]).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
   "updated_at": zod.iso.datetime({"offset":true})
 })

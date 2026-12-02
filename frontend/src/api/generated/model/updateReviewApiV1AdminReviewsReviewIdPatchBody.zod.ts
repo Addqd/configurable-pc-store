@@ -16,6 +16,7 @@ export const updateReviewApiV1AdminReviewsReviewIdPatchBodyStoreReplyOneMax = 20
 
 
 export const UpdateReviewApiV1AdminReviewsReviewIdPatchBody = zod.object({
+  "expected_updated_at": zod.iso.datetime({"offset":true}),
   "author_name": zod.union([zod.string().min(1).max(updateReviewApiV1AdminReviewsReviewIdPatchBodyAuthorNameOneMax),zod.null()]).optional(),
   "rating": zod.union([zod.int().min(1).max(updateReviewApiV1AdminReviewsReviewIdPatchBodyRatingOneMax),zod.null()]).optional(),
   "body": zod.union([zod.string().min(1).max(updateReviewApiV1AdminReviewsReviewIdPatchBodyBodyOneMax),zod.null()]).optional(),

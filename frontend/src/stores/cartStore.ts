@@ -33,6 +33,16 @@ export interface RegularCartItem {
   specs: string[]
   category: string
   /**
+   * Whether the server currently allows this line to be bought (#15). An inactive
+   * product keeps its real price and stays removable, but cannot be checked out.
+   * Absent means "not reported as unavailable".
+   */
+  isAvailable?: boolean
+  /** Why the line is unavailable, when it is. */
+  unavailableReason?: 'inactive' | 'insufficient_stock' | 'missing' | 'invalid_build'
+  /** Live stock of the product, so the stepper cannot exceed it (#22). */
+  stockQuantity?: number
+  /**
    * Structured short characteristics of the product, when the API provides them.
    * They are formatted for the active language at render time; `specs` stays the
    * server's ready-to-render fallback.

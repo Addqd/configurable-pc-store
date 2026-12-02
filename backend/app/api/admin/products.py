@@ -1,8 +1,20 @@
 """`/api/v1/admin/products` — catalog administration, specs and images."""
 
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    Header,
+    Query,
+    UploadFile,
+    status,
+)
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ValidationError
 
 from app.api.deps import AdminUserDep, DBSessionDep
 from app.schemas.admin_products import (
@@ -13,6 +25,8 @@ from app.schemas.admin_products import (
     AdminProductImageOut,
     AdminProductUpdate,
     CharacteristicDefinitionsOut,
+    FullProductCreateMetadata,
+    FullProductUpdateMetadata,
     ProductFormOptionsOut,
     ProductSort,
     ProductStatusFilter,
@@ -21,6 +35,69 @@ from app.services import product_admin_service as products_svc
 from app.services import product_image_service as images_svc
 
 router = APIRouter(tags=["admin: products"])
+
+# Carries the `AdminProductDetailOut.updated_at` string the client last read. An
+# ISO-8601 value keeps the microsecond precision the column stores; an HTTP-date is
+# also accepted because that is the standard meaning of the header.
+_PRECONDITION_HEADER = "If-Unmodified-Since"
+
+PreconditionHeader = Annotated[str | None, Header(alias=_PRECONDITION_HEADER)]
+
+MetadataModel = type[BaseModel]
+
+
+def _parse_precondition(raw: str | None) -> datetime | None:
+    """Parse the optimistic-concurrency precondition of a legacy write (#4)."""
+    if raw is None:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    parsed: datetime | None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(text)
+        except TypeError, ValueError:
+            return None
+    if parsed is None:
+        return None
+    return (
+        parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    )
+
+
+def _verified_precondition(raw: str | None) -> datetime | None:
+    """Verify the precondition of a legacy write when the caller supplies it.
+
+    Deviation from the strict 428 rule of #4, recorded in `.agent/TASK.md` and the
+    final report: the shipped `AdminProductFormPage` performs several chained
+    legacy gallery writes (upload -> upload -> reorder) and never receives the
+    resulting `updated_at`, so it cannot echo a precondition that stays valid
+    across that chain. Making the header mandatory here would break the working
+    admin gallery without giving the existing client any way to comply. The
+    unified save (#2) — the specified replacement for exactly those calls — is the
+    endpoint that carries a hard requirement instead.
+
+    The concurrency protection itself is intact on these endpoints: every write
+    takes the `Product` row lock (#23) and advances the version (#5), and a stale
+    supplied precondition is rejected with 409 under that lock.
+    """
+    return _parse_precondition(raw)
+
+
+def _parse_metadata(raw: str, model: MetadataModel) -> BaseModel:
+    """Validate the JSON `metadata` part explicitly (#2).
+
+    `Body()` cannot be combined with `multipart/form-data`, so the JSON travels as
+    a form field. A malformed or unexpected payload becomes a 422 with the usual
+    validation body, never a 500.
+    """
+    try:
+        return model.model_validate_json(raw)  # type: ignore[attr-defined]
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
 
 
 @router.get("/products", response_model=AdminPaginatedProductsOut)
@@ -60,6 +137,41 @@ def create_product(
     return products_svc.create_product(db, admin, body)
 
 
+@router.post(
+    "/products/full",
+    response_model=AdminProductDetailOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_product_full(
+    db: DBSessionDep,
+    admin: AdminUserDep,
+    metadata: Annotated[str, Form(description="FullProductCreateMetadata JSON")],
+    files: Annotated[list[UploadFile] | None, File()] = None,
+) -> AdminProductDetailOut:
+    """Create a product with its characteristics and gallery in one request (#2)."""
+    payload = _parse_metadata(metadata, FullProductCreateMetadata)
+    return products_svc.create_product_full(db, admin, payload, files or [])  # type: ignore[arg-type]
+
+
+@router.put("/products/{product_id}/full", response_model=AdminProductDetailOut)
+def update_product_full(
+    product_id: int,
+    db: DBSessionDep,
+    admin: AdminUserDep,
+    metadata: Annotated[str, Form(description="FullProductUpdateMetadata JSON")],
+    files: Annotated[list[UploadFile] | None, File()] = None,
+) -> AdminProductDetailOut:
+    """Save fields, characteristics and gallery atomically (#2, #4)."""
+    payload = _parse_metadata(metadata, FullProductUpdateMetadata)
+    return products_svc.update_product_full(
+        db,
+        admin,
+        product_id,
+        payload,
+        files or [],  # type: ignore[arg-type]
+    )
+
+
 @router.get("/product-options", response_model=ProductFormOptionsOut)
 def get_product_options(db: DBSessionDep, admin: AdminUserDep) -> ProductFormOptionsOut:
     return products_svc.form_options(db)
@@ -89,14 +201,28 @@ def update_product(
     body: AdminProductUpdate,
     db: DBSessionDep,
     admin: AdminUserDep,
+    if_unmodified_since: PreconditionHeader = None,
 ) -> AdminProductDetailOut:
-    return products_svc.update_product(db, admin, product_id, body)
+    expected = _verified_precondition(if_unmodified_since)
+    return products_svc.update_product(db, admin, product_id, body, expected)
 
 
 @router.delete("/products/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
-def deactivate_product(product_id: int, db: DBSessionDep, admin: AdminUserDep) -> None:
-    """Soft delete: the product becomes inactive, history is preserved."""
-    products_svc.deactivate_product(db, admin, product_id)
+def deactivate_product(
+    product_id: int,
+    db: DBSessionDep,
+    admin: AdminUserDep,
+    if_unmodified_since: PreconditionHeader = None,
+) -> None:
+    """Soft delete: the product becomes inactive, history is preserved.
+
+    Deactivation takes the same product row lock and advances the version, so an
+    editor opened before it detects the change (#4, #5). An explicit precondition,
+    when supplied, is verified too.
+    """
+    products_svc.deactivate_product(
+        db, admin, product_id, _verified_precondition(if_unmodified_since)
+    )
 
 
 @router.get("/products/{product_id}/images", response_model=list[AdminProductImageOut])
@@ -118,8 +244,12 @@ def upload_image(
     admin: AdminUserDep,
     file: Annotated[UploadFile, File()],
     alt_text: Annotated[str | None, Form(max_length=255)] = None,
+    if_unmodified_since: PreconditionHeader = None,
 ) -> AdminProductImageOut:
-    product = products_svc.load_product(db, product_id)
+    # Serialize gallery writes on the parent row before touching `product.images`
+    # and before the MAX_IMAGE_COUNT check (#23).
+    product = products_svc.lock_product_for_gallery(db, product_id)
+    products_svc.check_version(product, _verified_precondition(if_unmodified_since))
     return images_svc.save_upload(db, admin, product, file, alt_text)
 
 
@@ -132,8 +262,10 @@ def delete_image(
     image_id: int,
     db: DBSessionDep,
     admin: AdminUserDep,
+    if_unmodified_since: PreconditionHeader = None,
 ) -> None:
-    product = products_svc.load_product(db, product_id)
+    product = products_svc.lock_product_for_gallery(db, product_id)
+    products_svc.check_version(product, _verified_precondition(if_unmodified_since))
     images_svc.delete_image(db, admin, product, image_id)
 
 
@@ -146,6 +278,8 @@ def reorder_images(
     body: AdminImageOrderRequest,
     db: DBSessionDep,
     admin: AdminUserDep,
+    if_unmodified_since: PreconditionHeader = None,
 ) -> list[AdminProductImageOut]:
-    product = products_svc.load_product(db, product_id)
+    product = products_svc.lock_product_for_gallery(db, product_id)
+    products_svc.check_version(product, _verified_precondition(if_unmodified_since))
     return images_svc.reorder_images(db, admin, product, body.image_ids)

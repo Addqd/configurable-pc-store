@@ -77,12 +77,15 @@ import type {
   AdminReviewUpdate,
   AdminUserDeleteRequest,
   AdminUserUpdate,
+  BodyCreateProductFullApiV1AdminProductsFullPost,
+  BodyUpdateProductFullApiV1AdminProductsProductIdFullPut,
   BodyUploadImageApiV1AdminProductsProductIdImagesPost,
   BuildUpdateItemsRequest,
   BuyNowRequest,
   CartAddBuildRequest,
   CartAddProductRequest,
   CartUpdateQuantityRequest,
+  CheckoutRequest,
   GetComparisonTimelineApiV1AdminStatsTimelineGetParams,
   GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams,
   GetFavoriteProductsApiV1FavoritesProductsGetParams,
@@ -3532,14 +3535,28 @@ export const getCheckoutApiV1CartCheckoutPostUrl = () => {
 /**
  * @summary Checkout
  */
-export const checkoutApiV1CartCheckoutPost = async ( options?: Parameters<typeof apiFetch>[1]): Promise<CheckoutResponse> => {
+export const checkoutApiV1CartCheckoutPost = async (checkoutRequest: CheckoutRequest, options?: Parameters<typeof apiFetch>[1]): Promise<CheckoutResponse> => {
 
-  return apiFetch<CheckoutResponse>(getCheckoutApiV1CartCheckoutPostUrl(),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<CheckoutResponse>(getCheckoutApiV1CartCheckoutPostUrl(),
   {
     ...options,
-    method: 'POST'
-
-    ,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(checkoutRequest),
     schema: CheckoutResponse
   }
 );}
@@ -3550,9 +3567,9 @@ export const checkoutApiV1CartCheckoutPost = async ( options?: Parameters<typeof
 
 export const getCheckoutApiV1CartCheckoutPostMutationKey = () => ['checkoutApiV1CartCheckoutPost'] as const;
 
-export const getCheckoutApiV1CartCheckoutPostMutationOptions = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>, TError,void, TContext> => {
+export const getCheckoutApiV1CartCheckoutPostMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>, TError,CheckoutApiV1CartCheckoutPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>, TError,CheckoutApiV1CartCheckoutPostMutationVariables, TContext> => {
 
 const mutationKey = getCheckoutApiV1CartCheckoutPostMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -3564,10 +3581,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>, void> = () => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>, CheckoutApiV1CartCheckoutPostMutationVariables> = (props) => {
+          const {data} = props ?? {};
 
-
-          return  checkoutApiV1CartCheckoutPost(requestOptions)
+          return  checkoutApiV1CartCheckoutPost(data,requestOptions)
         }
 
 
@@ -3578,17 +3595,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type CheckoutApiV1CartCheckoutPostMutationResult = NonNullable<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>>
-
-    export type CheckoutApiV1CartCheckoutPostMutationError = unknown
-
+    export type CheckoutApiV1CartCheckoutPostMutationBody = CheckoutRequest
+    export type CheckoutApiV1CartCheckoutPostMutationError = HTTPValidationError
+    export type CheckoutApiV1CartCheckoutPostMutationVariables = {data: CheckoutRequest}
 
     /** @summary Checkout */
-export const useCheckoutApiV1CartCheckoutPost = <TError = unknown,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+export const useCheckoutApiV1CartCheckoutPost = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>, TError,CheckoutApiV1CartCheckoutPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof checkoutApiV1CartCheckoutPost>>,
         TError,
-        void,
+        CheckoutApiV1CartCheckoutPostMutationVariables,
         TContext
       > => {
       return useMutation(getCheckoutApiV1CartCheckoutPostMutationOptions(options), queryClient);
@@ -5606,6 +5623,171 @@ export const useCreateProductApiV1AdminProductsPost = <TError = void | HTTPValid
       return useMutation(getCreateProductApiV1AdminProductsPostMutationOptions(options), queryClient);
     }
 
+export const getCreateProductFullApiV1AdminProductsFullPostUrl = () => {
+
+
+
+
+  return `/api/v1/admin/products/full`
+}
+
+/**
+ * Create a product with its characteristics and gallery in one request (#2).
+ * @summary Create Product Full
+ */
+export const createProductFullApiV1AdminProductsFullPost = async (bodyCreateProductFullApiV1AdminProductsFullPost: BodyCreateProductFullApiV1AdminProductsFullPost, options?: Parameters<typeof apiFetch>[1]): Promise<AdminProductDetailOut> => {
+    const formData = new FormData();
+formData.append(`metadata`, bodyCreateProductFullApiV1AdminProductsFullPost.metadata);
+if(bodyCreateProductFullApiV1AdminProductsFullPost.files !== undefined && bodyCreateProductFullApiV1AdminProductsFullPost.files !== null) {
+ bodyCreateProductFullApiV1AdminProductsFullPost.files.forEach(value => formData.append(`files`, value));
+ }
+
+  return apiFetch<AdminProductDetailOut>(getCreateProductFullApiV1AdminProductsFullPostUrl(),
+  {
+    ...options,
+    method: 'POST'
+    ,
+    body: formData,
+    schema: AdminProductDetailOut
+  }
+);}
+
+
+
+
+
+export const getCreateProductFullApiV1AdminProductsFullPostMutationKey = () => ['createProductFullApiV1AdminProductsFullPost'] as const;
+
+export const getCreateProductFullApiV1AdminProductsFullPostMutationOptions = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createProductFullApiV1AdminProductsFullPost>>, TError,CreateProductFullApiV1AdminProductsFullPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createProductFullApiV1AdminProductsFullPost>>, TError,CreateProductFullApiV1AdminProductsFullPostMutationVariables, TContext> => {
+
+const mutationKey = getCreateProductFullApiV1AdminProductsFullPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createProductFullApiV1AdminProductsFullPost>>, CreateProductFullApiV1AdminProductsFullPostMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createProductFullApiV1AdminProductsFullPost(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateProductFullApiV1AdminProductsFullPostMutationResult = NonNullable<Awaited<ReturnType<typeof createProductFullApiV1AdminProductsFullPost>>>
+    export type CreateProductFullApiV1AdminProductsFullPostMutationBody = BodyCreateProductFullApiV1AdminProductsFullPost
+    export type CreateProductFullApiV1AdminProductsFullPostMutationError = void | HTTPValidationError
+    export type CreateProductFullApiV1AdminProductsFullPostMutationVariables = {data: BodyCreateProductFullApiV1AdminProductsFullPost}
+
+    /**
+ * Create a product with its characteristics and gallery in one request (#2).
+ * @summary Create Product Full
+ */
+export const useCreateProductFullApiV1AdminProductsFullPost = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createProductFullApiV1AdminProductsFullPost>>, TError,CreateProductFullApiV1AdminProductsFullPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createProductFullApiV1AdminProductsFullPost>>,
+        TError,
+        CreateProductFullApiV1AdminProductsFullPostMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateProductFullApiV1AdminProductsFullPostMutationOptions(options), queryClient);
+    }
+
+export const getUpdateProductFullApiV1AdminProductsProductIdFullPutUrl = (productId: number,) => {
+
+
+
+
+  return `/api/v1/admin/products/${productId}/full`
+}
+
+/**
+ * Save fields, characteristics and gallery atomically (#2, #4).
+ * @summary Update Product Full
+ */
+export const updateProductFullApiV1AdminProductsProductIdFullPut = async (productId: number,
+    bodyUpdateProductFullApiV1AdminProductsProductIdFullPut: BodyUpdateProductFullApiV1AdminProductsProductIdFullPut, options?: Parameters<typeof apiFetch>[1]): Promise<AdminProductDetailOut> => {
+    const formData = new FormData();
+formData.append(`metadata`, bodyUpdateProductFullApiV1AdminProductsProductIdFullPut.metadata);
+if(bodyUpdateProductFullApiV1AdminProductsProductIdFullPut.files !== undefined && bodyUpdateProductFullApiV1AdminProductsProductIdFullPut.files !== null) {
+ bodyUpdateProductFullApiV1AdminProductsProductIdFullPut.files.forEach(value => formData.append(`files`, value));
+ }
+
+  return apiFetch<AdminProductDetailOut>(getUpdateProductFullApiV1AdminProductsProductIdFullPutUrl(productId),
+  {
+    ...options,
+    method: 'PUT'
+    ,
+    body: formData,
+    schema: AdminProductDetailOut
+  }
+);}
+
+
+
+
+
+export const getUpdateProductFullApiV1AdminProductsProductIdFullPutMutationKey = () => ['updateProductFullApiV1AdminProductsProductIdFullPut'] as const;
+
+export const getUpdateProductFullApiV1AdminProductsProductIdFullPutMutationOptions = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateProductFullApiV1AdminProductsProductIdFullPut>>, TError,UpdateProductFullApiV1AdminProductsProductIdFullPutMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateProductFullApiV1AdminProductsProductIdFullPut>>, TError,UpdateProductFullApiV1AdminProductsProductIdFullPutMutationVariables, TContext> => {
+
+const mutationKey = getUpdateProductFullApiV1AdminProductsProductIdFullPutMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateProductFullApiV1AdminProductsProductIdFullPut>>, UpdateProductFullApiV1AdminProductsProductIdFullPutMutationVariables> = (props) => {
+          const {productId,data} = props ?? {};
+
+          return  updateProductFullApiV1AdminProductsProductIdFullPut(productId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateProductFullApiV1AdminProductsProductIdFullPutMutationResult = NonNullable<Awaited<ReturnType<typeof updateProductFullApiV1AdminProductsProductIdFullPut>>>
+    export type UpdateProductFullApiV1AdminProductsProductIdFullPutMutationBody = BodyUpdateProductFullApiV1AdminProductsProductIdFullPut
+    export type UpdateProductFullApiV1AdminProductsProductIdFullPutMutationError = void | HTTPValidationError
+    export type UpdateProductFullApiV1AdminProductsProductIdFullPutMutationVariables = {productId: number;data: BodyUpdateProductFullApiV1AdminProductsProductIdFullPut}
+
+    /**
+ * Save fields, characteristics and gallery atomically (#2, #4).
+ * @summary Update Product Full
+ */
+export const useUpdateProductFullApiV1AdminProductsProductIdFullPut = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateProductFullApiV1AdminProductsProductIdFullPut>>, TError,UpdateProductFullApiV1AdminProductsProductIdFullPutMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateProductFullApiV1AdminProductsProductIdFullPut>>,
+        TError,
+        UpdateProductFullApiV1AdminProductsProductIdFullPutMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateProductFullApiV1AdminProductsProductIdFullPutMutationOptions(options), queryClient);
+    }
+
 export const getGetProductOptionsApiV1AdminProductOptionsGetUrl = () => {
 
 
@@ -6023,6 +6205,10 @@ export const getDeactivateProductApiV1AdminProductsProductIdDeleteUrl = (product
 
 /**
  * Soft delete: the product becomes inactive, history is preserved.
+ *
+ * Deactivation takes the same product row lock and advances the version, so an
+ * editor opened before it detects the change (#4, #5). An explicit precondition,
+ * when supplied, is verified too.
  * @summary Deactivate Product
  */
 export const deactivateProductApiV1AdminProductsProductIdDelete = async (productId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
@@ -6076,6 +6262,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     /**
  * Soft delete: the product becomes inactive, history is preserved.
+ *
+ * Deactivation takes the same product row lock and advances the version, so an
+ * editor opened before it detects the change (#4, #5). An explicit precondition,
+ * when supplied, is verified too.
  * @summary Deactivate Product
  */
 export const useDeactivateProductApiV1AdminProductsProductIdDelete = <TError = void | HTTPValidationError,

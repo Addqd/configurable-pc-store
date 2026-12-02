@@ -20,8 +20,18 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
   const [rating, setRating] = useState(initialReview?.rating ?? 5)
   const [text, setText] = useState(initialReview?.text ?? '')
   const [error, setError] = useState('')
+  // #25: a synchronous lock, not a rendered `disabled` attribute — two clicks in
+  // the same tick both read the same stale prop, but only one can win a ref.
+  const submittingRef = useRef(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const nameInput = useRef<HTMLInputElement>(null)
   const modal = useRef<HTMLDivElement>(null)
+
+  /** Every way out of the form is inert while the request is in flight. */
+  const requestClose = () => {
+    if (submittingRef.current) return
+    onClose()
+  }
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -32,7 +42,7 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.stopPropagation()
-      onClose()
+      requestClose()
     } else if (event.key === 'Tab') {
       const elements = modal.current?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled])')
       if (!elements?.length) return
@@ -52,24 +62,40 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
     event.preventDefault()
     const name = author.trim()
     const body = text.trim()
+    // Validation runs before the lock is taken, so an input error can never leave
+    // the form permanently busy.
     if (!name || !body) {
       setError(t('reviews.text_required'))
       return
     }
-    try { await onSubmit({ author: name, rating, text: body }); onClose() }
-    catch { setError(t('common.load_error')) }
+    if (submittingRef.current) return
+    submittingRef.current = true
+    setIsSubmitting(true)
+    setError('')
+    try {
+      // `onSubmit` must stay awaited: a rejected promise is the only signal that
+      // the review was not stored, and closing on rejection would be a false success.
+      await Promise.resolve(onSubmit({ author: name, rating, text: body }))
+      onClose()
+    } catch {
+      // The typed text and the chosen rating stay exactly as they were.
+      setError(t('common.load_error'))
+    } finally {
+      submittingRef.current = false
+      setIsSubmitting(false)
+    }
   }
 
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
-      onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}
+      onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose() }}
       onKeyDown={handleKeyDown}
     >
       <div ref={modal} className="w-full max-w-md rounded-2xl bg-surface p-5 shadow-xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="review-form-title">
         <div className="mb-4 flex items-center justify-between">
           <h3 id="review-form-title" className="text-lg font-bold text-text-primary">{t('product.reviews.write')}</h3>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-primary" aria-label={t('reviews.close_form')}>
+          <button type="button" onClick={requestClose} disabled={isSubmitting} className="rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-primary disabled:cursor-default disabled:opacity-40" aria-label={t('reviews.close_form')}>
             <FiX className="h-5 w-5" />
           </button>
         </div>
@@ -106,8 +132,8 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
           </div>
           {error && <p role="alert" className="text-sm text-rose-500">{error}</p>}
           <div className="flex gap-3">
-            <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-border px-4 py-2.5 text-sm font-medium text-text-primary transition-colors hover:bg-surface-3">{t('reviews.cancel')}</button>
-            <button type="submit" className="flex-1 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-hover dark:text-[#08090C]">{t('reviews.submit')}</button>
+            <button type="button" onClick={requestClose} disabled={isSubmitting} className="flex-1 rounded-xl border border-border px-4 py-2.5 text-sm font-medium text-text-primary transition-colors hover:bg-surface-3 disabled:cursor-default disabled:opacity-50">{t('reviews.cancel')}</button>
+            <button type="submit" disabled={isSubmitting} className="flex-1 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-hover disabled:cursor-default disabled:opacity-50 dark:text-[#08090C]">{t('reviews.submit')}</button>
           </div>
         </form>
       </div>

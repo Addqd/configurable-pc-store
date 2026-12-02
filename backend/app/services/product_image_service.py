@@ -26,11 +26,11 @@ from uuid import uuid4
 
 from fastapi import UploadFile
 from sqlalchemy import event, func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, SessionTransaction
 
 from app.core.security import get_settings
-from app.models import Product, ProductImage, User
+from app.models import OrderItem, Product, ProductImage, User
 from app.schemas.admin_products import MAX_IMAGE_COUNT, AdminProductImageOut
 from app.services import event_service
 from app.services.errors import (
@@ -273,19 +273,46 @@ def normalize_media_url(url: str) -> str:
 
 
 def _shared_managed_url(db: Session, url: str, image_id: int) -> bool:
-    """True while another row still references the same managed file."""
+    """True while another row still references the same managed file (#12).
+
+    Two sources can keep a managed file alive:
+
+    * another `ProductImage` row (the same file reused in another gallery),
+    * an `OrderItem.image_url_snapshot` — the historical order cover.
+
+    Both the current and the legacy media prefixes are probed for the same strict
+    filename, because old orders stored the legacy URL and comparing only the
+    incoming raw string would miss them.
+    """
     filename = _managed_filename(url)
     if filename is None:
         return False
     candidates = [
         f"{prefix}/{filename}" for prefix in (MEDIA_URL_PREFIX, LEGACY_MEDIA_URL_PREFIX)
     ]
-    count = db.scalar(
+    gallery_count = db.scalar(
         select(func.count())
         .select_from(ProductImage)
         .where(ProductImage.image_url.in_(candidates), ProductImage.id != image_id)
     )
-    return bool(count)
+    if gallery_count:
+        return True
+    order_count = db.scalar(
+        select(func.count())
+        .select_from(OrderItem)
+        .where(OrderItem.image_url_snapshot.in_(candidates))
+    )
+    return bool(order_count)
+
+
+def _touch_product(db: Session, product: Product) -> None:
+    """Advance `Product.updated_at` after a real gallery change (#5).
+
+    The import is deferred because `product_admin_service` imports this module.
+    """
+    from app.services.product_admin_service import touch_product
+
+    touch_product(db, product)
 
 
 def _sorted_rows(product: Product) -> list[ProductImage]:
@@ -346,7 +373,14 @@ def save_upload(
     product: Product,
     upload: UploadFile,
     alt_text: str | None = None,
+    *,
+    touch: bool = True,
 ) -> AdminProductImageOut:
+    """Store one validated upload as a new gallery row.
+
+    `touch=False` lets the unified save (#2) advance `Product.updated_at` exactly
+    once for the whole operation instead of once per gallery step.
+    """
     if len(product.images) >= MAX_IMAGE_COUNT:
         _reject_upload(
             db,
@@ -431,11 +465,20 @@ def save_upload(
     db.add(image)
     try:
         db.flush()
+    except IntegrityError:
+        # The parent row lock should make this unreachable; if it still happens the
+        # conflict is reported as a controlled 409 instead of a 500 (#23).
+        target.unlink(missing_ok=True)
+        raise ConflictError(
+            "The gallery changed concurrently; reload and try again"
+        ) from None
     except SQLAlchemyError:
         # Never leave an orphaned file behind when the row cannot be stored.
         target.unlink(missing_ok=True)
         raise
     db.refresh(product, ["images"])
+    if touch:
+        _touch_product(db, product)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -451,7 +494,14 @@ def save_upload(
     raise NotFoundError("Image not found")
 
 
-def delete_image(db: Session, actor: User, product: Product, image_id: int) -> None:
+def delete_image(
+    db: Session,
+    actor: User,
+    product: Product,
+    image_id: int,
+    *,
+    touch: bool = True,
+) -> None:
     image = db.get(ProductImage, image_id)
     if image is None or image.product_id != product.id:
         raise NotFoundError("Image not found")
@@ -460,9 +510,12 @@ def delete_image(db: Session, actor: User, product: Product, image_id: int) -> N
     db.flush()
     # The row is only really gone after the commit: keep the file until then so a
     # rolled back transaction cannot leave a row pointing at a missing image.
-    # A file another row still points at is never unlinked.
+    # A file another gallery row or a historical order still points at is never
+    # unlinked (#12).
     if not _shared_managed_url(db, url, image_id):
         queue_managed_file_deletion(db, url)
+    if touch:
+        _touch_product(db, product)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -475,13 +528,21 @@ def delete_image(db: Session, actor: User, product: Product, image_id: int) -> N
 
 
 def reorder_images(
-    db: Session, actor: User, product: Product, image_ids: list[int]
+    db: Session,
+    actor: User,
+    product: Product,
+    image_ids: list[int],
+    *,
+    touch: bool = True,
 ) -> list[AdminProductImageOut]:
     if len(set(image_ids)) != len(image_ids):
         raise InvalidInputError("Duplicate image ids")
     rows = {row.id: row for row in product.images}
     if set(image_ids) != set(rows):
         raise InvalidInputError("Every product image must be listed exactly once")
+    if [row.id for row in _sorted_rows(product)] == image_ids:
+        # A no-op reorder is not a change: no event and no version bump (#5).
+        return list_images(product)
     # Two phases with a safe positive offset keep `uq_product_images_order`
     # satisfied while sort orders are shuffled (negative values are rejected by
     # ck_product_images_sort_order_nonnegative).
@@ -491,8 +552,15 @@ def reorder_images(
     db.flush()
     for index, image_id in enumerate(image_ids):
         rows[image_id].sort_order = index
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        raise ConflictError(
+            "The gallery changed concurrently; reload and try again"
+        ) from None
     db.refresh(product, ["images"])
+    if touch:
+        _touch_product(db, product)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,

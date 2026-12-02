@@ -33,6 +33,9 @@ venv/
 .coverage
 htmlcov/
 
+# Runtime media / user-uploaded files
+/backend/media/
+
 # Local tools/editors
 .idea/
 .vscode/

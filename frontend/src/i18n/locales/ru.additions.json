@@ -54,7 +54,13 @@
     "saved_link": "истории ваших заказов",
     "free_shipping_remaining": "Осталось {{price}} до бесплатной доставки",
     "free_shipping_desc": "При заказе от 50 000 ₽",
-    "items_count": "{{count}} товаров"
+    "items_count": "{{count}} товаров",
+    "inactive": "Неактивен",
+    "unavailable_insufficient_stock": "Недостаточно на складе",
+    "unavailable_missing": "Товар недоступен",
+    "unavailable_invalid_build": "Сборка недоступна",
+    "checkout_blocked_unavailable": "Уберите или замените недоступные позиции, чтобы оформить заказ",
+    "price_changed": "Цена или состав корзины изменились. Проверьте обновлённые данные и подтвердите заказ снова"
   },
   "orders": {
     "date_items": "от {{date}} · {{items}}",

@@ -8,7 +8,19 @@ import {
   getGetCartApiV1CartGetQueryKey, getGetOrdersApiV1CartOrdersGetQueryKey,
   useGetCartApiV1CartGet,
 } from './generated/client'
-import type { CartOut } from './generated/model'
+import type { CartOut, ExpectedCartLine } from './generated/model'
+
+/**
+ * The quote the user is confirming at checkout (#16).
+ *
+ * Both values come from the last successful `GET /api/v1/cart`. `expectedTotal`
+ * stays a string so no precision is lost between display and comparison, and
+ * `expectedLines` proves that no single line changed, not just the sum.
+ */
+export interface CheckoutQuote {
+  expectedTotal: string
+  expectedLines: ExpectedCartLine[]
+}
 
 /** Cart item kind as it is known at submission time, not after the refetch. */
 export type CartItemKind = 'product' | 'build'
@@ -88,7 +100,10 @@ export function useServerCart() {
       notifications.error(removeMessages(variables.kind, false), { session: context.session })
     },
   })
-  const checkout = useMutation({ mutationFn: () => checkoutApiV1CartCheckoutPost(), onMutate: ownerContext, onSuccess: async (_data, _variables, context) => {
+  const checkout = useMutation({ mutationFn: (quote: CheckoutQuote) => checkoutApiV1CartCheckoutPost({
+    expected_total: quote.expectedTotal,
+    expected_lines: quote.expectedLines,
+  }), onMutate: ownerContext, onSuccess: async (_data, _variables, context) => {
     // The server emptied the cart as part of this checkout, so the confirmed empty
     // state is written into the cache before the refresh. A refresh that then fails
     // keeps that state: the purchased contents can neither reappear nor be bought a

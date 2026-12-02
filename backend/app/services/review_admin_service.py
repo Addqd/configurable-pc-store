@@ -20,8 +20,8 @@ from app.schemas.admin_reviews import (
     AdminReviewOut,
     AdminReviewUpdate,
 )
-from app.services import event_service
-from app.services.errors import InvalidInputError, NotFoundError
+from app.services import event_service, social_service
+from app.services.errors import ConflictError, InvalidInputError, NotFoundError
 from app.services.sql_utils import like_pattern
 
 SORT_ORDERS: dict[str, tuple[Any, ...]] = {
@@ -83,6 +83,29 @@ def _load_review(db: Session, review_id: int) -> Review:
     if review is None:
         raise NotFoundError("Review not found")
     return review
+
+
+def _lock_review(db: Session, review_id: int) -> Review:
+    """Lock the review row and return its current state (#6).
+
+    A bare `SELECT ... FOR UPDATE` without `joinedload` is used on purpose:
+    PostgreSQL rejects `FOR UPDATE` on the nullable side of an outer join.
+    `populate_existing` guarantees the version compared below is the row as it is
+    now, not a cached instance from an earlier statement.
+    """
+    review = db.scalar(
+        select(Review)
+        .where(Review.id == review_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if review is None:
+        raise NotFoundError("Review not found")
+    return review
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def list_reviews(
@@ -181,7 +204,14 @@ def create_review(
 def update_review(
     db: Session, actor: User, review_id: int, data: AdminReviewUpdate
 ) -> AdminReviewOut:
-    review = _load_review(db, review_id)
+    # The row lock serializes two administrators moderating the same review, and
+    # the precondition is compared *after* the lock so the loser sees the winner's
+    # committed version instead of the snapshot it opened the editor with (#6).
+    review = _lock_review(db, review_id)
+    if _utc(review.updated_at) != _utc(data.expected_updated_at):
+        raise ConflictError(
+            "The review was changed by someone else; reload it and try again"
+        )
     provided = data.model_fields_set
     if review.source != "admin" and provided & _CONTENT_FIELDS:
         raise InvalidInputError(
@@ -223,8 +253,8 @@ def update_review(
     if not changed:
         return serialize(review)
 
-    review.updated_at = datetime.now(UTC)
-    db.flush()
+    # A real moderation change advances the shared version monotonically (#6).
+    social_service.touch_review(db, review)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_REVIEW,

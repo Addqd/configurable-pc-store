@@ -859,12 +859,20 @@ def ensure_option(db: Session, characteristic_id: int, value: str) -> int:
 
     The existing value is therefore resolved with the same normalisation the index
     uses, so `am4`, `AM4` and ` AM4 ` all return the one canonical option instead of
-    attempting a duplicate insert. A genuinely new value is inserted with an
-    `ON CONFLICT` target that names the expression index: it covers the exact-string
-    constraint as well (equal values normalise equally), so the loser of a concurrent
-    insert race re-reads the winner's row instead of raising a unique violation or
-    duplicating it. The caller owns the transaction, so a failed product write removes
-    a newly created value too.
+    attempting a duplicate insert.
+
+    A genuinely new value is inserted with an untargeted `ON CONFLICT DO NOTHING`
+    (#26). Naming only the expression index leaves the *other* unique rule — the
+    plain `(characteristic_name_id, value)` constraint — outside the conflict
+    target, so `ON CONFLICT` would not be guaranteed to absorb a violation of it.
+    An untargeted clause absorbs a conflict on **any** unique rule of the table,
+    which is what this dictionary needs. No constraint, index or migration is
+    changed: the database still rejects duplicates, the statement merely stops
+    failing because it named the wrong arbiter. The loser of a concurrent insert
+    race re-reads the winner's row instead of raising a unique violation.
+
+    The caller owns the transaction, so a failed product write removes a newly
+    created value too.
     """
     normalised_value = func.lower(func.btrim(value))
 
@@ -885,12 +893,7 @@ def ensure_option(db: Session, characteristic_id: int, value: str) -> int:
     statement = (
         pg_insert(CharacteristicOption)
         .values(characteristic_name_id=characteristic_id, value=value)
-        .on_conflict_do_nothing(
-            index_elements=[
-                CharacteristicOption.characteristic_name_id,
-                func.lower(func.btrim(CharacteristicOption.value)),
-            ],
-        )
+        .on_conflict_do_nothing()
         .returning(CharacteristicOption.id)
     )
     inserted = db.execute(statement).scalar_one_or_none()
@@ -899,7 +902,8 @@ def ensure_option(db: Session, characteristic_id: int, value: str) -> int:
 
     # The insert lost a race: return the option the other writer stored.
     canonical = existing_id()
-    if canonical is None:  # pragma: no cover - defensive
+    if canonical is None:
+        # Never invent an id and never create a duplicate: surface the conflict.
         raise InvalidInputError("The characteristic option could not be stored")
     return int(canonical)
 

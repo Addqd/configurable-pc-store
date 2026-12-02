@@ -54,7 +54,13 @@
     "saved_link": "your order history",
     "free_shipping_remaining": "{{price}} until free shipping",
     "free_shipping_desc": "On orders of 50,000 RUB or more",
-    "items_count": "{{count}} items"
+    "items_count": "{{count}} items",
+    "inactive": "Inactive",
+    "unavailable_insufficient_stock": "Not enough in stock",
+    "unavailable_missing": "Product unavailable",
+    "unavailable_invalid_build": "Build unavailable",
+    "checkout_blocked_unavailable": "Remove or replace the unavailable items to place the order",
+    "price_changed": "The price or the contents of the cart changed. Check the updated values and confirm the order again"
   },
   "orders": {
     "date_items": "on {{date}} · {{items}}",
