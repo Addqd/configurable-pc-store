@@ -39,6 +39,7 @@ import {
   AdminUserDetailOut,
   AdminUserOut,
   BuildCompatibilityOut,
+  BuildEditorOut,
   BuildTotalOut,
   CartOut,
   CategoryOut,
@@ -2785,6 +2786,146 @@ export const useUpdateBuildItemsApiV1BuildsBuildIdItemsPost = <TError = HTTPVali
       > => {
       return useMutation(getUpdateBuildItemsApiV1BuildsBuildIdItemsPostMutationOptions(options), queryClient);
     }
+
+export const getGetBuildEditorApiV1BuildsBuildIdEditorGetUrl = (buildId: number,) => {
+
+
+
+
+  return `/api/v1/builds/${buildId}/editor`
+}
+
+/**
+ * Reopen an owned saved build, including deactivated components (#14).
+ *
+ * Ownership is resolved first: a foreign build is a 404 and an unauthenticated
+ * request a 401, so component products are never read for a build the caller does
+ * not own. Nothing is assigned `verification=compatible` — a restored
+ * configuration always needs a fresh server-side check.
+ * @summary Get Build Editor
+ */
+export const getBuildEditorApiV1BuildsBuildIdEditorGet = async (buildId: number, options?: Parameters<typeof apiFetch>[1]): Promise<BuildEditorOut> => {
+
+  return apiFetch<BuildEditorOut>(getGetBuildEditorApiV1BuildsBuildIdEditorGetUrl(buildId),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: BuildEditorOut
+  }
+);}
+
+
+
+
+
+export const getGetBuildEditorApiV1BuildsBuildIdEditorGetQueryKey = (buildId: number,) => {
+    return [
+    `/api/v1/builds/${buildId}/editor`
+    ] as const;
+    }
+
+
+export const getGetBuildEditorApiV1BuildsBuildIdEditorGetQueryOptions = <TData = Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError = HTTPValidationError>(buildId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBuildEditorApiV1BuildsBuildIdEditorGetQueryKey(buildId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>> = ({ signal }) => getBuildEditorApiV1BuildsBuildIdEditorGet(buildId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: buildId !== null && buildId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBuildEditorApiV1BuildsBuildIdEditorGetQueryResult = NonNullable<Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>>
+export type GetBuildEditorApiV1BuildsBuildIdEditorGetQueryError = HTTPValidationError
+
+
+/**
+ * Reopen an owned saved build, including deactivated components (#14).
+ *
+ * Ownership is resolved first: a foreign build is a 404 and an unauthenticated
+ * request a 401, so component products are never read for a build the caller does
+ * not own. Nothing is assigned `verification=compatible` — a restored
+ * configuration always needs a fresh server-side check.
+ * @summary Get Build Editor
+ */
+export function useGetBuildEditorApiV1BuildsBuildIdEditorGet<TData = Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError = HTTPValidationError>(
+ buildId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>,
+          TError,
+          Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Reopen an owned saved build, including deactivated components (#14).
+ *
+ * Ownership is resolved first: a foreign build is a 404 and an unauthenticated
+ * request a 401, so component products are never read for a build the caller does
+ * not own. Nothing is assigned `verification=compatible` — a restored
+ * configuration always needs a fresh server-side check.
+ * @summary Get Build Editor
+ */
+export function useGetBuildEditorApiV1BuildsBuildIdEditorGet<TData = Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError = HTTPValidationError>(
+ buildId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>,
+          TError,
+          Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Reopen an owned saved build, including deactivated components (#14).
+ *
+ * Ownership is resolved first: a foreign build is a 404 and an unauthenticated
+ * request a 401, so component products are never read for a build the caller does
+ * not own. Nothing is assigned `verification=compatible` — a restored
+ * configuration always needs a fresh server-side check.
+ * @summary Get Build Editor
+ */
+export function useGetBuildEditorApiV1BuildsBuildIdEditorGet<TData = Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError = HTTPValidationError>(
+ buildId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Reopen an owned saved build, including deactivated components (#14).
+ *
+ * Ownership is resolved first: a foreign build is a 404 and an unauthenticated
+ * request a 401, so component products are never read for a build the caller does
+ * not own. Nothing is assigned `verification=compatible` — a restored
+ * configuration always needs a fresh server-side check.
+ * @summary Get Build Editor
+ */
+export function useGetBuildEditorApiV1BuildsBuildIdEditorGet<TData = Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError = HTTPValidationError>(
+ buildId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBuildEditorApiV1BuildsBuildIdEditorGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBuildEditorApiV1BuildsBuildIdEditorGetQueryOptions(buildId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getCheckCompatibilityApiV1BuildsBuildIdCompatibilityGetUrl = (buildId: number,) => {
 

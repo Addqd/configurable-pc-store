@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import type { Product } from '../data/product'
 import { characteristicNumber } from '../data/product'
 import type { CompatibilityStatus } from '../api/generated/model'
@@ -65,11 +66,21 @@ export function selectionSignature(selections: BuilderSelections): string {
 interface BuilderState {
   selections: BuilderSelections
   editingBuildId: number | null
+  /**
+   * Account that owns the persisted draft (#8).
+   *
+   * `null` means a guest draft. It is stored next to the selections so a restored
+   * draft can never be handed to a different account: the owner is compared after
+   * the session is restored and a mismatch clears the draft.
+   */
+  draftOwnerAccountId: string | null
   verification: BuildVerification | null
   setProduct: (category: BuilderCategory, product: Product) => void
   removeProduct: (category: BuilderCategory) => void
   clearAll: () => void
   startNewBuild: () => void
+  /** Claims an owner-less (guest) draft for the account that just signed in. */
+  claimDraft: (accountId: string | null) => void
   /** Restore a saved configuration; its verification always starts from idle. */
   openSavedBuild: (selections: BuilderSelections, buildId: number) => void
   /** Allocates the identity of a new attempt and marks it as the pending one. */
@@ -85,16 +96,65 @@ interface BuilderState {
  */
 let lastVerificationRequestId = 0
 
+/** A product is only restored when it still has the shape the configurator reads. */
+function restoredProduct(value: unknown): Product | null {
+  if (!value || typeof value !== 'object') return null
+  const product = value as Record<string, unknown>
+  if (typeof product.id !== 'number' || !Number.isFinite(product.id)) return null
+  if (typeof product.name !== 'string' || typeof product.category !== 'string') return null
+  if (typeof product.price !== 'number' || !Number.isFinite(product.price) || product.price < 0) return null
+  if (typeof product.slug !== 'string') return null
+  return {
+    ...(product as unknown as Product),
+    // The cached DTO is stale by definition after a reload: the next purchase always
+    // repeats the server compatibility check and re-reads the live product.
+    specs: Array.isArray(product.specs)
+      ? product.specs.filter((entry): entry is string => typeof entry === 'string')
+      : [],
+  }
+}
+
+/**
+ * Sanitises the restored slice and keeps the store's own actions (#8).
+ *
+ * Anything that is not a well-formed draft degrades to the empty configurator, so
+ * corrupt JSON, a tampered payload or an entry written by an older build can never
+ * break the app. `verification` is never restored: a reopened draft starts
+ * unverified and the next purchase repeats the server check.
+ */
+function mergePersistedDraft(persisted: unknown, current: BuilderState): BuilderState {
+  const safe: BuilderState = { ...current, verification: null }
+  if (!persisted || typeof persisted !== 'object') return safe
+  const draft = persisted as Record<string, unknown>
+  const selections = emptyBuilderSelections()
+  const rawSelections = draft.selections
+  if (rawSelections && typeof rawSelections === 'object') {
+    for (const slot of BUILDER_CATEGORIES) {
+      const product = restoredProduct((rawSelections as Record<string, unknown>)[slot])
+      if (product !== null) selections[slot] = product
+    }
+  }
+  const owner = draft.draftOwnerAccountId
+  const editing = draft.editingBuildId
+  return {
+    ...safe,
+    selections,
+    editingBuildId: typeof editing === 'number' && Number.isSafeInteger(editing) ? editing : null,
+    draftOwnerAccountId: typeof owner === 'string' && owner ? owner : null,
+  }
+}
+
 /** Only an unsaved in-memory draft belongs here; saved builds live on the server. */
-export const useBuilderStore = create<BuilderState>()((set, get) => ({
-  selections: emptyBuilderSelections(), editingBuildId: null, verification: null,
+export const useBuilderStore = create<BuilderState>()(persist((set, get) => ({
+  selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null,
   setProduct: (category, product) => {
     if (product.category !== CATALOG_CATEGORY_MAP[category] || !Number.isFinite(product.price) || product.price < 0) return
     set(state => ({ selections: { ...state.selections, [category]: product }, verification: null }))
   },
   removeProduct: category => set(state => ({ selections: { ...state.selections, [category]: null }, verification: null })),
-  clearAll: () => set({ selections: emptyBuilderSelections(), editingBuildId: null, verification: null }),
-  startNewBuild: () => set({ selections: emptyBuilderSelections(), editingBuildId: null, verification: null }),
+  clearAll: () => set({ selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null }),
+  startNewBuild: () => set({ selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null }),
+  claimDraft: accountId => set(state => (state.draftOwnerAccountId === accountId ? state : { ...state, draftOwnerAccountId: accountId })),
   openSavedBuild: (selections, buildId) => set({ selections, editingBuildId: buildId, verification: null }),
   startVerification: signature => {
     lastVerificationRequestId += 1
@@ -111,4 +171,39 @@ export const useBuilderStore = create<BuilderState>()((set, get) => ({
     return true
   },
   resetVerification: () => set({ verification: null }),
+}), {
+  /**
+   * Draft persistence for the current tab only (#8).
+   *
+   * `sessionStorage` is deliberate: the draft survives the full page reload that
+   * `reloadAfterAuthChange()` performs after login/register, but it is not shared
+   * with another tab and never outlives the browser session. Only the configuration
+   * itself is stored — never a password, an access token or a compatibility verdict.
+   */
+  name: 'pc-builder-draft',
+  storage: createJSONStorage(() => sessionStorage),
+  // Bumping this discards drafts written by an older shape instead of guessing.
+  version: 1,
+  /**
+   * Only the explicit draft slice is stored.
+   *
+   * `verification` is excluded on purpose: a restored configuration is always
+   * unverified, so the next purchase repeats the server check.
+   */
+  partialize: state => ({
+    selections: state.selections,
+    editingBuildId: state.editingBuildId,
+    draftOwnerAccountId: state.draftOwnerAccountId,
+  }),
+  /**
+   * Rejects anything that is not a usable draft.
+   *
+   * Corrupt JSON, an unknown version or a tampered payload must degrade to an empty
+   * configurator, never break the store. `merge` is the only hook that can both
+   * sanitise the restored slice and keep the Zustand actions intact.
+   */
+  merge: (persisted, current) => {
+    const restored = mergePersistedDraft(persisted, current)
+    return restored
+  },
 }))

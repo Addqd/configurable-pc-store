@@ -50,6 +50,14 @@ export interface Product {
   price: number
   image: string
   slug: string
+  /**
+   * Whether the product can be bought right now (#14).
+   *
+   * A TypeScript DTO only — no database column. A saved build may reference a
+   * deactivated component: it stays visible and replaceable in the configurator,
+   * but is never presented as purchasable.
+   */
+  isActive?: boolean
 }
 
 /** Look up one structured characteristic by its stable code. */

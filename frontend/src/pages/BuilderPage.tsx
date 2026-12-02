@@ -16,6 +16,7 @@ import {
 } from '../stores/builderStore'
 import { createBuildApiV1BuildsPost, updateBuildApiV1BuildsBuildIdPut, addBuildApiV1CartBuildsPost, useGetBuildApiV1BuildsBuildIdGet, checkCurrentCompatibilityApiV1BuildsCompatibilityPost } from '../api/generated/client'
 import { notifications } from '../lib/notifications'
+import { invalidateCart, invalidateSavedBuilds } from '../api/queryInvalidation'
 import type { SavedBuildOut } from '../api/generated/model'
 import {
   buildCartRequest, resolveSavedBuildIdentity, type BuildCartRequest, type BuildSelectionItem,
@@ -100,8 +101,9 @@ export function BuilderPage() {
         action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
       })
       // The original completion contract: the submission stays pending until the
-      // affected queries have been refreshed.
-      await client.invalidateQueries()
+      // affected queries have been refreshed. Only the cart changed — the public
+      // catalog, the orders and the saved builds are untouched (#20).
+      await invalidateCart(client)
     },
     onError: (_error, _variables, context) => {
       if (!context?.session) return
@@ -113,8 +115,11 @@ export function BuilderPage() {
   }, onMutate: () => ({
     session: currentSessionIdentity(),
     editing: editingBuildId !== null,
-  }), onSettled: () => client.invalidateQueries(), onSuccess: (_data, _variables, context) => {
+  }), onSettled: undefined, onSuccess: async (_data, _variables, context) => {
     if (!context?.session) return
+    // Only the saved-build data of this account is stale — and only after a
+    // confirmed save. A failed save must not trigger any refetch (#20).
+    await invalidateSavedBuilds(client)
     notifications.success(context.editing ? 'notifications.builder.updated' : 'notifications.builder.saved', {
       session: context.session,
       // The approved way to reach the builds this save just created or updated.

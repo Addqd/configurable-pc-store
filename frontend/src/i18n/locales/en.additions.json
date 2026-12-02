@@ -9,6 +9,7 @@
     "select_missing": "Select components: {{components}}.",
     "unknown_checks": "Missing data: {{count}} check(s)",
     "selected": "Selected",
+    "component_inactive": "Inactive",
     "saved_build_missing": "This saved build no longer exists. It may have been deleted.",
     "saved_build_forbidden": "You do not have access to this saved build. Sign in as its owner."
   },
@@ -74,6 +75,9 @@
     "days_ago_one": "{{count}} day ago",
     "days_ago_other": "{{count}} days ago",
     "delete_named": "Delete build {{name}}",
+    "open_confirm_title": "Open another build?",
+    "open_confirm_desc": "The current unsaved configurator draft will be replaced.",
+    "open_confirm_btn": "Open build",
     "days_ago_few": "{{count}} days ago",
     "days_ago_many": "{{count}} days ago"
   },
@@ -103,7 +107,12 @@
     "stars_count_one": "Give {{count}} star",
     "stars_count_other": "Give {{count}} stars",
     "stars_count_few": "Give {{count}} stars",
-    "stars_count_many": "Give {{count}} stars"
+    "stars_count_many": "Give {{count}} stars",
+    "delete_title": "Delete this review?",
+    "delete_desc": "Your review of the product will be removed and its rating recalculated.",
+    "delete_warning": "This action cannot be undone. The review cannot be restored.",
+    "delete_confirm": "Delete review",
+    "delete_failed": "The review could not be deleted. Please try again."
   },
   "account": {
     "name_min": "Name must contain at least 2 characters",

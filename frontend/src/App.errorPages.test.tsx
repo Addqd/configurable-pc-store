@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import App from './App'
+import App, { resetAppRouter } from './App'
 import { queryClient } from './api/queryClient'
 import { setAccessToken } from './api/transport'
 import { useAccountStore } from './stores/accountStore'
@@ -68,6 +68,7 @@ describe('fullscreen error routing', () => {
       if (url.pathname === '/api/v1/products') return json(page([]))
     })
     window.history.pushState({}, '', '/this/route/does/not/exist')
+    resetAppRouter()
     render(<App />)
 
     expect(await screen.findByRole('heading', { level: 1 })).toBeTruthy()
@@ -87,6 +88,7 @@ describe('fullscreen error routing', () => {
       if (url.pathname === '/api/v1/products') return json(page([product(1, 'Visible GPU')]))
     })
     window.history.pushState({}, '', '/broken-entry')
+    resetAppRouter()
     render(<App />)
     expect(await screen.findByText('404')).toBeTruthy()
 
@@ -101,6 +103,7 @@ describe('fullscreen error routing', () => {
     stubFetch(() => undefined)
     window.history.pushState({}, '', '/missing-page')
     useUIStore.setState({ authModalOpen: true })
+    resetAppRouter()
     render(<App />)
 
     expect(await screen.findByRole('heading', { level: 1 })).toBeTruthy()
@@ -114,6 +117,7 @@ describe('fullscreen error routing', () => {
     })
     window.history.pushState({}, '', '/missing-page')
     useUIStore.setState({ authModalOpen: true })
+    resetAppRouter()
     render(<App />)
 
     expect(await screen.findByRole('heading', { level: 1 })).toBeTruthy()
@@ -137,6 +141,7 @@ describe('fullscreen error routing', () => {
       if (url.pathname === '/api/v1/products') return json(page([]))
     })
     window.history.pushState({}, '', '/missing-page')
+    resetAppRouter()
     render(<App />)
     expect(await screen.findByText('404')).toBeTruthy()
     expect(useUIStore.getState().authModalOpen).toBe(false)
@@ -165,6 +170,7 @@ describe('fullscreen error routing', () => {
     })
     window.history.pushState({}, '', '/catalog')
     useUIStore.setState({ authModalOpen: true })
+    resetAppRouter()
     render(<App />)
 
     expect(await screen.findByRole('dialog')).toBeTruthy()
@@ -179,6 +185,7 @@ describe('error statuses stay out of unrelated failures', () => {
       if (url.pathname === '/api/v1/products') return json({ detail: 'Unauthorized' }, 401)
     })
     window.history.pushState({}, '', '/catalog')
+    resetAppRouter()
     render(<App />)
 
     // The page keeps its own error state; give the app-level retry time to settle so a
@@ -198,6 +205,7 @@ describe('error statuses stay out of unrelated failures', () => {
       if (url.pathname === '/api/v1/currency/rates') return json({ detail: 'unavailable' }, 503)
     })
     window.history.pushState({}, '', '/catalog')
+    resetAppRouter()
     render(<App />)
 
     expect(await screen.findByTestId('catalog-grid')).toBeTruthy()
@@ -217,6 +225,7 @@ describe('theme and language survive the error page', () => {
       if (url.pathname === '/api/v1/products') return json(page([product(1, 'Visible GPU')]))
     })
     window.history.pushState({}, '', '/gone')
+    resetAppRouter()
     render(<App />)
 
     expect(await screen.findByRole('heading', { level: 1 })).toBeTruthy()

@@ -9,6 +9,7 @@ from fastapi import (
     File,
     Form,
     Header,
+    HTTPException,
     Query,
     UploadFile,
     status,
@@ -69,22 +70,35 @@ def _parse_precondition(raw: str | None) -> datetime | None:
 
 
 def _verified_precondition(raw: str | None) -> datetime | None:
-    """Verify the precondition of a legacy write when the caller supplies it.
+    """Parse the precondition when the caller supplies one.
 
-    Deviation from the strict 428 rule of #4, recorded in `.agent/TASK.md` and the
-    final report: the shipped `AdminProductFormPage` performs several chained
-    legacy gallery writes (upload -> upload -> reorder) and never receives the
-    resulting `updated_at`, so it cannot echo a precondition that stays valid
-    across that chain. Making the header mandatory here would break the working
-    admin gallery without giving the existing client any way to comply. The
-    unified save (#2) — the specified replacement for exactly those calls — is the
-    endpoint that carries a hard requirement instead.
-
-    The concurrency protection itself is intact on these endpoints: every write
-    takes the `Product` row lock (#23) and advances the version (#5), and a stale
-    supplied precondition is rejected with 409 under that lock.
+    Used only where a write is not concurrency-sensitive for the caller, i.e. the
+    administrative deactivation triggered from the product list: it takes the
+    `Product` row lock and advances the version anyway, so an editor opened before
+    it detects the change on its next save (#4, #5).
     """
     return _parse_precondition(raw)
+
+
+def _require_precondition(raw: str | None) -> datetime:
+    """A concurrency-sensitive legacy write without a precondition is refused.
+
+    428 (not 400) says exactly what is missing: the caller edited a record it read
+    earlier and must name the version it saw. Every in-application caller now uses
+    the unified save (`/products/full`), which carries `expected_updated_at` in its
+    metadata, so these legacy paths are for external tools and must not be able to
+    win a race silently (#4).
+    """
+    expected = _parse_precondition(raw)
+    if expected is None:
+        raise HTTPException(
+            status_code=status.HTTP_428_PRECONDITION_REQUIRED,
+            detail=(
+                f"This write requires the {_PRECONDITION_HEADER} header with the "
+                "ISO-8601 updated_at of the product version you edited"
+            ),
+        )
+    return expected
 
 
 def _parse_metadata(raw: str, model: MetadataModel) -> BaseModel:
@@ -203,7 +217,7 @@ def update_product(
     admin: AdminUserDep,
     if_unmodified_since: PreconditionHeader = None,
 ) -> AdminProductDetailOut:
-    expected = _verified_precondition(if_unmodified_since)
+    expected = _require_precondition(if_unmodified_since)
     return products_svc.update_product(db, admin, product_id, body, expected)
 
 
@@ -249,7 +263,7 @@ def upload_image(
     # Serialize gallery writes on the parent row before touching `product.images`
     # and before the MAX_IMAGE_COUNT check (#23).
     product = products_svc.lock_product_for_gallery(db, product_id)
-    products_svc.check_version(product, _verified_precondition(if_unmodified_since))
+    products_svc.check_version(product, _require_precondition(if_unmodified_since))
     return images_svc.save_upload(db, admin, product, file, alt_text)
 
 
@@ -265,7 +279,7 @@ def delete_image(
     if_unmodified_since: PreconditionHeader = None,
 ) -> None:
     product = products_svc.lock_product_for_gallery(db, product_id)
-    products_svc.check_version(product, _verified_precondition(if_unmodified_since))
+    products_svc.check_version(product, _require_precondition(if_unmodified_since))
     images_svc.delete_image(db, admin, product, image_id)
 
 
@@ -281,5 +295,5 @@ def reorder_images(
     if_unmodified_since: PreconditionHeader = None,
 ) -> list[AdminProductImageOut]:
     product = products_svc.lock_product_for_gallery(db, product_id)
-    products_svc.check_version(product, _verified_precondition(if_unmodified_since))
+    products_svc.check_version(product, _require_precondition(if_unmodified_since))
     return images_svc.reorder_images(db, admin, product, body.image_ids)

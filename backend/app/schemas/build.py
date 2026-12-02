@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.catalog import ProductDetailOut
+
 VALID_SLOTS = ("cpu", "mobo", "gpu", "ram", "storage", "psu", "case", "cooling")
 Slot = Literal["cpu", "mobo", "gpu", "ram", "storage", "psu", "case", "cooling"]
 Status = Literal["compatible", "incompatible", "unknown"]
@@ -97,3 +99,23 @@ class BuildTotalOut(BaseModel):
 
 class BuildUpdateItemsRequest(BaseModel):
     items: list[BuildItemCreate] = Field(max_length=8)
+
+
+class BuildEditorItemOut(BaseModel):
+    """One slot of a saved build as the configurator needs to reopen it.
+
+    `product` is the regular `ProductDetailOut`, so the client reuses the same
+    mapping as the catalog. It may carry `is_active=false` **only** through the
+    owner-scoped editor endpoint (#14): a deactivated component stays visible and
+    replaceable, but never becomes purchasable.
+    """
+
+    slot: Slot
+    product: ProductDetailOut
+
+
+class BuildEditorOut(BaseModel):
+    """`GET /api/v1/builds/{build_id}/editor` response."""
+
+    build_id: int
+    items: list[BuildEditorItemOut] = Field(default_factory=list)

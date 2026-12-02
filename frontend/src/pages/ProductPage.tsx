@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
@@ -28,6 +28,10 @@ import { ApiError } from '../api/transport'
 import { errorPageStatus } from '../api/errorStatus'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { ProductPageSkeleton } from '../components/skeletons/StoreSkeletons'
+import { DeleteConfirmationModal } from '../components/admin/DeleteConfirmationModal'
+import {
+  invalidateFavorite, invalidateOrders, invalidateProductReviews, invalidateProfileStats,
+} from '../api/queryInvalidation'
 import {
   useGetProductApiV1ProductsSlugGet, getMyReviewApiV1ProductsProductIdReviewsMyGet, isFavoritedApiV1FavoritesProductIdIsFavoritedGet,
   addFavoriteApiV1FavoritesProductIdPost, removeFavoriteApiV1FavoritesProductIdDelete,
@@ -73,6 +77,18 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   const buying = useRef(false)
   const [buyPending, setBuyPending] = useState(false)
   const [quantity, setQuantity] = useState(1)
+  /**
+   * Keeps the selected quantity inside the live stock (#22).
+   *
+   * The detail refetches in the background, so the stock can shrink while the page
+   * is open. The clamp runs only when the bound really moved, so an unchanged
+   * number cannot cause an endless update loop.
+   */
+  useEffect(() => {
+    const stock = product.stockQuantity
+    if (typeof stock !== 'number' || stock <= 0) return
+    setQuantity((current) => (current > stock ? stock : current))
+  }, [product.stockQuantity])
   const [sort, setSort] = useState<ReviewSort>('newest')
   const [actionError, setActionError] = useState(false)
   // Reviews are paginated and sorted by the server; only the revealed slice is rendered.
@@ -82,7 +98,13 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
     queryFn: async ({ signal }) => ReviewOut.nullable().parse(await getMyReviewApiV1ProductsProductIdReviewsMyGet(product.id, { signal })) })
   const favorite = useQuery({ queryKey: ['favorite', product.id], enabled: !!account, retry: false,
     queryFn: async ({ signal }) => z.object({ is_favorited: z.boolean() }).parse(await isFavoritedApiV1FavoritesProductIdIsFavoritedGet(product.id, { signal })) })
-  const refresh = () => client.invalidateQueries()
+  /**
+   * Replaces the former cache-wide refetch: a review changes the review lists, the
+   * own review, the public rating and the profile counter — and nothing else (#20).
+   */
+  const refresh = () => invalidateProductReviews(client, product.id)
+  /** The favourite views only: a favourite never touches reviews or the cart. */
+  const refreshFavorite = () => invalidateFavorite(client, product.id)
   const reviewMutation = useMutation({ mutationFn: (review: { rating: number; text: string }) => ownQuery.data
     ? updateReviewApiV1ProductsProductIdReviewsPatch(product.id, { rating: review.rating, body: review.text })
     : createReviewApiV1ProductsProductIdReviewsPost(product.id, { rating: review.rating, body: review.text }),
@@ -115,7 +137,39 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
       if (!context?.session) return
       notifications.error('notifications.review.delete_failed', { session: context.session })
     } })
+  /**
+   * Confirmation state of deleting the caller's own review (#11).
+   *
+   * It lives here, next to the single DELETE mutation, so the review list only
+   * reports the intent and the page owns exactly one dialog.
+   */
+  const [deleteReviewOpen, setDeleteReviewOpen] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  /** Synchronous guard: two confirms in one tick must send one DELETE. */
+  const deleteGuardRef = useRef(false)
   const isFavorite = favorite.data?.is_favorited === true
+  /**
+   * Confirms and performs the single DELETE of the caller's own review (#11).
+   *
+   * A second click in the same tick is rejected synchronously; a failure keeps the
+   * dialog open with the error so the action can be retried, and nothing is removed
+   * optimistically from the cached review list.
+   */
+  const confirmDeleteReview = async () => {
+    if (deleteGuardRef.current) return
+    const session = currentSessionIdentity()
+    deleteGuardRef.current = true
+    setDeleteError(null)
+    try {
+      await deleteReview.mutateAsync()
+      if (isCurrentSession(session)) setDeleteReviewOpen(false)
+    } catch {
+      // The mutation callback already reported the failure; the dialog shows it too.
+      if (isCurrentSession(session)) setDeleteError(t('reviews.delete_failed'))
+    } finally {
+      deleteGuardRef.current = false
+    }
+  }
   const favoriteMutation = useMutation({ mutationFn: async (addToFavorites: boolean) => {
     if (addToFavorites) await addFavoriteApiV1FavoritesProductIdPost(product.id)
     else await removeFavoriteApiV1FavoritesProductIdDelete(product.id)
@@ -125,7 +179,7 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
     notifications.success(context.addToFavorites ? 'notifications.favorites.added' : 'notifications.favorites.removed', { session: context.session })
     // The favorite toggle stays pending (and disabled) until the refetched state
     // is on screen, so it can never be clicked while still showing the old one.
-    await refresh()
+    await refreshFavorite()
   },
   onError: (_error, _variables, context) => {
     if (!context?.session) return
@@ -150,7 +204,12 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
       // calculated total or a locally counted quantity.
       const response = await buyNowApiV1CartBuyNowPost({ product_id: product.id, quantity: count, idempotency_key: idempotencyKey })
       clearBuyNowKey(accountId, product.id, count)
-      if (isCurrentSession(session)) { confirmation.confirm(orderFromServer(response.order), session); void client.invalidateQueries() }
+      if (isCurrentSession(session)) {
+        confirmation.confirm(orderFromServer(response.order), session)
+        // A confirmed purchase changes the private order history and the purchase
+        // gate of the review form — not the catalog (#20).
+        void Promise.all([invalidateOrders(client), invalidateProfileStats(client)])
+      }
     } catch (error) {
       if (isCurrentSession(session) && error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) clearBuyNowKey(accountId, product.id, count)
       if (isCurrentSession(session)) setActionError(true)
@@ -190,10 +249,21 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
         loadingMore={reviews.loadingMore}
         moreError={reviews.moreError}
         sort={sort} onSortChange={setSort} ownReview={ownQuery.data ? asReview(ownQuery.data) : null} accountName={account?.displayName} reviewDisabled={!!account && (!ownQuery.isSuccess || reviewMutation.isPending)}
-        onDeleteReview={() => deleteReview.mutate()}
+        onDeleteReview={() => { setDeleteError(null); setDeleteReviewOpen(true) }}
         onAddReview={async review => { if (!requireAccount()) throw new Error('Authentication required'); await reviewMutation.mutateAsync(review) }} /></div>
       <div className="mb-8 mt-6"><SimilarProducts productId={product.id} /></div>
   </StorefrontLayout>
   <OrderSuccessModal order={confirmation.order} revoked={confirmation.revoked} onClose={confirmation.dismissAndReload} />
+  <DeleteConfirmationModal
+    open={deleteReviewOpen}
+    title={t('reviews.delete_title')}
+    description={t('reviews.delete_desc')}
+    warning={t('reviews.delete_warning')}
+    confirmLabel={t('reviews.delete_confirm')}
+    pending={deleteReview.isPending}
+    error={deleteError}
+    onCancel={() => { if (!deleteReview.isPending) { setDeleteReviewOpen(false); setDeleteError(null) } }}
+    onConfirm={() => void confirmDeleteReview()}
+  />
   </>
 }

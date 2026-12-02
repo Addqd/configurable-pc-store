@@ -9,6 +9,7 @@
     "select_missing": "Выберите комплектующие: {{components}}.",
     "unknown_checks": "Недостаточно данных: {{count}}",
     "selected": "Выбрано",
+    "component_inactive": "Неактивен",
     "saved_build_missing": "Сохранённая сборка не найдена. Возможно, она была удалена.",
     "saved_build_forbidden": "Нет доступа к этой сохранённой сборке. Войдите в аккаунт её владельца."
   },
@@ -75,7 +76,10 @@
     "days_ago_few": "{{count}} дня назад",
     "days_ago_many": "{{count}} дней назад",
     "days_ago_other": "{{count}} дней назад",
-    "delete_named": "Удалить сборку {{name}}"
+    "delete_named": "Удалить сборку {{name}}",
+    "open_confirm_title": "Открыть другую сборку?",
+    "open_confirm_desc": "Текущий несохранённый черновик конфигуратора будет заменён.",
+    "open_confirm_btn": "Открыть сборку"
   },
   "product": {
     "details_label": "Подробнее: {{name}}",
@@ -103,7 +107,12 @@
     "stars_count_one": "Оставить {{count}} звезду",
     "stars_count_few": "Оставить {{count}} звезды",
     "stars_count_many": "Оставить {{count}} звёзд",
-    "stars_count_other": "Оставить {{count}} звезды"
+    "stars_count_other": "Оставить {{count}} звезды",
+    "delete_title": "Удалить отзыв?",
+    "delete_desc": "Ваш отзыв о товаре будет удалён, а рейтинг товара пересчитан.",
+    "delete_warning": "Действие необратимо. Восстановить отзыв не получится.",
+    "delete_confirm": "Удалить отзыв",
+    "delete_failed": "Не удалось удалить отзыв. Попробуйте ещё раз."
   },
   "account": {
     "name_min": "Имя должно содержать минимум 2 символа",

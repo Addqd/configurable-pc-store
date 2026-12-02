@@ -129,9 +129,7 @@ def test_admin_review_update_rejects_explicit_nulls():
         "expected_updated_at"
     }
     assert (
-        AdminReviewUpdate(
-            store_reply=None, expected_updated_at=version
-        ).store_reply
+        AdminReviewUpdate(store_reply=None, expected_updated_at=version).store_reply
         is None
     )
     assert AdminReviewUpdate(rating=4, expected_updated_at=version).rating == 4

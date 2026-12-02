@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import {
+  createBrowserRouter, Navigate, Outlet, RouterProvider, type RouteObject,
+} from 'react-router'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from './api/queryClient'
 import { useTranslation } from 'react-i18next'
@@ -51,18 +53,48 @@ function AppStateEffects() {
   const isDark = useThemeStore((s) => s.isDark)
   const accountId = useAccountStore((s) => s.activeAccountId)
   const restore = useAccountStore((s) => s.restore)
-  const previousAccount = useRef(accountId)
+  /**
+   * Whether the session has already been resolved for this page load (#8).
+   *
+   * A restored draft must not be judged before its owner is known: at first paint
+   * `activeAccountId` is always `null`, so comparing immediately would clear the
+   * signed-in user's own draft on every reload.
+   */
+  const [sessionKnown, setSessionKnown] = useState(false)
   // Remove the static pre-mount placeholder declared in `index.html` in the same
   // frame the application first paints, so it never covers rendered content.
   useLayoutEffect(() => { document.getElementById('boot-splash')?.remove() }, [])
-  useEffect(() => { void restore() }, [restore])
-  useEffect(() => { document.documentElement.classList.toggle('dark', isDark) }, [isDark])
-  // A saved draft opened by account A must never remain editable after A logs out
-  // or account B signs in. Keep unowned, unsaved guest drafts untouched.
   useEffect(() => {
-    if (previousAccount.current && previousAccount.current !== accountId) useBuilderStore.getState().startNewBuild()
-    previousAccount.current = accountId
-  }, [accountId])
+    let cancelled = false
+    void (async () => {
+      await restore()
+      if (!cancelled) setSessionKnown(true)
+    })()
+    return () => { cancelled = true }
+  }, [restore])
+  useEffect(() => { document.documentElement.classList.toggle('dark', isDark) }, [isDark])
+  /**
+   * Keeps the persisted builder draft with its owner (#8).
+   *
+   * - a draft created as a guest (`null`) belongs to whoever signs in first, so a
+   *   successful login claims it instead of discarding it; the configuration
+   *   survives the full reload `reloadAfterAuthChange()` performs;
+   * - a draft owned by one account is cleared when another account is active or
+   *   when the session ends, so logging out and in as somebody else never reveals
+   *   the previous account's build.
+   *
+   * Both branches also drop `editingBuildId`: an editing session must never survive
+   * a change of owner.
+   */
+  useEffect(() => {
+    if (!sessionKnown) return
+    const builder = useBuilderStore.getState()
+    if (builder.draftOwnerAccountId === null) {
+      if (accountId) builder.claimDraft(accountId)
+      return
+    }
+    if (builder.draftOwnerAccountId !== accountId) builder.startNewBuild()
+  }, [accountId, sessionKnown])
   return null
 }
 
@@ -94,6 +126,23 @@ function FullscreenErrorModalGuard({ active }: { active: boolean }) {
 if (typeof window !== 'undefined') applyStoredTheme()
 
 export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={appRouter()} />
+    </QueryClientProvider>
+  )
+}
+
+/**
+ * The shell around every route.
+ *
+ * Everything that used to live inside `BrowserRouter` but outside `Routes` lives
+ * here: the data router needs a route element to host the global scroll manager,
+ * the always-mounted effects, the single `Toaster` and the single auth modal, and
+ * they must stay mounted across navigation (so notifications survive a route
+ * change) while keeping their router context (#3).
+ */
+function RootLayout() {
   // A fullscreen error page owns the screen: the always-mounted auth modal must not
   // cover the state it reports. The page registers itself while it is mounted.
   const [fullscreenErrors, setFullscreenErrors] = useState(0)
@@ -102,45 +151,83 @@ export default function App() {
   }, [])
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <RouteScrollManager />
-        <AppStateEffects />
-        <LangUpdater />
-        <FullscreenErrorContext.Provider value={registerFullscreenError}>
-          {/* The existing pages own their Header. Do not add a second global Header. */}
-          <RouteErrorBoundary>
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/catalog" element={<CatalogPage />} />
-              <Route path="/builder" element={<BuilderPage />} />
-              <Route path="/cart" element={<CartPage />} />
-              <Route path="/products/:slug" element={<ProductPage />} />
-              <Route path="/account" element={<AccountPage />} />
-              <Route path="/account/reviews" element={<MyReviewsPage />} />
-              <Route path="/account/favorites" element={<FavoritesPage />} />
-              <Route path="/account/orders" element={<OrdersPage />} />
-              <Route path="/builds" element={<SavesPage />} />
-              <Route path="/admin" element={<AdminGate />}>
-                <Route index element={<Navigate to="/admin/products" replace />} />
-                <Route path="products" element={<AdminProductsPage />} />
-                <Route path="products/new" element={<AdminProductFormPage />} />
-                <Route path="products/:productId/edit" element={<AdminProductFormPage />} />
-                <Route path="users" element={<AdminUsersPage />} />
-                <Route path="analytics" element={<AdminAnalyticsPage />} />
-                <Route path="events" element={<AdminEventsPage />} />
-              </Route>
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-          </RouteErrorBoundary>
-        </FullscreenErrorContext.Provider>
-        <FullscreenErrorModalGuard active={fullscreenErrors > 0} />
-        {fullscreenErrors === 0 && <AuthModalHost />}
-        {/* One global notification surface: mounted once inside the router (the
-            optional toast action navigates in-app) and outside every route, so it
-            stays mounted during ordinary navigation. */}
-        <Toaster />
-      </BrowserRouter>
-    </QueryClientProvider>
+    <>
+      <RouteScrollManager />
+      <AppStateEffects />
+      <LangUpdater />
+      <FullscreenErrorContext.Provider value={registerFullscreenError}>
+        {/* The existing pages own their Header. Do not add a second global Header. */}
+        <RouteErrorBoundary>
+          <Outlet />
+        </RouteErrorBoundary>
+      </FullscreenErrorContext.Provider>
+      <FullscreenErrorModalGuard active={fullscreenErrors > 0} />
+      {fullscreenErrors === 0 && <AuthModalHost />}
+      {/* One global notification surface: mounted once inside the router (the
+          optional toast action navigates in-app) and outside every route, so it
+          stays mounted during ordinary navigation. */}
+      <Toaster />
+    </>
   )
 }
+
+/**
+ * Route table, unchanged in paths and components.
+ *
+ * The data router is required for `useBlocker`, which the product form uses to
+ * protect unsaved changes (#3). `AdminGate` keeps its own `<Outlet />`, so the
+ * admin routes stay nested exactly as before.
+ */
+const routes: RouteObject[] = [
+  {
+    element: <RootLayout />,
+    children: [
+      { path: '/', element: <HomePage /> },
+      { path: '/catalog', element: <CatalogPage /> },
+      { path: '/builder', element: <BuilderPage /> },
+      { path: '/cart', element: <CartPage /> },
+      { path: '/products/:slug', element: <ProductPage /> },
+      { path: '/account', element: <AccountPage /> },
+      { path: '/account/reviews', element: <MyReviewsPage /> },
+      { path: '/account/favorites', element: <FavoritesPage /> },
+      { path: '/account/orders', element: <OrdersPage /> },
+      { path: '/builds', element: <SavesPage /> },
+      {
+        path: '/admin',
+        element: <AdminGate />,
+        children: [
+          { index: true, element: <Navigate to="/admin/products" replace /> },
+          { path: 'products', element: <AdminProductsPage /> },
+          { path: 'products/new', element: <AdminProductFormPage /> },
+          { path: 'products/:productId/edit', element: <AdminProductFormPage /> },
+          { path: 'users', element: <AdminUsersPage /> },
+          { path: 'analytics', element: <AdminAnalyticsPage /> },
+          { path: 'events', element: <AdminEventsPage /> },
+        ],
+      },
+      { path: '*', element: <NotFound /> },
+    ],
+  },
+]
+
+let appRouterInstance: ReturnType<typeof createBrowserRouter> | null = null
+
+/**
+ * The one data router of the application.
+ *
+ * Created on first use and then reused for the whole session: a router rebuilt on
+ * every render would drop pending navigation state and re-run every blocker.
+ */
+export function appRouter() {
+  appRouterInstance ??= createBrowserRouter(routes)
+  return appRouterInstance
+}
+
+/**
+ * Test-only seam.
+ *
+ * A mounted data router keeps its own history object, so a test that sets
+ * `window.history` before mounting needs a fresh instance to observe that URL.
+ * Production never calls this.
+ */
+export function resetAppRouter() { appRouterInstance = null }

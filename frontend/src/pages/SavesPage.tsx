@@ -1,7 +1,7 @@
 import { relativeSavedDate } from '../i18n/format'
 import { buildSlotLabel } from '../i18n/characteristics'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
@@ -10,8 +10,13 @@ import {
 } from '../stores/builderStore'
 import type { BuildComponent } from '../stores/cartStore'
 import type { SavedBuildOut } from '../api/generated/model'
-import { useListBuildsApiV1BuildsGet, useCheckCompatibilityApiV1BuildsBuildIdCompatibilityGet, deleteBuildApiV1BuildsBuildIdDelete, addBuildApiV1CartBuildsPost, getProductApiV1ProductsSlugGet } from '../api/generated/client'
+import {
+  useListBuildsApiV1BuildsGet, useCheckCompatibilityApiV1BuildsBuildIdCompatibilityGet,
+  deleteBuildApiV1BuildsBuildIdDelete, addBuildApiV1CartBuildsPost,
+  getBuildEditorApiV1BuildsBuildIdEditorGet,
+} from '../api/generated/client'
 import { productFromDetail } from '../api/catalogAdapter'
+import { invalidateCart, invalidateSavedBuilds } from '../api/queryInvalidation'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useAccountStore, selectActiveAccount, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
@@ -65,11 +70,13 @@ function SavedComponents({ components }: { components: BuildComponent[] }) {
   )
 }
 
-function SavedBuildCard({ build, onOpen, onAddToCart, onDelete }: {
+function SavedBuildCard({ build, onOpen, onAddToCart, onDelete, pending }: {
   build: SavedBuildOut
   onOpen: () => void
   onAddToCart: () => void
   onDelete: () => void
+  /** A request for this build is already in flight (#18). */
+  pending?: boolean
 }) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
@@ -105,7 +112,7 @@ function SavedBuildCard({ build, onOpen, onAddToCart, onDelete }: {
             className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-hover dark:text-[#08090C]">
             <FiFolder className="h-4 w-4" /> {t('saved_builds.open')}
           </button>
-          <button type="button" onClick={onAddToCart} disabled={conflict || unknown}
+          <button type="button" onClick={onAddToCart} disabled={conflict || unknown || pending}
             className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-sm font-medium text-text-primary transition-colors hover:bg-surface-3 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-surface-2">
             <FiShoppingCart className="h-4 w-4" /> {t('saved_builds.add_cart')}
           </button>
@@ -138,9 +145,9 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
         session: context.session,
         action: { labelKey: 'notifications.actions.open_cart', to: '/cart' },
       })
-      // The original completion contract: the addition stays pending until the
-      // cart and build queries have refreshed.
-      await client.invalidateQueries()
+      // Only the cart changed; the saved-build list is untouched (#20). The
+      // addition stays pending until the cart query has refreshed.
+      await invalidateCart(client)
     },
     onError: (_error, _variables, context) => {
       if (!context?.session) return
@@ -152,7 +159,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
       if (!context?.session) return
       notifications.success('notifications.saved_builds.deleted', { session: context.session })
       // The list only reports the deletion once it no longer shows the row.
-      await client.invalidateQueries()
+      await invalidateSavedBuilds(client)
     },
     onError: (_error, _variables, context) => {
       if (!context?.session) return
@@ -163,15 +170,40 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
   const navigate = useNavigate()
   const [pendingDelete, setPendingDelete] = useState<SavedBuildOut | null>(null)
   const [confirmNew, setConfirmNew] = useState(false)
+  /**
+   * Single-flight guard for Add-to-cart (#18).
+   *
+   * A rendered `disabled` attribute cannot stop a second click dispatched in the same
+   * tick, so the ids currently being added live in a ref; the state copy only drives
+   * the button's `pending` prop.
+   */
+  const inFlightAddIdsRef = useRef(new Set<number>())
+  const [inFlightAddIds, setInFlightAddIds] = useState<ReadonlySet<number>>(new Set())
+  /**
+   * Single-flight guard for the destructive DELETE (#19).
+   *
+   * While it is set, every way of closing the confirmation is inert and a second
+   * confirm cannot send a second request.
+   */
+  const deleteInFlightRef = useRef(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  /** A saved build whose opening waits for the unsaved-draft confirmation (#10). */
+  const [pendingOpen, setPendingOpen] = useState<SavedBuildOut | null>(null)
+  /** Sequence of open requests, so a late answer cannot replace a newer one (#14). */
+  const openSequenceRef = useRef(0)
+
+  const deleteBlocked = deleteInFlightRef.current || deleteBuild.isPending
 
   useEffect(() => {
-    if (!pendingDelete && !confirmNew) return
+    if (!pendingDelete && !confirmNew && !pendingOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setPendingDelete(null); setConfirmNew(false) }
+      // A delete in flight owns the dialog until it settles (#19).
+      if (event.key !== 'Escape' || deleteBlocked) return
+      setPendingDelete(null); setConfirmNew(false); setPendingOpen(null)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [pendingDelete, confirmNew])
+  }, [pendingDelete, confirmNew, pendingOpen, deleteBlocked])
 
   if (!account) {
     return (
@@ -202,43 +234,84 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
     else startFresh()
   }
   const openBuild = async (build: SavedBuildOut) => {
+    // Opening a saved build replaces whatever the configurator currently holds, so
+    // an unsaved draft needs the same confirmation as “create new” (#10).
+    if (countSelected(useBuilderStore.getState().selections) > 0) {
+      setPendingOpen(build)
+      return
+    }
+    await restoreBuild(build)
+  }
+  /**
+   * Restores one owned saved build through the owner-scoped editor endpoint (#14).
+   *
+   * The public slug lookup is deliberately gone: it filters deactivated products,
+   * so a single inactive component used to 404 the whole build. One request now
+   * returns every component, inactive ones included, without ever making them
+   * purchasable. Nothing is marked as verified — a restored configuration always
+   * needs a fresh server check.
+   */
+  const restoreBuild = async (build: SavedBuildOut) => {
     // Session that starts this opening: both the restored configuration and the
     // failure report belong to it and to nobody else.
     const session = currentSessionIdentity()
+    const requestId = ++openSequenceRef.current
     try {
+      const editor = await getBuildEditorApiV1BuildsBuildIdEditorGet(build.id)
+      // A late answer must not replace a newer selection, nor cross a session (14).
+      if (!isCurrentSession(session) || requestId !== openSequenceRef.current) return
       const selections = emptyBuilderSelections()
-      await Promise.all((build.items ?? []).map(async item => {
+      for (const item of editor.items ?? []) {
         if (!BUILDER_CATEGORIES.includes(item.slot as BuilderCategory)) throw new Error('Unknown slot')
-        const product = await getProductApiV1ProductsSlugGet(item.product_slug)
-        if (product.id !== item.product_id) throw new Error('Product mismatch')
-        selections[item.slot as BuilderCategory] = productFromDetail(product)
-      }))
-      // The account id alone cannot tell two logins of the same account apart, so
-      // the whole captured session is validated.
-      if (!isCurrentSession(session)) return
-      // Restoring a saved configuration always starts an unverified draft.
+        selections[item.slot as BuilderCategory] = productFromDetail(item.product)
+      }
       useBuilderStore.getState().openSavedBuild(selections, build.id)
       navigate('/builder')
     } catch {
-      if (!isCurrentSession(session)) return
-
-      // Restoring the configuration failed before anything was applied; the
-      // shared notification reports it to the session that asked for it and the
-      // page keeps its list.
-      notifications.error(
-        'notifications.saved_builds.load_failed',
-        { session },
-      )
+      if (!isCurrentSession(session) || requestId !== openSequenceRef.current) return
+      // Restoring the configuration failed before anything was applied; the shared
+      // notification reports it to the session that asked for it and the page keeps
+      // its list.
+      notifications.error('notifications.saved_builds.load_failed', { session })
     }
   }
   const addToCart = async (build: SavedBuildOut) => {
-    // Confirmation and error come from the mutation callbacks above.
-    try { await addBuild.mutateAsync(build.id) } catch { /* reported by the mutation */ }
+    // #18: one request per saved build at a time. The guard is checked and set
+    // synchronously, before the first await, so two clicks in one tick cannot both
+    // reach the server.
+    if (inFlightAddIdsRef.current.has(build.id)) return
+    inFlightAddIdsRef.current.add(build.id)
+    setInFlightAddIds(new Set(inFlightAddIdsRef.current))
+    const session = currentSessionIdentity()
+    try {
+      await addBuild.mutateAsync(build.id)
+    } catch {
+      // Reported by the mutation callbacks.
+    } finally {
+      // Only the session that started it may clear the flag, and only while the
+      // component is still mounted.
+      if (isCurrentSession(session)) {
+        inFlightAddIdsRef.current.delete(build.id)
+        setInFlightAddIds(new Set(inFlightAddIdsRef.current))
+      }
+    }
   }
   const confirmDelete = async () => {
-    if (!pendingDelete) return
-    try { await deleteBuild.mutateAsync(pendingDelete.id) } catch { /* reported by the mutation */ }
-    setPendingDelete(null)
+    const target = pendingDelete
+    if (!target || deleteInFlightRef.current) return
+    const session = currentSessionIdentity()
+    deleteInFlightRef.current = true
+    setDeleteError(null)
+    try {
+      await deleteBuild.mutateAsync(target.id)
+      // The row disappears only after the confirmed success and the refreshed list.
+      if (isCurrentSession(session)) setPendingDelete(null)
+    } catch {
+      // The dialog stays open with its own error; the target is kept for a retry.
+      if (isCurrentSession(session)) setDeleteError(t('notifications.saved_builds.delete_failed'))
+    } finally {
+      deleteInFlightRef.current = false
+    }
   }
 
   return (
@@ -261,7 +334,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
         ) : (
           <div className="space-y-4">
             {builds.map((build) => (
-              <SavedBuildCard key={build.id} build={build} onOpen={() => openBuild(build)} onAddToCart={() => addToCart(build)} onDelete={() => setPendingDelete(build)} />
+              <SavedBuildCard key={build.id} build={build} onOpen={() => void openBuild(build)} onAddToCart={() => void addToCart(build)} onDelete={() => { setDeleteError(null); setPendingDelete(build) }} pending={inFlightAddIds.has(build.id)} />
             ))}
           </div>
         )}
@@ -280,15 +353,30 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
           </div>
         </div>
       )}
+      {pendingOpen && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingOpen(null) }}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="open-saved-build-title"
+            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
+            <h2 id="open-saved-build-title" className="mb-3 text-lg font-bold text-text-primary">{t('saved_builds.open_confirm_title')}</h2>
+            <p className="mb-5 text-sm text-text-muted">{t('saved_builds.open_confirm_desc')}</p>
+            <div className="flex flex-wrap justify-end gap-3">
+              <button type="button" autoFocus onClick={() => setPendingOpen(null)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
+              <button type="button" onClick={() => { const target = pendingOpen; setPendingOpen(null); if (target) void restoreBuild(target) }} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('saved_builds.open_confirm_btn')}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {pendingDelete && (
         <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingDelete(null) }}>
+          onMouseDown={(event) => { if (event.target === event.currentTarget && !deleteBlocked) setPendingDelete(null) }}>
           <div role="alertdialog" aria-modal="true" aria-labelledby="delete-saved-build-title" className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
             <h2 id="delete-saved-build-title" className="mb-3 text-lg font-bold text-text-primary">{t('saved_builds.delete_title')}</h2>
             <p className="mb-5 break-words text-sm text-text-muted">{t('saved_builds.delete_desc', { name: pendingDelete.name })}</p>
+            {deleteError && <p role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-500">{deleteError}</p>}
             <div className="flex flex-wrap justify-end gap-3">
-              <button type="button" autoFocus onClick={() => setPendingDelete(null)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
-              <button type="button" onClick={confirmDelete} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700">{t('saved_builds.delete_btn')}</button>
+              <button type="button" autoFocus onClick={() => { if (!deleteBlocked) { setPendingDelete(null); setDeleteError(null) } }} disabled={deleteBlocked} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-60">{t('builder.cancel')}</button>
+              <button type="button" onClick={() => void confirmDelete()} disabled={deleteBlocked} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60">{t('saved_builds.delete_btn')}</button>
             </div>
           </div>
         </div>

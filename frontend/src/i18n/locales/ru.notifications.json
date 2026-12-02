@@ -60,6 +60,7 @@
       "product_created": "Товар создан",
       "product_create_failed": "Не удалось создать товар",
       "product_saved": "Изменения сохранены",
+      "product_conflict": "Товар изменён другим администратором — загрузите актуальную версию",
       "product_save_failed": "Не удалось сохранить изменения",
       "product_deactivated": "Товар деактивирован",
       "product_deactivate_failed": "Не удалось деактивировать товар",

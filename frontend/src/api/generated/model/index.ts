@@ -37,6 +37,8 @@ export * from './bodyCreateProductFullApiV1AdminProductsFullPost.zod';
 export * from './bodyUpdateProductFullApiV1AdminProductsProductIdFullPut.zod';
 export * from './bodyUploadImageApiV1AdminProductsProductIdImagesPost.zod';
 export * from './buildCompatibilityOut.zod';
+export * from './buildEditorItemOut.zod';
+export * from './buildEditorOut.zod';
 export * from './buildItemCreate.zod';
 export * from './buildItemOut.zod';
 export * from './buildTotalOut.zod';

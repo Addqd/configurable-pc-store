@@ -1,13 +1,16 @@
 """Owner-scoped saved PC builds endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.db.session import get_db_session
-from app.models import SavedBuild, User
+from app.models import SavedBuild, SavedBuildItem, User
 from app.schemas.build import (
     BuildCompatibilityOut,
+    BuildEditorItemOut,
+    BuildEditorOut,
     BuildItemOut,
     BuildTotalOut,
     BuildUpdateItemsRequest,
@@ -18,6 +21,7 @@ from app.schemas.build import (
     SavedBuildUpdate,
 )
 from app.services import build_service as svc
+from app.services import catalog as catalog_service
 from app.services import compatibility as compatibility_svc
 from app.services.compatibility import CompatibilityResult
 
@@ -183,6 +187,38 @@ def delete_build(
     db: Session = Depends(get_db_session, scope="function"),
 ) -> None:
     svc.delete_build(db, _owned(db, current_user, build_id))
+
+
+@router.get("/{build_id}/editor", response_model=BuildEditorOut)
+def get_build_editor(
+    build_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db_session, scope="function"),
+) -> BuildEditorOut:
+    """Reopen an owned saved build, including deactivated components (#14).
+
+    Ownership is resolved first: a foreign build is a 404 and an unauthenticated
+    request a 401, so component products are never read for a build the caller does
+    not own. Nothing is assigned `verification=compatible` — a restored
+    configuration always needs a fresh server-side check.
+    """
+    build = _owned(db, current_user, build_id)
+    rows = db.scalars(
+        select(SavedBuildItem)
+        .where(SavedBuildItem.build_id == build.id)
+        .order_by(SavedBuildItem.id)
+    ).all()
+    details = catalog_service.get_products_for_build_editor(
+        db, [row.product_id for row in rows]
+    )
+    return BuildEditorOut(
+        build_id=build.id,
+        items=[
+            BuildEditorItemOut(slot=row.slot, product=details[row.product_id])
+            for row in rows
+            if row.product_id in details
+        ],
+    )
 
 
 @router.get("/{build_id}/compatibility", response_model=BuildCompatibilityOut)
