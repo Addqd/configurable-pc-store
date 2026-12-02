@@ -17,6 +17,7 @@ import { currentSessionIdentity } from '../../stores/accountStore'
 import { AdminDialog, AdminDialogClose } from './AdminDialog'
 import { useDialogTitleId } from './useDialogTitleId'
 import { DeleteConfirmationModal } from './DeleteConfirmationModal'
+import { isDraftDirty, normalizeOptionalText, normalizeText } from '../../utils/draftComparison'
 import { StarInput } from './Stars'
 import { TextField, TextareaField, Toggle } from './AdminFields'
 import { adminPrimaryButton, adminSecondaryButton } from './adminStyles'
@@ -77,7 +78,52 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [serverError, setServerError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  /** Open state of the discard confirmation (#10). */
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const titleId = useDialogTitleId('review-editor-dialog')
+  const discardTitleId = useDialogTitleId('review-discard-dialog')
+
+  /**
+   * Whether closing now would lose a moderation edit (#10).
+   *
+   * All editable fields participate. Text fields are compared the way the save
+   * normalizes them (collapsed whitespace, blank reply == no reply), so an
+   * untouched value never looks dirty and a real edit always does.
+   */
+  const isDirty = isDraftDirty(
+    initial as unknown as Record<string, unknown>,
+    form as unknown as Record<string, unknown>,
+    {
+      author: (value: string) => normalizeText(value),
+      body: (value: string) => normalizeText(value),
+      storeReply: (value: string) => normalizeOptionalText(value),
+    },
+  )
+
+  /**
+   * The single dismissal entry point (#10).
+   *
+   * Inert while a request is pending, asks for confirmation for a real draft, and
+   * closes directly when nothing would be lost. The deletion confirmation owns the
+   * screen while it is open, so the two can never stack.
+   */
+  const requestClose = () => {
+    if (pending || deleteReview.isPending) return
+    if (confirmDelete) return
+    if (isDirty) {
+      setConfirmDiscard(true)
+      return
+    }
+    onClose()
+  }
+
+  const stayEditing = () => setConfirmDiscard(false)
+
+  const discardAndClose = () => {
+    if (pending) return
+    setConfirmDiscard(false)
+    onClose()
+  }
 
   const invalidate = () => invalidateAfterReviewChange(queryClient)
 
@@ -199,7 +245,7 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
   return (
     <AdminDialog
       open
-      onClose={onClose}
+      onClose={requestClose}
       closeDisabled={pending}
       labelledBy={titleId}
       widthClass="max-w-[620px]"
@@ -213,7 +259,7 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
             {editing ? t('admin.reviews.edit_title') : t('admin.reviews.create_title')}
           </h2>
         </div>
-        <AdminDialogClose onClick={onClose} disabled={pending} />
+        <AdminDialogClose onClick={requestClose} disabled={pending} />
       </div>
 
       <div className="mt-4 border-t border-border pt-4">
@@ -325,7 +371,7 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
             )}
           </div>
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-            <button type="button" onClick={onClose} disabled={pending} className={adminSecondaryButton}>
+            <button type="button" onClick={requestClose} disabled={pending} className={adminSecondaryButton}>
               {t('admin.common.cancel')}
             </button>
             <button type="button" onClick={() => void submit()} disabled={pending} className={adminPrimaryButton}>
@@ -349,6 +395,29 @@ export function ReviewEditor({ productId, review, onClose, onSaved, onDeleted }:
         onCancel={() => { if (!deleteReview.isPending) { setConfirmDelete(false); deleteReview.reset() } }}
         onConfirm={() => void remove()}
       />
+
+      {/* #10: nested above the editor, so `AdminDialog`'s depth handling keeps the
+          focus trap, Escape ownership and scroll lock correct. */}
+      <AdminDialog
+        open={confirmDiscard}
+        onClose={stayEditing}
+        closeDisabled={pending}
+        labelledBy={discardTitleId}
+        widthClass="max-w-[460px]"
+      >
+        <h2 id={discardTitleId} className="text-lg font-semibold text-text-primary">
+          {t('admin.form.unsaved_title')}
+        </h2>
+        <p className="mt-2 text-sm text-text-secondary">{t('admin.form.unsaved_desc')}</p>
+        <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <button type="button" disabled={pending} onClick={stayEditing} className={adminSecondaryButton}>
+            {t('admin.form.unsaved_stay')}
+          </button>
+          <button type="button" disabled={pending} onClick={discardAndClose} className={adminPrimaryButton}>
+            {t('common.unsaved_discard')}
+          </button>
+        </div>
+      </AdminDialog>
     </AdminDialog>
   )
 }

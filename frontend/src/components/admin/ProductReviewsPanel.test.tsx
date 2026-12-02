@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { ProductReviewsPanel } from './ProductReviewsPanel'
 import { render } from '../../test-utils'
@@ -279,5 +279,68 @@ describe('product review administration', () => {
     await waitFor(() => {
       expect(callsTo(fetchMock, '/api/v1/admin/reviews/1').some(([, init]) => init.method === 'DELETE')).toBe(true)
     })
+  })
+})
+
+describe('#10 review editor protects its moderation draft', () => {
+  it('closes an unchanged editor without asking', async () => {
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    await screen.findByRole('dialog')
+
+    fireEvent.click(within(editorDialog()).getByRole('button', { name: 'Отмена' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText('Покинуть страницу?')).toBeNull()
+  })
+
+  it('asks before discarding a changed reply and keeps it on «continue editing»', async () => {
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    const editor = await screen.findByRole('dialog')
+    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Черновик ответа' } })
+
+    fireEvent.click(within(editorDialog()).getByRole('button', { name: 'Отмена' }))
+
+    // The discard confirmation is a nested dialog above the editor, which stays mounted.
+    expect(await screen.findByText('Покинуть страницу?')).toBeTruthy()
+    expect(screen.getAllByRole('dialog')).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Остаться' }))
+
+    await waitFor(() => expect(screen.queryByText('Покинуть страницу?')).toBeNull())
+    // The draft survives: read the field directly, since two dialogs shared the role.
+    expect((screen.getByLabelText('Ответ магазина') as HTMLTextAreaElement).value).toBe('Черновик ответа')
+  })
+
+  it('closes once when the discard is confirmed', async () => {
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    const editor = await screen.findByRole('dialog')
+    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Черновик ответа' } })
+
+    fireEvent.click(within(editorDialog()).getByRole('button', { name: 'Отмена' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Закрыть без сохранения' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('does not stack the discard confirmation on the delete confirmation', async () => {
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    const editor = await screen.findByRole('dialog')
+    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Черновик ответа' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Удалить отзыв' }))
+    await screen.findByText('Удалить отзыв?')
+
+    // While the deletion confirmation owns the screen, a close attempt must not
+    // open a second overlay.
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByText('Покинуть страницу?')).toBeNull())
   })
 })

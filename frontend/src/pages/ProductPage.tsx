@@ -31,6 +31,7 @@ import { ProductPageSkeleton } from '../components/skeletons/StoreSkeletons'
 import { DeleteConfirmationModal } from '../components/admin/DeleteConfirmationModal'
 import {
   invalidateFavorite, invalidateOrders, invalidateProductReviews, invalidateProfileStats,
+  FAVORITE_KEY, MY_REVIEW_KEY,
 } from '../api/queryInvalidation'
 import {
   useGetProductApiV1ProductsSlugGet, getMyReviewApiV1ProductsProductIdReviewsMyGet, isFavoritedApiV1FavoritesProductIdIsFavoritedGet,
@@ -94,9 +95,9 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   // Reviews are paginated and sorted by the server; only the revealed slice is rendered.
   const reviews = useProductReviews(product.id, sort)
   const visibleReviews = reviews.reviews.slice(0, reviews.visibleCount).map(asReview)
-  const ownQuery = useQuery({ queryKey: ['my-review', product.id], enabled: !!account, retry: false,
+  const ownQuery = useQuery({ queryKey: MY_REVIEW_KEY(product.id), enabled: !!account, retry: false,
     queryFn: async ({ signal }) => ReviewOut.nullable().parse(await getMyReviewApiV1ProductsProductIdReviewsMyGet(product.id, { signal })) })
-  const favorite = useQuery({ queryKey: ['favorite', product.id], enabled: !!account, retry: false,
+  const favorite = useQuery({ queryKey: FAVORITE_KEY(product.id), enabled: !!account, retry: false,
     queryFn: async ({ signal }) => z.object({ is_favorited: z.boolean() }).parse(await isFavoritedApiV1FavoritesProductIdIsFavoritedGet(product.id, { signal })) })
   /**
    * Replaces the former cache-wide refetch: a review changes the review lists, the

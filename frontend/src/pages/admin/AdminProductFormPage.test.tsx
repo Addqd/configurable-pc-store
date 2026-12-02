@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { act } from 'react'
 import {
   createMemoryRouter, Link, Route, RouterProvider, Routes,
@@ -42,6 +42,12 @@ interface SetupOptions {
   create?: boolean
   /** Status returned by the unified save. */
   saveStatus?: number
+  /**
+   * Successive responses of `GET /admin/products/7`; the last one repeats.
+   *
+   * A `status: 0` entry simulates a network failure (the request rejects).
+   */
+  detailResponses?: Array<{ status?: number; body?: Record<string, unknown> }>
 }
 
 interface Captured {
@@ -49,12 +55,15 @@ interface Captured {
   writes: string[]
   metadata: () => Record<string, unknown> | null
   files: () => File[]
+  /** How many times the product detail was fetched. */
+  detailGets: () => number
 }
 
 function setup(options: SetupOptions = {}): { fetchMock: ReturnType<typeof vi.fn>; captured: Captured } {
   const writes: string[] = []
   let lastMetadata: Record<string, unknown> | null = null
   let lastFiles: File[] = []
+  let detailGets = 0
 
   const handler: Handler = (url, init) => {
     const method = init.method ?? 'GET'
@@ -65,7 +74,14 @@ function setup(options: SetupOptions = {}): { fetchMock: ReturnType<typeof vi.fn
     if (url.pathname === '/api/v1/admin/categories/8/characteristics') {
       return jsonResponse(characteristicDefinitionsFixture)
     }
-    if (url.pathname === '/api/v1/admin/products/7' && method === 'GET') return jsonResponse(editFixture)
+    if (url.pathname === '/api/v1/admin/products/7' && method === 'GET') {
+      const responses = options.detailResponses ?? []
+      const entry = responses[Math.min(detailGets, responses.length - 1)]
+      detailGets += 1
+      if (entry?.status === 0) throw new TypeError('network request failed')
+      if (entry?.status && entry.status >= 400) return jsonResponse({ detail: 'boom' }, entry.status)
+      return jsonResponse(entry?.body ?? editFixture)
+    }
     if (url.pathname === '/api/v1/admin/products/900' && method === 'GET') {
       return jsonResponse({ ...editFixture, id: 900, name: 'Тестовая видеокарта', images: [] })
     }
@@ -103,7 +119,7 @@ function setup(options: SetupOptions = {}): { fetchMock: ReturnType<typeof vi.fn
       <Link to="/admin/products">to list</Link>
     </DataMemoryRouter>,
   )
-  return { fetchMock, captured: { writes, metadata: () => lastMetadata, files: () => lastFiles } }
+  return { fetchMock, captured: { writes, metadata: () => lastMetadata, files: () => lastFiles, detailGets: () => detailGets } }
 }
 
 function fillRequiredFields() {
@@ -288,6 +304,119 @@ describe('#2 one atomic multipart save', () => {
 })
 
 describe('#4 a stale version is reported, never overwritten', () => {
+  /** The version another administrator produced, with the description they saved. */
+  const OTHER_VERSION = '2026-11-18T09:15:30.654321Z'
+  const otherAdminProduct = {
+    ...productDetailFixture,
+    description: 'Changed by another administrator',
+    updated_at: OTHER_VERSION,
+  }
+
+  const descriptionField = () => screen.getByLabelText('Полное описание') as HTMLTextAreaElement
+
+  /** Edits the draft and gets a 409 from the unified save. */
+  async function reachConflict(options: SetupOptions = {}) {
+    const harness = setup({ saveStatus: 409, ...options })
+    await screen.findByRole('heading', { name: 'Редактирование товара' })
+    fireEvent.change(descriptionField(), { target: { value: 'My unsaved draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    await screen.findByText('Товар изменён другим администратором')
+    return harness
+  }
+
+  it('keeps the local draft until the destructive reload is explicitly confirmed', async () => {
+    const { captured } = await reachConflict()
+    const getsAfterConflict = captured.detailGets()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    const dialog = await screen.findByRole('dialog')
+    // The confirmation explains the consequence instead of silently replacing.
+    expect(within(dialog).getByText(/будут потеряны/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Продолжить редактирование' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(descriptionField().value).toBe('My unsaved draft')
+    // No replacement happened and no recovery request was started.
+    expect(captured.detailGets()).toBe(getsAfterConflict)
+    expect(captured.writes).toEqual(['PUT /api/v1/admin/products/7/full'])
+  })
+
+  it('applies the freshly fetched version and uses its updated_at for the next save', async () => {
+    // First GET: version X. Recovery GET: version Y produced by another admin.
+    const { captured } = await reachConflict({ detailResponses: [{ body: editFixture }, { body: otherAdminProduct }] })
+    const getsBeforeRecovery = captured.detailGets()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Загрузить актуальную версию' }))
+
+    // A real second GET happened…
+    await waitFor(() => expect(captured.detailGets()).toBe(getsBeforeRecovery + 1))
+    // …and its content replaced the draft.
+    await waitFor(() => expect(descriptionField().value).toBe('Changed by another administrator'))
+    expect(screen.queryByText('Товар изменён другим администратором')).toBeNull()
+
+    // The next save must carry version Y, not the stale X.
+    fireEvent.change(descriptionField(), { target: { value: 'Мой новый текст' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    await waitFor(() => expect(captured.writes.length).toBe(2))
+    const metadata = captured.metadata() as Record<string, unknown>
+    expect(metadata.expected_updated_at).toBe(OTHER_VERSION)
+    expect(metadata.expected_updated_at).not.toBe(VERSION)
+  })
+
+  it('keeps the draft and the conflict when the recovery request fails', async () => {
+    const { captured } = await reachConflict({ detailResponses: [{ body: editFixture }, { status: 500 }] })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Загрузить актуальную версию' }))
+
+    // The recovery really asked the server again…
+    await waitFor(() => expect(captured.detailGets()).toBe(2))
+    // …and the confirmation stays open with a local error, the draft untouched.
+    // The dialog is re-queried: the panel node is replaced on re-render.
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('alert')).toBeTruthy())
+    expect(descriptionField().value).toBe('My unsaved draft')
+    expect(captured.writes).toEqual(['PUT /api/v1/admin/products/7/full'])
+  })
+
+  it('keeps the draft when the recovery request fails at the network level', async () => {
+    await reachConflict({ detailResponses: [{ body: editFixture }, { status: 0 }] })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Загрузить актуальную версию' }))
+
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('alert')).toBeTruthy())
+    expect(descriptionField().value).toBe('My unsaved draft')
+  })
+
+  it('starts exactly one recovery for two rapid confirmations', async () => {
+    const { captured } = await reachConflict({ detailResponses: [{ body: editFixture }, { body: otherAdminProduct }] })
+    const getsBeforeRecovery = captured.detailGets()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Загрузить актуальную версию' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+
+    await waitFor(() => expect(descriptionField().value).toBe('Changed by another administrator'))
+    expect(captured.detailGets()).toBe(getsBeforeRecovery + 1)
+  })
+
+  it('adopts the reloaded version as the clean baseline, and a later edit is dirty again', async () => {
+    await reachConflict({ detailResponses: [{ body: editFixture }, { body: otherAdminProduct }] })
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Загрузить актуальную версию' }))
+    await waitFor(() => expect(descriptionField().value).toBe('Changed by another administrator'))
+
+    // The reloaded snapshot is the baseline: leaving warns no more.
+    fireEvent.click(screen.getByRole('link', { name: 'to list' }))
+    expect(await screen.findByText('LIST PAGE')).toBeTruthy()
+    expect(screen.queryByText('Покинуть страницу?')).toBeNull()
+  })
+
   it('keeps the draft and offers an explicit reload on 409', async () => {
     const { captured } = setup({ saveStatus: 409 })
     await screen.findByRole('heading', { name: 'Редактирование товара' })
@@ -300,19 +429,6 @@ describe('#4 a stale version is reported, never overwritten', () => {
     // One attempt only: no automatic retry.
     expect(captured.writes).toEqual(['PUT /api/v1/admin/products/7/full'])
     expect(screen.getByRole('button', { name: 'Загрузить актуальную версию' })).toBeTruthy()
-  })
-
-  it('replaces the draft with the server state only when the reload is confirmed', async () => {
-    setup({ saveStatus: 409 })
-    await screen.findByRole('heading', { name: 'Редактирование товара' })
-    fireEvent.change(screen.getByLabelText('Полное описание'), { target: { value: 'Мой текст' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Загрузить актуальную версию' }))
-
-    await waitFor(() => expect(
-      (screen.getByLabelText('Полное описание') as HTMLTextAreaElement).value,
-    ).toBe(productDetailFixture.description))
-    expect(screen.queryByText('Товар изменён другим администратором')).toBeNull()
   })
 })
 

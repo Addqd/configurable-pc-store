@@ -113,6 +113,44 @@ describe('admin users page', () => {
     expect(requestBody(patch?.[1] ?? {})).toEqual({ status: 'blocked', blocked_reason: 'Спам' })
   })
 
+  it('#10 closes an unchanged editor without asking', async () => {
+    setup(ownerFixture)
+    await screen.findByText('Иван')
+    const row = screen.getByText('Иван').closest('tr') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }))
+    await screen.findByRole('heading', { name: 'Изменение пользователя' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Изменение пользователя' })).toBeNull())
+    expect(screen.queryByText('Покинуть страницу?')).toBeNull()
+  })
+
+  it('#10 keeps a changed editor draft when the discard is cancelled, then discards once', async () => {
+    const fetchMock = setup(ownerFixture)
+    await screen.findByText('Иван')
+    const row = screen.getByText('Иван').closest('tr') as HTMLElement
+    fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }))
+    await screen.findByRole('heading', { name: 'Изменение пользователя' })
+    fireEvent.change(screen.getByLabelText('Причина изменения'), { target: { value: 'Спам' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    // A confirmation appears instead of silently dropping the edit.
+    expect(await screen.findByText('Покинуть страницу?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Остаться' }))
+
+    // Stay: the editor and the typed reason are still there, and nothing was sent.
+    expect(screen.getByRole('heading', { name: 'Изменение пользователя' })).toBeTruthy()
+    expect((screen.getByLabelText('Причина изменения') as HTMLTextAreaElement).value).toBe('Спам')
+    expect(callsTo(fetchMock, '/api/v1/admin/users/104').some(([, init]) => init.method === 'PATCH')).toBe(false)
+
+    // Discard: the editor closes exactly once, still without a request.
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Закрыть без сохранения' }))
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Изменение пользователя' })).toBeNull())
+    expect(callsTo(fetchMock, '/api/v1/admin/users/104').some(([, init]) => init.method === 'PATCH')).toBe(false)
+  })
+
   it('deletes an ordinary user only through the shared confirmation modal', async () => {
     const fetchMock = setup(ownerFixture)
     await screen.findByText('Иван')

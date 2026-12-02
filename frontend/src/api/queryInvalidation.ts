@@ -39,6 +39,18 @@ const PUBLIC_PROFILE_PATH = '/api/v1/profile'
 const PUBLIC_BUILDS_PATH = '/api/v1/builds'
 const PUBLIC_FAVORITES_PATH = '/api/v1/favorites'
 
+/**
+ * Hand-written keys owned by the storefront pages.
+ *
+ * They are declared once here so the producers (`ProductPage`, `useProductReviews`)
+ * and the invalidators cannot drift apart again: an invalidation key that no
+ * query uses is silently useless, which is exactly the defect #20 reported.
+ */
+export const MY_REVIEW_KEY = (productId: number) => ['my-review', productId] as const
+/** Prefix only: TanStack Query matches every `['product-reviews', id, sort]` variant. */
+export const PRODUCT_REVIEWS_KEY = (productId: number) => ['product-reviews', productId] as const
+export const FAVORITE_KEY = (productId: number) => ['favorite', productId] as const
+
 /** `GET /api/v1/cart` — the single cart the header, page and checkout read. */
 export function invalidateCart(client: QueryClient): Promise<void> {
   return client.invalidateQueries({ queryKey: getGetCartApiV1CartGetQueryKey() })
@@ -68,23 +80,40 @@ export function invalidateSavedBuildList(client: QueryClient): Promise<void> {
 /**
  * Reviews of one product (#11, #20).
  *
- * `product-reviews` is the paginated/sorted list owned by `useProductReviews`;
- * `my-review` is the caller's own review. The public rating of the product and of
- * its lists changes with them, so those are invalidated too — the cart, the order
- * history and the session are not.
+ * Three families of keys change when a review is created, edited or deleted:
+ *
+ * - the caller's own review, stored under the **hand-written** key
+ *   `['my-review', productId]` used by `ProductPage`. The generated Orval key
+ *   (`['/api/v1/products/<id>/reviews/my', …]`) is a *different* key, so
+ *   invalidating only that one left the own review stale; both are invalidated so
+ *   neither consumer can drift;
+ * - the paginated list `['product-reviews', productId, sort]`, matched by prefix so
+ *   every cached sorting mode is covered without guessing the sort names;
+ * - the public rating/counters of the product and the profile review count.
+ *
+ * The cart, the order history and the session are deliberately not touched — a
+ * review never changes them.
  */
 export function invalidateProductReviews(client: QueryClient, productId: number): Promise<void> {
   return Promise.all([
-    client.invalidateQueries({ queryKey: ['product-reviews', productId] }),
+    client.invalidateQueries({ queryKey: MY_REVIEW_KEY(productId) }),
+    client.invalidateQueries({ queryKey: PRODUCT_REVIEWS_KEY(productId) }),
     client.invalidateQueries({ queryKey: getGetMyReviewApiV1ProductsProductIdReviewsMyGetQueryKey(productId) }),
     invalidatePublicProductRating(client),
     invalidateProfileStats(client),
   ]).then(() => undefined)
 }
 
-/** Only the caller's own review, when the public list did not change. */
+/**
+ * Only the caller's own review, when the public list did not change.
+ *
+ * Same two sources as above: the manual key the page reads and the generated key.
+ */
 export function invalidateOwnReview(client: QueryClient, productId: number): Promise<void> {
-  return client.invalidateQueries({ queryKey: getGetMyReviewApiV1ProductsProductIdReviewsMyGetQueryKey(productId) })
+  return Promise.all([
+    client.invalidateQueries({ queryKey: MY_REVIEW_KEY(productId) }),
+    client.invalidateQueries({ queryKey: getGetMyReviewApiV1ProductsProductIdReviewsMyGetQueryKey(productId) }),
+  ]).then(() => undefined)
 }
 
 /**
@@ -95,7 +124,7 @@ export function invalidateOwnReview(client: QueryClient, productId: number): Pro
  */
 export function invalidateFavorite(client: QueryClient, productId: number): Promise<void> {
   return Promise.all([
-    client.invalidateQueries({ queryKey: ['favorite', productId] }),
+    client.invalidateQueries({ queryKey: FAVORITE_KEY(productId) }),
     client.invalidateQueries({ queryKey: getIsFavoritedApiV1FavoritesProductIdIsFavoritedGetQueryKey(productId) }),
     invalidatePath(client, PUBLIC_FAVORITES_PATH),
     client.invalidateQueries({ queryKey: getGetFavoritesApiV1FavoritesGetQueryKey() }),

@@ -16,7 +16,7 @@ import { ApiError } from '../../api/transport'
 import { activeLocale, adminErrorText } from '../../admin/params'
 import { invalidateAfterProductChange } from '../../admin/queryInvalidation'
 import { notifications } from '../../lib/notifications'
-import { currentSessionIdentity } from '../../stores/accountStore'
+import { currentSessionIdentity, isCurrentSession } from '../../stores/accountStore'
 import { AdminLayout } from '../../components/admin/AdminLayout'
 import { AdminTabs, type AdminTab } from '../../components/admin/AdminTabs'
 import { adminTabId, adminTabPanelId } from '../../components/admin/adminTabIds'
@@ -25,6 +25,8 @@ import { AdminProductFormSkeleton } from '../../components/skeletons/AdminSkelet
 import { SkeletonRegion } from '../../components/skeletons/SkeletonRegion'
 import { Skeleton } from '../../components/ui/skeleton'
 import { DeleteConfirmationModal } from '../../components/admin/DeleteConfirmationModal'
+import { AdminDialog } from '../../components/admin/AdminDialog'
+import { useDialogTitleId } from '../../components/admin/useDialogTitleId'
 import { ProductGalleryEditor, type GalleryItem } from '../../components/admin/ProductGalleryEditor'
 import { ProductReviewsPanel } from '../../components/admin/ProductReviewsPanel'
 import {
@@ -364,6 +366,18 @@ export function AdminProductFormPage() {
   const [baseline, setBaseline] = useState<string | null>(null)
   /** 409 from the unified save, shown with an explicit “load latest” action (#4). */
   const [conflict, setConflict] = useState(false)
+  /** Destructive confirmation for replacing the local draft with the server version (#4). */
+  const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false)
+  const [reloadPending, setReloadPending] = useState(false)
+  const [reloadError, setReloadError] = useState<string | null>(null)
+  /** Unique heading id of the destructive reload confirmation (#4). */
+  const reloadTitleId = useDialogTitleId('product-reload-dialog')
+  /** Single-flight guard for the recovery request. */
+  const reloadRef = useRef(false)
+  /** Sequence of recovery requests; a stale answer must never replace the draft. */
+  const reloadSequenceRef = useRef(0)
+  /** False once this form unmounted, so a late answer is dropped. */
+  const mountedRef = useRef(true)
 
   const locale = activeLocale()
   const priceText = price.locale === locale ? price.text : formatPriceInput(price.value)
@@ -386,6 +400,7 @@ export function AdminProductFormPage() {
   const updateProductFull = useUpdateProductFullApiV1AdminProductsProductIdFullPut()
 
   useEffect(() => () => {
+    mountedRef.current = false
     previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
     previewUrlsRef.current.clear()
   }, [])
@@ -396,10 +411,14 @@ export function AdminProductFormPage() {
   useEffect(() => {
     if (loadedKey === formKey) return
     // A different product (or a fresh create form) is a different flow.
+    // A pending recovery answer belongs to the previous flow and is dropped.
+    reloadSequenceRef.current += 1
     previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
     previewUrlsRef.current.clear()
     setCreationSucceeded(false)
     setConflict(false)
+    setReloadConfirmOpen(false)
+    setReloadError(null)
     setSaving(false)
     setFieldErrors({})
     setSpecsError(null)
@@ -958,29 +977,60 @@ export function AdminProductFormPage() {
     }
   }
 
-  /** Discards the local draft and rehydrates from the committed server version. */
-  const reloadLatest = () => {
-    const data = detail.data
-    if (!data) { void detail.refetch(); return }
-    previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
-    previewUrlsRef.current.clear()
-    const nextForm = formFromProduct(data)
-    const nextPrice = priceDraftFromText(formatPriceInput(data.price), activeLocale())
-    const nextItems: GalleryItem[] = (data.images ?? []).map((image) => ({
-      key: `image-${image.id}`,
-      id: image.id,
-      url: image.url,
-      altText: image.alt_text,
-    }))
-    setForm(nextForm)
-    setStoredCharacteristics(storedCharacteristicsOf(data))
-    setPrice(nextPrice)
-    setItems(nextItems)
-    setExpectedUpdatedAt(data.updated_at)
-    setRemovalConfirmation(null)
-    setConflict(false)
-    setServerError(null)
-    setBaseline(draftSignature({ form: nextForm, price: nextPrice, gallery: nextItems, removableCodes: [] }))
+  /**
+   * Opens the destructive confirmation; nothing is replaced yet (#4).
+   *
+   * A 409 keeps the complete local draft, so the recovery has to be an explicit
+   * decision: replacing it discards every typed value and every attached File.
+   */
+  const requestReloadLatest = () => {
+    if (reloadRef.current || locked) return
+    setReloadError(null)
+    setReloadConfirmOpen(true)
+  }
+
+  /**
+   * Fetches the current server version and replaces the draft with **that**.
+   *
+   * `detail.data` is deliberately not used: after a 409 it is still the version the
+   * administrator opened, so reusing it would neither resolve the conflict nor show
+   * the other administrator's change. Only a successful, freshly returned
+   * `result.data` is applied, and its exact `updated_at` string becomes the next
+   * `expected_updated_at` (microseconds preserved — no `Date` round trip).
+   *
+   * On any failure the draft, the Files, the version and the conflict state are all
+   * kept, and the confirmation stays open for a later retry.
+   */
+  const confirmReloadLatest = async () => {
+    if (reloadRef.current) return
+    const session = currentSessionIdentity()
+    const requestId = ++reloadSequenceRef.current
+    reloadRef.current = true
+    setReloadPending(true)
+    setReloadError(null)
+    try {
+      const result = await detail.refetch({ throwOnError: false })
+      // A late answer after unmount, route change or a session change is dropped.
+      if (!mountedRef.current || requestId !== reloadSequenceRef.current) return
+      if (!isCurrentSession(session)) return
+      // `refetch` keeps the previous data on failure, so the error flag decides.
+      if (result.isError || result.data === undefined) {
+        setReloadError(adminErrorText(result.error) || t('admin.form.conflict_reload_failed'))
+        return
+      }
+      applyServerSnapshot(result.data)
+      setReloadConfirmOpen(false)
+      setReloadError(null)
+    } catch (error) {
+      if (mountedRef.current && requestId === reloadSequenceRef.current) {
+        setReloadError(adminErrorText(error) || t('admin.form.conflict_reload_failed'))
+      }
+    } finally {
+      reloadRef.current = false
+      // Always released: a stuck pending flag would leave the confirmation frozen
+      // and the recovery impossible to retry.
+      setReloadPending(false)
+    }
   }
 
   const tabs: readonly [AdminTab, AdminTab] = [
@@ -1003,7 +1053,11 @@ export function AdminProductFormPage() {
     )
   }
 
-  if (isEdit && detail.isError) {
+  // Only a request that failed **without any data** replaces the page. A failed
+  // background refetch (for example the explicit "load latest version" recovery,
+  // #4) keeps the loaded record, the form and the local draft on screen — the
+  // project's documented rule for page-level error states.
+  if (isEdit && detail.isError && detail.data === undefined) {
     const status = detail.error instanceof ApiError ? detail.error.status : 0
     return (
       <AdminLayout footer={false}>
@@ -1100,7 +1154,7 @@ export function AdminProductFormPage() {
                 <p className="font-medium text-danger">{t('admin.form.conflict_title')}</p>
                 <p className="mt-1 text-text-secondary">{t('admin.form.conflict_hint')}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" disabled={locked} onClick={reloadLatest} className={adminSecondaryButton}>
+                  <button type="button" disabled={locked} onClick={requestReloadLatest} className={adminSecondaryButton}>
                     {t('admin.form.conflict_reload')}
                   </button>
                 </div>
@@ -1399,6 +1453,44 @@ export function AdminProductFormPage() {
         onCancel={() => setRemoveTarget(null)}
         onConfirm={confirmRemoveImage}
       />
+
+      {/* #4: replacing the draft is destructive, so it is confirmed explicitly and
+          only the freshly fetched server version is applied. */}
+      <AdminDialog
+        open={reloadConfirmOpen}
+        onClose={() => { if (!reloadPending) { setReloadConfirmOpen(false); setReloadError(null) } }}
+        closeDisabled={reloadPending}
+        labelledBy={reloadTitleId}
+        widthClass="max-w-[520px]"
+      >
+        <h2 id={reloadTitleId} className="text-lg font-semibold text-text-primary">
+          {t('admin.form.conflict_confirm_title')}
+        </h2>
+        <p className="mt-2 text-sm text-text-secondary">{t('admin.form.conflict_confirm_desc')}</p>
+        {reloadError && (
+          <p role="alert" className="mt-3 rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-sm text-danger">
+            {reloadError}
+          </p>
+        )}
+        <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <button
+            type="button"
+            disabled={reloadPending}
+            onClick={() => { setReloadConfirmOpen(false); setReloadError(null) }}
+            className={adminSecondaryButton}
+          >
+            {t('admin.form.conflict_confirm_stay')}
+          </button>
+          <button
+            type="button"
+            disabled={reloadPending}
+            onClick={() => void confirmReloadLatest()}
+            className={adminPrimaryButton}
+          >
+            {reloadPending ? t('admin.common.loading') : t('admin.form.conflict_confirm_load')}
+          </button>
+        </div>
+      </AdminDialog>
     </AdminLayout>
   )
 }

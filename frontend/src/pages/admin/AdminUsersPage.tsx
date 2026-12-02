@@ -21,6 +21,7 @@ import { AdminPagination } from '../../components/admin/AdminPagination'
 import { AdminEmpty, AdminError } from '../../components/admin/AdminFeedback'
 import { AdminInlineValueSkeleton, AdminTableSkeleton } from '../../components/skeletons/AdminSkeletons'
 import { AdminDialog, AdminDialogClose } from '../../components/admin/AdminDialog'
+import { isDraftDirty, normalizeText } from '../../utils/draftComparison'
 import { useDialogTitleId } from '../../components/admin/useDialogTitleId'
 import { DeleteConfirmationModal } from '../../components/admin/DeleteConfirmationModal'
 import { SelectField, TextareaField } from '../../components/admin/AdminFields'
@@ -93,6 +94,48 @@ export function AdminUsersPage() {
     setFormError(null)
     setReasonError(null)
     updateUser.reset()
+  }
+
+  /** Open state of the discard confirmation (#10). */
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const discardTitleId = useDialogTitleId('admin-user-discard-dialog')
+  /** The role control is live only for an owner editing a non-owner account. */
+  const roleEditable = session.role === 'owner' && editing !== null && editing.role !== 'owner'
+
+  /**
+   * Whether closing the editor would lose an administrative edit (#10).
+   *
+   * Only the editable fields take part, with the normalizations the save itself
+   * applies (the blocking reason is trimmed). A role the operator may not change —
+   * a non-owner session, or the owner account itself — is excluded, so a
+   * restricted value never looks like a draft.
+   */
+  const editDirty = editing !== null && isDraftDirty(
+    {
+      role: roleEditable ? editing.role : 'locked',
+      status: editing.status,
+      reason: normalizeText(editing.blocked_reason ?? ''),
+    },
+    {
+      role: roleEditable ? roleValue : 'locked',
+      status: statusValue,
+      reason: normalizeText(reason),
+    },
+  )
+
+  /**
+   * The single dismissal path of the editor (#10).
+   *
+   * Inert while the update is pending, asks for confirmation only for a real
+   * change, and closes directly otherwise.
+   */
+  const requestCloseEdit = () => {
+    if (updateUser.isPending || deleteTarget !== null) return
+    if (editDirty) {
+      setConfirmDiscard(true)
+      return
+    }
+    closeEdit()
   }
 
   const updateUser = useUpdateUserApiV1AdminUsersUserIdPatch({
@@ -384,7 +427,7 @@ export function AdminUsersPage() {
 
       <AdminDialog
         open={editing !== null}
-        onClose={closeEdit}
+        onClose={requestCloseEdit}
         closeDisabled={updateUser.isPending}
         labelledBy={titleId}
         widthClass="max-w-[600px]"
@@ -398,7 +441,7 @@ export function AdminUsersPage() {
                   {t('admin.users.edit_title')}
                 </h2>
               </div>
-              <AdminDialogClose onClick={closeEdit} disabled={updateUser.isPending} />
+              <AdminDialogClose onClick={requestCloseEdit} disabled={updateUser.isPending} />
             </div>
 
             <div className="mt-5 border-t border-border pt-5">
@@ -484,7 +527,7 @@ export function AdminUsersPage() {
               )}
 
               <div className="mt-6 flex flex-col-reverse gap-3 border-t border-border pt-5 sm:flex-row sm:justify-end">
-                <button type="button" onClick={closeEdit} disabled={updateUser.isPending} className={adminSecondaryButton}>
+                <button type="button" onClick={requestCloseEdit} disabled={updateUser.isPending} className={adminSecondaryButton}>
                   {t('admin.common.cancel')}
                 </button>
                 <button type="button" onClick={saveUser} disabled={updateUser.isPending} className={adminPrimaryButton}>
@@ -494,6 +537,34 @@ export function AdminUsersPage() {
             </div>
           </>
         )}
+      </AdminDialog>
+
+      {/* #10: nested above the editor; `AdminDialog` owns the focus trap, Escape
+          and scroll lock, and the deletion confirmation keeps its own dialog. */}
+      <AdminDialog
+        open={confirmDiscard}
+        onClose={() => setConfirmDiscard(false)}
+        closeDisabled={updateUser.isPending}
+        labelledBy={discardTitleId}
+        widthClass="max-w-[460px]"
+      >
+        <h2 id={discardTitleId} className="text-lg font-semibold text-text-primary">
+          {t('admin.form.unsaved_title')}
+        </h2>
+        <p className="mt-2 text-sm text-text-secondary">{t('admin.form.unsaved_desc')}</p>
+        <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <button type="button" onClick={() => setConfirmDiscard(false)} className={adminSecondaryButton}>
+            {t('admin.form.unsaved_stay')}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setConfirmDiscard(false); closeEdit() }}
+            disabled={updateUser.isPending}
+            className={adminPrimaryButton}
+          >
+            {t('common.unsaved_discard')}
+          </button>
+        </div>
       </AdminDialog>
 
       <DeleteConfirmationModal

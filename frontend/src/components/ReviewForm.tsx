@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next'
 import { useEffect, useRef, useState } from 'react'
 import { FiX } from 'react-icons/fi'
+import { DiscardChangesDialog } from './DiscardChangesDialog'
+import { isDraftDirty } from '../utils/draftComparison'
 
 export interface NewReview {
   author: string
@@ -26,10 +28,64 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
   const [isSubmitting, setIsSubmitting] = useState(false)
   const nameInput = useRef<HTMLInputElement>(null)
   const modal = useRef<HTMLDivElement>(null)
+  /** Open state of the discard confirmation (#10). */
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
 
-  /** Every way out of the form is inert while the request is in flight. */
+  /**
+   * Baseline of this form: the review being edited, or the initial empty rating
+   * with an unfilled text.
+   */
+  const initialDraft = {
+    author: initialReview?.author ?? '',
+    rating: initialReview?.rating ?? 5,
+    text: initialReview?.text ?? '',
+  }
+  const currentDraft = { author, rating, text }
+  /**
+   * Whether closing now would lose typed content (#10).
+   *
+   * Only the actual draft is compared: the name of a customer-owned review is
+   * read-only, and the error message is not part of what the user wrote. Text is
+   * trimmed because the save trims it too, so writing a trailing space is not a
+   * change.
+   */
+  const isDirty = isDraftDirty(
+    initialDraft,
+    currentDraft,
+    {
+      author: (value: string) => value.trim(),
+      text: (value: string) => value.trim(),
+    },
+  )
+
+  /**
+   * The single dismissal entry point (#10).
+   *
+   * Inert while a submission is pending, asks for confirmation when the draft
+   * differs, and closes straight away when there is nothing to lose.
+   */
   const requestClose = () => {
     if (submittingRef.current) return
+    // A confirmation already on screen must not stack a second one.
+    if (confirmDiscard) return
+    if (isDirty) {
+      setConfirmDiscard(true)
+      return
+    }
+    onClose()
+  }
+
+  /** Keeps the draft: only the confirmation closes. */
+  const stayEditing = () => {
+    setConfirmDiscard(false)
+    // Focus returns to the field the user was writing in.
+    if (nameInput.current && !initialReview) nameInput.current.focus()
+  }
+
+  /** Confirmed discard: the draft is dropped and the form closes once. */
+  const discardAndClose = () => {
+    if (submittingRef.current) return
+    setConfirmDiscard(false)
     onClose()
   }
 
@@ -76,6 +132,7 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
       // `onSubmit` must stay awaited: a rejected promise is the only signal that
       // the review was not stored, and closing on rejection would be a false success.
       await Promise.resolve(onSubmit({ author: name, rating, text: body }))
+      // A confirmed submission is not an unsaved draft: close without a warning.
       onClose()
     } catch {
       // The typed text and the chosen rating stay exactly as they were.
@@ -89,7 +146,7 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
-      onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose() }}
+      onMouseDown={(event) => { if (event.target === event.currentTarget && !confirmDiscard) requestClose() }}
       onKeyDown={handleKeyDown}
     >
       <div ref={modal} className="w-full max-w-md rounded-2xl bg-surface p-5 shadow-xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="review-form-title">
@@ -137,6 +194,16 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
           </div>
         </form>
       </div>
+
+      {/* #10: the confirmation sits above the form and keeps every typed value. */}
+      <DiscardChangesDialog
+        open={confirmDiscard}
+        title={t('common.unsaved_title')}
+        description={t('common.unsaved_desc')}
+        pending={isSubmitting}
+        onStay={stayEditing}
+        onDiscard={discardAndClose}
+      />
     </div>
   )
 }

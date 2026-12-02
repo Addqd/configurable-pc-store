@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { createMemoryRouter, MemoryRouter, Route, Routes, RouterProvider } from 'react-router'
 import { createTestQueryClient, render } from './test-utils'
 import { cartFixture, jsonResponse, ownerFixture, stubAdminFetch } from './test-admin-api'
 import { Skeleton, SkeletonText } from './components/ui/skeleton'
@@ -305,7 +305,7 @@ describe('storefront loading states', () => {
       if (url.pathname === '/api/v1/auth/refresh') return refresh.promise
       return undefined
     })
-    render(<MemoryRouter initialEntries={['/account']}><AccountPage /></MemoryRouter>)
+    render(<RouterProvider router={createMemoryRouter([{ path: '*', element: <AccountPage /> }], { initialEntries: ['/account'] })} />)
 
     expect(await screen.findByTestId('account-skeleton')).toBeTruthy()
     expect(screen.queryByText('Войдите в аккаунт, чтобы управлять профилем и заказами.')).toBeNull()

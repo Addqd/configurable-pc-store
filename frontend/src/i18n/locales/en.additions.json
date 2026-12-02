@@ -14,6 +14,10 @@
     "saved_build_forbidden": "You do not have access to this saved build. Sign in as its owner."
   },
   "common": {
+    "unsaved_title": "Close without saving?",
+    "unsaved_desc": "Your changes are not saved and will be lost.",
+    "unsaved_stay": "Continue editing",
+    "unsaved_discard": "Close without saving",
     "items_one": "{{count}} item",
     "items_other": "{{count}} items",
     "reviews_one": "{{count}} review",

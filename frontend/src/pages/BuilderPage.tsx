@@ -24,6 +24,8 @@ import {
 import { FiCheckCircle, FiAlertTriangle } from 'react-icons/fi'
 import { checkTouchesComponent, compatibilityMessage } from '../data/compatibilityMessages'
 import { ApiError } from '../api/transport'
+import { isDraftDirty, normalizeText } from '../utils/draftComparison'
+import { DiscardChangesDialog } from '../components/DiscardChangesDialog'
 import { BuilderCompatibilitySkeleton } from '../components/skeletons/BuilderSkeletons'
 
 /** Component items of one configuration, the exact payload the server checks. */
@@ -44,6 +46,14 @@ export function BuilderPage() {
   const [saveOpen, setSaveOpen] = useState(false)
   const [saveName, setSaveName] = useState(t('builder.save_name_placeholder'))
   const [saveDescription, setSaveDescription] = useState('')
+  /**
+   * Baseline of the save dialog's own two text fields (#10).
+   *
+   * Deliberately not the PC configuration: editing components is the point of the
+   * page, not a draft of this dialog.
+   */
+  const [saveBaseline, setSaveBaseline] = useState({ name: '', description: '' })
+  const [confirmDiscardSave, setConfirmDiscardSave] = useState(false)
   const [saveError, setSaveError] = useState('')
   // The row returned by the last successful save. The saved-build query may still
   // answer the previous version, and the saved identity must not be lost meanwhile.
@@ -192,10 +202,38 @@ export function BuilderPage() {
     // The newest known version of the opened build, so a rename made moments ago
     // is not replaced by the previous name while the query refetches.
     const editing = savedIdentity.state === 'build' ? savedIdentity.build : null
-    setSaveName(editing?.name ?? t('builder.save_name_placeholder'))
-    setSaveDescription(editing?.description ?? '')
+    const nextName = editing?.name ?? t('builder.save_name_placeholder')
+    const nextDescription = editing?.description ?? ''
+    setSaveName(nextName)
+    setSaveDescription(nextDescription)
+    // The baseline is captured when the dialog opens, so editing a field and
+    // returning it to its original value reports «clean» again.
+    setSaveBaseline({ name: nextName, description: nextDescription })
+    setConfirmDiscardSave(false)
     setSaveError('')
     setSaveOpen(true)
+  }
+
+  /** Whether the dialog's own text draft differs from the values it opened with. */
+  const saveDialogDirty = saveOpen && isDraftDirty(
+    { name: normalizeText(saveBaseline.name), description: normalizeText(saveBaseline.description) },
+    { name: normalizeText(saveName), description: normalizeText(saveDescription) },
+  )
+
+  /**
+   * The single dismissal path of the save dialog (#10).
+   *
+   * Inert while the save is pending, asks for confirmation only when the two text
+   * fields really changed, and closes directly otherwise.
+   */
+  const requestCloseSaveDialog = () => {
+    if (saveMutation.isPending) return
+    if (confirmDiscardSave) return
+    if (saveDialogDirty) {
+      setConfirmDiscardSave(true)
+      return
+    }
+    setSaveOpen(false)
   }
 
   const submitSave = async (event: FormEvent<HTMLFormElement>) => {
@@ -266,7 +304,14 @@ export function BuilderPage() {
       )}
       {saveOpen && (
         <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setSaveOpen(false) }}>
+          onMouseDown={(event) => { if (event.target === event.currentTarget && !confirmDiscardSave) requestCloseSaveDialog() }}
+          // Escape is one of the four dismissal paths and must be guarded too.
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            event.stopPropagation()
+            if (confirmDiscardSave) setConfirmDiscardSave(false)
+            else requestCloseSaveDialog()
+          }}>
           <div role="dialog" aria-modal="true" aria-labelledby="builder-save-title"
             className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
             <h2 id="builder-save-title" className="mb-4 text-lg font-bold text-text-primary">
@@ -287,11 +332,21 @@ export function BuilderPage() {
                   className="w-full rounded-lg border border-border bg-surface-2 px-3 py-2.5 text-text-primary focus:outline-none focus:ring-2 focus:ring-primary" />
               </div>
               <div className="flex flex-wrap justify-end gap-3">
-                <button type="button" onClick={() => setSaveOpen(false)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
+                <button type="button" onClick={requestCloseSaveDialog} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
                 <button type="submit" disabled={saveMutation.isPending} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('builder.save')}</button>
               </div>
             </form>
           </div>
+
+          {/* #10: nested above the dialog, reusing the project's confirmation pattern. */}
+          <DiscardChangesDialog
+            open={confirmDiscardSave}
+            title={t('common.unsaved_title')}
+            description={t('common.unsaved_desc')}
+            pending={saveMutation.isPending}
+            onStay={() => setConfirmDiscardSave(false)}
+            onDiscard={() => { setConfirmDiscardSave(false); setSaveOpen(false) }}
+          />
         </div>
       )}
     </>
