@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -23,6 +24,7 @@ from app.models import (
 from app.services import event_service
 from app.services.catalog import _images, short_display_lines
 from app.services.compatibility import SLOT_CATEGORIES, check_selections
+from app.services.errors import ConflictError
 
 
 def get_or_create_cart(db: Session, user: User) -> Cart:
@@ -42,26 +44,6 @@ def get_cart(db: Session, user: User) -> Cart | None:
     return db.scalar(
         select(Cart).where(Cart.user_id == user.id).options(selectinload(Cart.items))
     )
-
-
-def _products(db: Session, product_ids: list[int]) -> dict[int, Product]:
-    """Load the referenced products with their images, type and category.
-
-    Images are eager-loaded because checkout serializes each product's cover URL;
-    without it every cart line triggered its own image query.
-    """
-    wanted = list(dict.fromkeys(product_ids))
-    if not wanted:
-        return {}
-    rows = db.scalars(
-        select(Product)
-        .where(Product.id.in_(wanted))
-        .options(
-            selectinload(Product.images),
-            selectinload(Product.product_type).selectinload(ProductType.category),
-        )
-    ).all()
-    return {product.id: product for product in rows}
 
 
 def _product(db: Session, product_id: int, quantity: int = 1) -> Product:
@@ -437,6 +419,214 @@ def _selections(snapshot: dict | None) -> dict[str, int]:
     return result
 
 
+# ── One shared cart pricing rule (#15, #16, #22) ────────────────────────────
+#
+# `GET /api/v1/cart` and `POST /api/v1/cart/checkout` must never disagree about
+# money or availability. Both go through `calculate_cart_display()`; a second
+# independent formula is not allowed.
+
+UNAVAILABLE_INACTIVE = "inactive"
+UNAVAILABLE_INSUFFICIENT_STOCK = "insufficient_stock"
+UNAVAILABLE_MISSING = "missing"
+UNAVAILABLE_INVALID_BUILD = "invalid_build"
+
+MONEY_QUANTUM = Decimal("0.01")
+
+
+def _money(value: Decimal) -> Decimal:
+    """Canonical two-decimal amount, never a float."""
+    return value.quantize(MONEY_QUANTUM)
+
+
+@dataclass(frozen=True)
+class CartLineDisplay:
+    """One cart line priced and qualified by the shared rule."""
+
+    cart_item: CartItem
+    unit_price: Decimal
+    line_total: Decimal
+    is_available: bool
+    unavailable_reason: str | None
+    product: Product | None
+    components: tuple[Product, ...] = ()
+
+
+@dataclass(frozen=True)
+class CartPricing:
+    lines: dict[int, CartLineDisplay]
+    products: dict[int, Product]
+    subtotal: Decimal
+    item_count: int
+
+
+def _referenced_product_ids(cart: Cart) -> list[int]:
+    """Every catalog product id a cart line depends on, in a stable order."""
+    wanted: list[int] = []
+    for item in cart.items:
+        if item.kind == "product" and item.product_id is not None:
+            wanted.append(item.product_id)
+        elif item.kind == "custom_build":
+            try:
+                # The captured component ids are authoritative, not the current
+                # state of the saved build: editing it must not rewrite a cart line.
+                wanted.extend(_selections(item.build_snapshot).values())
+            except TypeError, ValueError:
+                continue
+    return list(dict.fromkeys(wanted))
+
+
+def load_cart_products(db: Session, cart: Cart) -> dict[int, Product]:
+    """One batch load for every product the cart lines reference."""
+    wanted = _referenced_product_ids(cart)
+    if not wanted:
+        return {}
+    rows = db.scalars(
+        select(Product)
+        .where(Product.id.in_(wanted))
+        .options(
+            selectinload(Product.images),
+            selectinload(Product.product_type).selectinload(ProductType.category),
+        )
+    ).all()
+    return {product.id: product for product in rows}
+
+
+def _build_line_display(
+    item: CartItem, products: dict[int, Product]
+) -> CartLineDisplay:
+    try:
+        selections = _selections(item.build_snapshot)
+    except TypeError, ValueError:
+        # A malformed snapshot has no trustworthy price.
+        return CartLineDisplay(
+            item,
+            Decimal("0.00"),
+            Decimal("0.00"),
+            False,
+            UNAVAILABLE_INVALID_BUILD,
+            None,
+        )
+    components: list[Product] = []
+    for product_id in selections.values():
+        product = products.get(product_id)
+        if product is None:
+            return CartLineDisplay(
+                item, Decimal("0.00"), Decimal("0.00"), False, UNAVAILABLE_MISSING, None
+            )
+        components.append(product)
+    if not components:
+        return CartLineDisplay(
+            item,
+            Decimal("0.00"),
+            Decimal("0.00"),
+            False,
+            UNAVAILABLE_INVALID_BUILD,
+            None,
+        )
+    unit_price = sum((product.price for product in components), Decimal("0.00"))
+    if any(not product.is_active for product in components):
+        reason: str | None = UNAVAILABLE_INVALID_BUILD
+    elif any(product.stock_quantity < item.quantity for product in components):
+        reason = UNAVAILABLE_INSUFFICIENT_STOCK
+    else:
+        reason = None
+    return CartLineDisplay(
+        item,
+        unit_price,
+        unit_price * item.quantity,
+        reason is None,
+        reason,
+        None,
+        tuple(components),
+    )
+
+
+def calculate_cart_display(
+    db: Session, cart: Cart, products: dict[int, Product] | None = None
+) -> CartPricing:
+    """Price and qualify every cart line with the single shared rule.
+
+    An inactive *existing* product keeps its real current price and is reported
+    as `inactive`; it is never silently priced at zero (#15). A build line is
+    priced from its captured component ids, so a later edit of the saved build
+    cannot change what the line costs (#16).
+    """
+    catalog = load_cart_products(db, cart) if products is None else products
+    lines: dict[int, CartLineDisplay] = {}
+    subtotal = Decimal("0.00")
+    count = 0
+    for item in cart.items:
+        if item.kind == "product" and item.product_id is not None:
+            product = catalog.get(item.product_id)
+            if product is None:
+                display = CartLineDisplay(
+                    item,
+                    Decimal("0.00"),
+                    Decimal("0.00"),
+                    False,
+                    UNAVAILABLE_MISSING,
+                    None,
+                )
+            else:
+                if not product.is_active:
+                    reason: str | None = UNAVAILABLE_INACTIVE
+                elif product.stock_quantity < item.quantity:
+                    reason = UNAVAILABLE_INSUFFICIENT_STOCK
+                else:
+                    reason = None
+                display = CartLineDisplay(
+                    item,
+                    product.price,
+                    product.price * item.quantity,
+                    reason is None,
+                    reason,
+                    product,
+                )
+        elif item.kind == "custom_build":
+            display = _build_line_display(item, catalog)
+        else:
+            display = CartLineDisplay(
+                item,
+                Decimal("0.00"),
+                Decimal("0.00"),
+                False,
+                UNAVAILABLE_MISSING,
+                None,
+            )
+        lines[item.id] = display
+        subtotal += display.line_total
+        count += item.quantity
+    return CartPricing(
+        lines=lines,
+        products=catalog,
+        subtotal=_money(subtotal),
+        item_count=count,
+    )
+
+
+def lock_checkout_products(db: Session, product_ids: list[int]) -> dict[int, Product]:
+    """Lock every referenced product in ascending id order (#16).
+
+    A stable lock order keeps two concurrent checkouts and an administrator edit
+    from deadlocking, and holding the rows until commit means no price can move
+    between the comparison and the insert of the order lines.
+    """
+    wanted = sorted({product_id for product_id in product_ids})
+    if not wanted:
+        return {}
+    rows = db.scalars(
+        select(Product)
+        .where(Product.id.in_(wanted))
+        .order_by(Product.id)
+        .with_for_update()
+        .options(
+            selectinload(Product.images),
+            selectinload(Product.product_type).selectinload(ProductType.category),
+        )
+    ).all()
+    return {product.id: product for product in rows}
+
+
 def buy_product_demo(
     db: Session, user: User, product_id: int, quantity: int, idempotency_key: str
 ) -> Order:
@@ -505,7 +695,44 @@ def buy_product_demo(
     return order
 
 
-def checkout_demo(db: Session, user: User) -> Order:
+def _checkout_component_snapshot(
+    item: CartItem, locked: dict[int, Product]
+) -> list[dict]:
+    """Component rows of a build line, priced from the locked current products."""
+    selections = _selections(item.build_snapshot)
+    rows: list[dict] = []
+    for slot in sorted(selections):
+        product = locked[selections[slot]]
+        rows.append(
+            {
+                "slot": slot,
+                "product_id": product.id,
+                "product_name": product.name,
+                "price": str(product.price),
+            }
+        )
+    return rows
+
+
+def checkout_demo(
+    db: Session,
+    user: User,
+    expected_total: Decimal,
+    expected_lines: list[tuple[int, int, Decimal]] | None = None,
+) -> Order:
+    """Create the order from the cart the user actually confirmed (#16).
+
+    Ordering matters:
+
+    1. lock the cart, then its items (existing behaviour, serializes checkouts),
+    2. lock every referenced product in ascending id order so no price can move
+       between the comparison and the insert,
+    3. validate activity, stock and the approved compatibility rules (409 before
+       any `Order` row exists),
+    4. re-price with the *same* rule `GET /cart` used and compare the confirmed
+       quote — the total and every single line,
+    5. only then create the order, flush and clear the cart.
+    """
     # Lock the cart row for the entire transaction. A second request will see
     # an emptied cart after this transaction commits, not create another order.
     cart = db.scalar(select(Cart).where(Cart.user_id == user.id).with_for_update())
@@ -520,23 +747,50 @@ def checkout_demo(db: Session, user: User) -> Order:
     if not items:
         raise ValueError("Cart is empty")
 
+    locked = lock_checkout_products(db, _referenced_product_ids(cart))
+    pricing = calculate_cart_display(db, cart, products=locked)
+
+    for line in pricing.lines.values():
+        item = line.cart_item
+        if not line.is_available:
+            raise ValueError(
+                "Cart contains an unavailable item; update or remove it first"
+            )
+        if item.kind == "custom_build":
+            # The approved compatibility rules stay authoritative (#9).
+            selections = _selections(item.build_snapshot)
+            if not check_selections(db, selections).is_compatible:
+                raise ValueError(
+                    "Build is incomplete, incompatible or not technically verified"
+                )
+        elif item.kind != "product" or item.product_id is None:
+            raise ValueError("Cart contains an invalid or unavailable item")
+
+    actual_total = pricing.subtotal
+    if _money(actual_total) != _money(expected_total):
+        raise ConflictError("Cart price changed; refresh and confirm")
+    if expected_lines is not None:
+        confirmed = sorted(expected_lines, key=lambda row: (row[0], row[1], row[2]))
+        current = sorted(
+            (
+                item.id,
+                item.quantity,
+                _money(line.unit_price),
+            )
+            for item, line in (
+                (line.cart_item, line) for line in pricing.lines.values()
+            )
+        )
+        if [(row[0], row[1], _money(row[2])) for row in confirmed] != current:
+            raise ConflictError("Cart composition changed; refresh and confirm")
+
+    cart_spec_lines = short_display_lines(db, list(locked.values()))
     snapshots: list[dict] = []
-    total = Decimal("0.00")
     item_count = 0
-    # One query for the products and two for their display characteristics.
-    cart_products = _products(
-        db,
-        [
-            item.product_id
-            for item in items
-            if item.kind == "product" and item.product_id is not None
-        ],
-    )
-    cart_spec_lines = short_display_lines(db, list(cart_products.values()))
-    for item in items:
+    for line in pricing.lines.values():
+        item = line.cart_item
         if item.kind == "product" and item.product_id is not None:
-            product = _product(db, item.product_id, item.quantity)
-            _list, cover = _images(product)
+            product = locked[item.product_id]
             snapshots.append(
                 {
                     "kind": "product",
@@ -544,18 +798,16 @@ def checkout_demo(db: Session, user: User) -> Order:
                     "saved_build_id": None,
                     "sku_snapshot": product.sku,
                     "name_snapshot": product.name,
-                    "image_url_snapshot": cover,
-                    "unit_price": product.price,
+                    # The cover actually referenced by this purchase; the file is
+                    # kept alive for the order even if the gallery drops it (#12).
+                    "image_url_snapshot": _images(product)[1],
+                    "unit_price": line.unit_price,
                     "quantity": item.quantity,
                     "specs_snapshot": cart_spec_lines.get(product.id, []),
                     "components_snapshot": None,
                 }
             )
-            total += product.price * item.quantity
-        elif item.kind == "custom_build":
-            selections = _selections(item.build_snapshot)
-            refreshed = _build_snapshot(db, selections, item.quantity)
-            price = Decimal(refreshed["total_price"])
+        else:
             # Cart belongs to this user. Snapshot is immutable even when the
             # saved build was later edited or removed.
             build = (
@@ -577,22 +829,18 @@ def checkout_demo(db: Session, user: User) -> Order:
                     "sku_snapshot": None,
                     "name_snapshot": name or "Сборка ПК",
                     "image_url_snapshot": None,
-                    "unit_price": price,
+                    "unit_price": line.unit_price,
                     "quantity": item.quantity,
                     "specs_snapshot": [],
-                    "components_snapshot": refreshed["components"],
+                    "components_snapshot": _checkout_component_snapshot(item, locked),
                 }
             )
-            total += price * item.quantity
-        else:
-            # Fail the entire transaction instead of silently removing bad items.
-            raise ValueError("Cart contains an invalid or unavailable item")
         item_count += item.quantity
 
     order = Order(
         user_id=user.id,
         status="completed_demo",
-        total_amount=total,
+        total_amount=actual_total,
         item_count=item_count,
     )
     db.add(order)

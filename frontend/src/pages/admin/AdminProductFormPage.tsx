@@ -4,22 +4,19 @@ import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { FiChevronDown, FiChevronUp, FiMessageCircle, FiPackage, FiPlus, FiSave, FiSliders } from 'react-icons/fi'
 import {
-  useCreateProductApiV1AdminProductsPost,
-  useDeleteImageApiV1AdminProductsProductIdImagesImageIdDelete,
+  useCreateProductFullApiV1AdminProductsFullPost,
   useGetCharacteristicDefinitionsApiV1AdminCategoriesCategoryIdCharacteristicsGet,
   useGetFilterOptionsApiV1ProductsFiltersGet,
   useGetProductApiV1AdminProductsProductIdGet,
   useGetProductOptionsApiV1AdminProductOptionsGet,
-  useReorderImagesApiV1AdminProductsProductIdImagesOrderPut,
-  useUpdateProductApiV1AdminProductsProductIdPatch,
-  useUploadImageApiV1AdminProductsProductIdImagesPost,
+  useUpdateProductFullApiV1AdminProductsProductIdFullPut,
 } from '../../api/generated/client'
-import type { AdminProductCreate, AdminProductDetailOut, AdminProductUpdate } from '../../api/generated/model'
+import type { AdminProductCreate, AdminProductDetailOut } from '../../api/generated/model'
 import { ApiError } from '../../api/transport'
-import { activeLocale, adminErrorText, formatMoney } from '../../admin/params'
+import { activeLocale, adminErrorText } from '../../admin/params'
 import { invalidateAfterProductChange } from '../../admin/queryInvalidation'
 import { notifications } from '../../lib/notifications'
-import { currentSessionIdentity, type SessionIdentity } from '../../stores/accountStore'
+import { currentSessionIdentity, isCurrentSession } from '../../stores/accountStore'
 import { AdminLayout } from '../../components/admin/AdminLayout'
 import { AdminTabs, type AdminTab } from '../../components/admin/AdminTabs'
 import { adminTabId, adminTabPanelId } from '../../components/admin/adminTabIds'
@@ -28,6 +25,8 @@ import { AdminProductFormSkeleton } from '../../components/skeletons/AdminSkelet
 import { SkeletonRegion } from '../../components/skeletons/SkeletonRegion'
 import { Skeleton } from '../../components/ui/skeleton'
 import { DeleteConfirmationModal } from '../../components/admin/DeleteConfirmationModal'
+import { AdminDialog } from '../../components/admin/AdminDialog'
+import { useDialogTitleId } from '../../components/admin/useDialogTitleId'
 import { ProductGalleryEditor, type GalleryItem } from '../../components/admin/ProductGalleryEditor'
 import { ProductReviewsPanel } from '../../components/admin/ProductReviewsPanel'
 import {
@@ -49,6 +48,7 @@ import {
 } from '../../admin/characteristicDrafts'
 import { CharacteristicFieldEditor } from '../../components/admin/CharacteristicEditor'
 import { translateCharacteristicLabel } from '../../i18n/characteristics'
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard'
 
 const MAX_IMAGES = 10
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -207,21 +207,78 @@ function draftsFrom(product: AdminProductDetailOut): Record<string, Characterist
 }
 
 /**
- * Re-applies a server-confirmed image order to the current items. Items unknown
- * to that order (new uploads) and items deleted meanwhile keep their relative
- * position, so a failed reorder never resurrects a removed image.
+ * One target position of the unified gallery save (#2).
+ *
+ * `existing` keeps a stored photograph by id, `new` references one of the repeated
+ * `files` parts by its zero-based index. The array order is the cover order, so no
+ * additional reorder request is ever sent.
  */
-function applyServerOrder(items: GalleryItem[], order: readonly number[]): GalleryItem[] {
-  const rank = new Map(order.map((id, index) => [id, index]))
-  const fallback = order.length
-  return items
-    .map((item, index) => ({ item, index }))
-    .sort((left, right) => {
-      const leftRank = left.item.id === undefined ? fallback : rank.get(left.item.id) ?? fallback
-      const rightRank = right.item.id === undefined ? fallback : rank.get(right.item.id) ?? fallback
-      return leftRank === rightRank ? left.index - right.index : leftRank - rightRank
-    })
-    .map((entry) => entry.item)
+interface DesiredGalleryEntry {
+  kind: 'existing' | 'new'
+  image_id?: number
+  upload_index?: number
+  alt_text?: string | null
+}
+
+/** JSON part of the multipart save (see `FullProductCreate/UpdateMetadata`). */
+interface FullProductMetadata {
+  expected_updated_at?: string
+  product: AdminProductCreate & { remove_characteristics?: string[] }
+  gallery: DesiredGalleryEntry[]
+}
+
+/**
+ * Contribution of one characteristic draft to the unsaved-changes comparison.
+ *
+ * `edited` is deliberately excluded: an edit that was fully reverted must compare
+ * equal to the original again, and the flag would keep it looking dirty forever.
+ */
+function characteristicSignature(draft: CharacteristicDraft | undefined): string {
+  if (draft === undefined) return '-'
+  const quantities = Object.keys(draft.quantities)
+    .map(Number)
+    .sort((left, right) => left - right)
+    .map((id) => [id, draft.quantities[id]])
+  return JSON.stringify({
+    selected: draft.selected,
+    quantities,
+    dimensions: draft.dimensions,
+    numeric: draft.numericText.trim(),
+  })
+}
+
+/**
+ * Normalised signature of everything the form can submit (#3).
+ *
+ * Built from the same primitives for a live draft and for a server-confirmed
+ * baseline, so “changed and reverted” compares equal instead of staying dirty.
+ * The price uses its canonical decimal value; an unparseable draft is represented
+ * by its raw text, which is exactly what makes it unsaved.
+ */
+function draftSignature(input: {
+  form: ProductFormState
+  price: PriceDraft
+  gallery: readonly GalleryItem[]
+  removableCodes: readonly string[]
+}): string {
+  const { form, price, gallery, removableCodes } = input
+  const codes = Object.keys(form.characteristics).sort()
+  return JSON.stringify({
+    name: form.name.trim(),
+    stock: form.stock.trim(),
+    isActive: form.isActive,
+    description: form.description,
+    categoryId: form.categoryId,
+    productTypeId: form.productTypeId,
+    manufacturerId: form.manufacturerId,
+    color: form.color,
+    price: price.value === '' ? `raw:${price.text.trim()}` : price.value,
+    characteristics: codes.map((code) => [code, characteristicSignature(form.characteristics[code])]),
+    removals: [...removableCodes].sort(),
+    gallery: gallery.map((item) => item.id !== undefined
+      ? `id:${item.id}:${item.altText ?? ''}`
+      : `new:${item.key}:${item.altText ?? ''}`),
+  })
 }
 
 export function AdminProductFormPage() {
@@ -284,52 +341,43 @@ export function AdminProductFormPage() {
   const [galleryError, setGalleryError] = useState<string | null>(null)
   const [specsOpen, setSpecsOpen] = useState(true)
 
-  const [createdProduct, setCreatedProduct] = useState<AdminProductDetailOut | null>(null)
-  const [uploadFailures, setUploadFailures] = useState(0)
-  const [orderFailed, setOrderFailed] = useState(false)
-  const [uploading, setUploading] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<GalleryItem | null>(null)
 
-  const uploadedIdsRef = useRef<Map<string, number>>(new Map())
+  /** URLs created for local file previews; revoked on unmount and on removal. */
   const previewUrlsRef = useRef<Set<string>>(new Set())
-  /** Last order confirmed by the server; rollback is based on it, not on a stale array. */
-  const serverOrderRef = useRef<number[]>([])
   /**
-   * Identity of the form flow that owns the in-flight uploads.
+   * Synchronous save lock (#2).
    *
-   * A product creation can keep uploading after the administrator has already
-   * left the page. Bumping the token on unmount (and whenever the route switches
-   * to another product) makes every older continuation stale, so a late upload
-   * can no longer redirect the user back to the editor it was created from.
+   * A rendered `disabled` attribute cannot stop a second submit dispatched in the
+   * same tick, so only a ref can guarantee exactly one multipart request.
    */
-  const flowTokenRef = useRef(0)
+  const savingRef = useRef(false)
+  const [saving, setSaving] = useState(false)
   /**
-   * Creation whose final confirmation was already reported by `flowTokenRef`.
+   * Exact version string this editor is based on (#4).
    *
-   * The three completion paths (initial creation, upload retry, order retry) must
-   * produce exactly one `product_created` confirmation per finished workflow. The
-   * gallery lock only serializes requests, so a second immediate retry click could
-   * reach a completion branch again; keying this guard to the creation flow and the
-   * created product makes the confirmation idempotent within one workflow without
-   * any global deduplication.
+   * Kept as the server's own ISO string: passing it through `Date` would silently
+   * drop the microseconds the server compares.
    */
-  const reportedCreationRef = useRef<{ flowToken: number; productId: number } | null>(null)
-  /**
-   * Synchronous guard for every server-side gallery mutation.
-   *
-   * Disabled buttons rely on asynchronous React state, which cannot stop a second
-   * click or a drag from starting an incompatible request while an upload, an
-   * ordering request or a deletion is still in flight. Only complete top-level
-   * workflows acquire this lock; the internal upload/order helpers always run
-   * inside an already held lock and never acquire it again.
-   */
-  const galleryLockRef = useRef(false)
-  const acquireGalleryLock = () => {
-    if (galleryLockRef.current) return false
-    galleryLockRef.current = true
-    return true
-  }
-  const releaseGalleryLock = () => { galleryLockRef.current = false }
+  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | null>(null)
+  /** True only after a fully confirmed creation; it disables the create warning (#3). */
+  const [creationSucceeded, setCreationSucceeded] = useState(false)
+  /** Normalised signature of the last confirmed server state (#3). */
+  const [baseline, setBaseline] = useState<string | null>(null)
+  /** 409 from the unified save, shown with an explicit “load latest” action (#4). */
+  const [conflict, setConflict] = useState(false)
+  /** Destructive confirmation for replacing the local draft with the server version (#4). */
+  const [reloadConfirmOpen, setReloadConfirmOpen] = useState(false)
+  const [reloadPending, setReloadPending] = useState(false)
+  const [reloadError, setReloadError] = useState<string | null>(null)
+  /** Unique heading id of the destructive reload confirmation (#4). */
+  const reloadTitleId = useDialogTitleId('product-reload-dialog')
+  /** Single-flight guard for the recovery request. */
+  const reloadRef = useRef(false)
+  /** Sequence of recovery requests; a stale answer must never replace the draft. */
+  const reloadSequenceRef = useRef(0)
+  /** False once this form unmounted, so a late answer is dropped. */
+  const mountedRef = useRef(true)
 
   const locale = activeLocale()
   const priceText = price.locale === locale ? price.text : formatPriceInput(price.value)
@@ -348,17 +396,26 @@ export function AdminProductFormPage() {
   })
   const definitionFields = definitions.data?.fields
 
-  const createProduct = useCreateProductApiV1AdminProductsPost()
-  const updateProduct = useUpdateProductApiV1AdminProductsProductIdPatch()
-  const uploadImage = useUploadImageApiV1AdminProductsProductIdImagesPost()
-  const reorderImages = useReorderImagesApiV1AdminProductsProductIdImagesOrderPut()
-  const deleteImage = useDeleteImageApiV1AdminProductsProductIdImagesImageIdDelete()
+  const createProductFull = useCreateProductFullApiV1AdminProductsFullPost()
+  const updateProductFull = useUpdateProductFullApiV1AdminProductsProductIdFullPut()
 
-  useEffect(() => () => {
-    previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
-    previewUrlsRef.current.clear()
-    // Leaving the page invalidates the flow that any pending upload belongs to.
-    flowTokenRef.current += 1
+  /**
+   * Mounted-lifecycle flag for asynchronous work (#4 recovery).
+   *
+   * The effect below is symmetric on purpose: `StrictMode` runs an extra
+   * setup → cleanup → setup cycle in development, and an effect that only flips the
+   * ref inside its cleanup left it `false` while the component was still mounted,
+   * which silently discarded a valid recovery response. Restoring `true` in setup
+   * keeps the flag meaningful after every remount, in development and production.
+   */
+  useEffect(() => {
+    mountedRef.current = true
+
+    return () => {
+      mountedRef.current = false
+      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
+      previewUrlsRef.current.clear()
+    }
   }, [])
 
   // The product detail is external server state: hydrate the editable draft once
@@ -367,16 +424,15 @@ export function AdminProductFormPage() {
   useEffect(() => {
     if (loadedKey === formKey) return
     // A different product (or a fresh create form) is a different flow.
-    flowTokenRef.current += 1
+    // A pending recovery answer belongs to the previous flow and is dropped.
+    reloadSequenceRef.current += 1
     previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
     previewUrlsRef.current.clear()
-    uploadedIdsRef.current.clear()
-    serverOrderRef.current = []
-    reportedCreationRef.current = null
-    setCreatedProduct(null)
-    setUploadFailures(0)
-    setOrderFailed(false)
-    setUploading(false)
+    setCreationSucceeded(false)
+    setConflict(false)
+    setReloadConfirmOpen(false)
+    setReloadError(null)
+    setSaving(false)
     setFieldErrors({})
     setSpecsError(null)
     setCharacteristicErrors({})
@@ -389,23 +445,36 @@ export function AdminProductFormPage() {
       setStoredCharacteristics({})
       setPrice({ locale: activeLocale(), text: '', value: '' })
       setItems([])
+      setExpectedUpdatedAt(null)
+      // A create form has no server state to compare against: the rule for create
+      // is “warn until the product is really created” (#3), not a diff.
+      setBaseline(null)
       setLoadedKey(formKey)
       return
     }
     const data = detail.data
     if (!data) return
     const images = data.images ?? []
-    setForm(formFromProduct(data))
-    setStoredCharacteristics(storedCharacteristicsOf(data))
-    setPrice(priceDraftFromText(formatPriceInput(data.price), activeLocale()))
-    setItems(images.map((image) => ({
+    const nextForm = formFromProduct(data)
+    const nextPrice = priceDraftFromText(formatPriceInput(data.price), activeLocale())
+    const nextItems: GalleryItem[] = images.map((image) => ({
       key: `image-${image.id}`,
       id: image.id,
       url: image.url,
       altText: image.alt_text,
-    })))
-    serverOrderRef.current = images.map((image) => image.id)
-    images.forEach((image) => uploadedIdsRef.current.set(`image-${image.id}`, image.id))
+    }))
+    setForm(nextForm)
+    setStoredCharacteristics(storedCharacteristicsOf(data))
+    setPrice(nextPrice)
+    setItems(nextItems)
+    // The version and the baseline come from the same response the editor shows.
+    setExpectedUpdatedAt(data.updated_at)
+    setBaseline(draftSignature({
+      form: nextForm,
+      price: nextPrice,
+      gallery: nextItems,
+      removableCodes: [],
+    }))
     setLoadedKey(formKey)
   }, [formKey, isEdit, detail.data, loadedKey])
   // oxlint-enable react/set-state-in-effect
@@ -483,41 +552,12 @@ export function AdminProductFormPage() {
     void invalidateAfterProductChange(queryClient, categories)
   }
 
-  /** True while this page still hosts the flow that started at `token`. */
-  const isCurrentFlow = (token: number) => flowTokenRef.current === token
-
   /**
-   * The one final confirmation of a completed product creation.
+   * Rejects a file batch that would exceed the client-side gallery limits.
    *
-   * Emitted only when the record, every required image and their order are
-   * committed, and at most once per creation flow and product. The session is the
-   * one captured before the workflow started.
+   * The server re-validates the signature and the size on its own; this only keeps
+   * an obviously invalid batch out of the local draft.
    */
-  const notifyCreationComplete = (
-    flowToken: number,
-    productId: number,
-    session: SessionIdentity,
-  ) => {
-    const reported = reportedCreationRef.current
-    if (reported && reported.flowToken === flowToken && reported.productId === productId) return
-    reportedCreationRef.current = { flowToken, productId }
-    notifications.success('notifications.admin.product_created', { session })
-  }
-
-  /**
-   * One aggregated report per completed upload batch.
-   *
-   * A batch with any rejected image is reported once as a failure (the inline
-   * partial-success block keeps the details and the retry), a fully accepted
-   * batch is reported once as a success. Individual images never raise their own
-   * notification. The session is the one captured when the batch started, never
-   * the account that happens to be active when the last upload settles.
-   */
-  const notifyImageBatch = (accepted: number, failures: number, session: SessionIdentity) => {
-    if (failures > 0) notifications.error('notifications.admin.images_upload_failed', { session })
-    else if (accepted > 0) notifications.success('notifications.admin.images_uploaded', { session })
-  }
-
   const validateFiles = (files: File[]): File[] | null => {
     if (items.length + files.length > MAX_IMAGES) {
       setGalleryError(t('admin.form.gallery_limit_error'))
@@ -537,15 +577,7 @@ export function AdminProductFormPage() {
     return files
   }
 
-  const markItem = (key: string, patch: Partial<GalleryItem>) => {
-    setItems((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)))
-  }
-
-  const trackPreviews = (newItems: GalleryItem[]) => {
-    newItems.forEach((item) => { if (item.previewUrl) previewUrlsRef.current.add(item.previewUrl) })
-    setItems((current) => [...current, ...newItems])
-  }
-
+  /** Releases the object URL of a local file, if it still has one. */
   const releasePreview = (item: GalleryItem) => {
     if (item.previewUrl) {
       URL.revokeObjectURL(item.previewUrl)
@@ -554,312 +586,68 @@ export function AdminProductFormPage() {
   }
 
   /**
-   * Uploads only items that have no server id yet. An image accepted by the
-   * server keeps its id, so retrying an ordering failure never uploads it twice.
+   * Adds files to the local draft only (#1).
    *
-   * Returns how many images the server actually accepted: uploading and ordering
-   * are separate mutations, so an accepted image must refresh the cache even when
-   * the following order request fails.
+   * Nothing is uploaded here: the files travel with the single save, so cancelling
+   * the form leaves no trace on the server.
    */
-  const uploadNewItems = async (id: number, source: GalleryItem[]): Promise<{ accepted: number; failures: number }> => {
-    let accepted = 0
-    let failures = 0
-    for (const item of source) {
-      if (!item.file) continue
-      if (item.id !== undefined || uploadedIdsRef.current.has(item.key)) continue
-      markItem(item.key, { uploading: true, failed: false })
-      try {
-        const image = await uploadImage.mutateAsync({ productId: id, data: { file: item.file } })
-        uploadedIdsRef.current.set(item.key, image.id)
-        accepted += 1
-        markItem(item.key, { uploading: false, failed: false, id: image.id, url: image.url })
-      } catch (error) {
-        failures += 1
-        markItem(item.key, { uploading: false, failed: true })
-        setGalleryError(adminErrorText(error))
-      }
-    }
-    return { accepted, failures }
-  }
-
-  const knownIds = (source: GalleryItem[], extra?: { key: string; id: number }): number[] =>
-    source
-      .map((item) => (extra && item.key === extra.key ? extra.id : item.id ?? uploadedIdsRef.current.get(item.key)))
-      .filter((value): value is number => typeof value === 'number')
-
-  /** Persists the given cover order; returns false when the server rejected it. */
-  const persistOrderIds = async (id: number, ids: number[], session: SessionIdentity): Promise<boolean> => {
-    if (ids.length === 0) return true
-    try {
-      await reorderImages.mutateAsync({ productId: id, data: { image_ids: ids } })
-      serverOrderRef.current = ids
-      setOrderFailed(false)
-      // The earlier failure message must not survive a successful retry.
-      setGalleryError(null)
-      return true
-    } catch (error) {
-      setGalleryError(adminErrorText(error))
-      setOrderFailed(true)
-      // Ordering is a separate operation with no success message of its own.
-      notifications.error('notifications.admin.image_order_failed', { session })
-      return false
-    }
-  }
-
-  /** Uploads pending files, then persists their order once all of them are accepted. */
-  const uploadPending = async (
-    id: number,
-    source: GalleryItem[],
-    session: SessionIdentity,
-  ): Promise<{ accepted: number; failures: number; orderSaved: boolean }> => {
-    const { accepted, failures } = await uploadNewItems(id, source)
-    if (failures > 0) return { accepted, failures, orderSaved: false }
-    const orderSaved = await persistOrderIds(id, knownIds(source), session)
-    return { accepted, failures, orderSaved }
-  }
-
   const handleAddFiles = (files: File[]) => {
-    if (!acquireGalleryLock()) return
     const accepted = validateFiles(files)
-    if (!accepted) {
-      releaseGalleryLock()
-      return
-    }
-    // Session of the click that started this batch, captured before any request.
-    const session = currentSessionIdentity()
+    if (!accepted) return
     const newItems: GalleryItem[] = accepted.map((file) => ({
       key: nextGalleryKey(),
       file,
       previewUrl: URL.createObjectURL(file),
-      uploading: isEdit && createdProduct === null,
     }))
-    trackPreviews(newItems)
-    if (!isEdit || createdProduct) {
-      // Local-only change: nothing has been sent to the server yet.
-      releaseGalleryLock()
-      return
-    }
-
-    // Edit mode: the product exists, so images upload immediately.
-    void (async () => {
-      setUploading(true)
-      try {
-        const result = await uploadNewItems(numericId, newItems)
-        setUploadFailures(result.failures)
-        // One aggregated report for this batch, bound to the session it started in.
-        notifyImageBatch(result.accepted, result.failures, session)
-        // A committed image changes the catalog even when a sibling upload fails
-        // or the following order request is rejected.
-        if (result.accepted > 0) invalidateCatalog()
-        if (result.failures === 0) {
-          const orderSaved = await persistOrderIds(numericId, knownIds([...items, ...newItems]), session)
-          if (orderSaved) invalidateCatalog()
-        }
-        if (result.failures === 0 && detail.data) void detail.refetch()
-      } catch (error) {
-        setGalleryError(adminErrorText(error))
-      } finally {
-        setUploading(false)
-        releaseGalleryLock()
-      }
-    })()
+    newItems.forEach((item) => {
+      if (item.previewUrl) previewUrlsRef.current.add(item.previewUrl)
+    })
+    setItems((current) => [...current, ...newItems])
+    setServerError(null)
+    setConflict(false)
   }
 
-  const retryItem = (key: string) => {
-    const item = items.find((entry) => entry.key === key)
-    if (!item?.file) return
-    const id = createdProduct?.id ?? (isEdit ? numericId : null)
-    if (!id) return
-    // A second click (or any other gallery mutation) is rejected synchronously.
-    if (!acquireGalleryLock()) return
-    // Session of the retry, captured before the upload starts.
-    const session = currentSessionIdentity()
-    void (async () => {
-      // Locks the gallery so an upload retry cannot race a reorder or a delete.
-      setUploading(true)
-      markItem(key, { uploading: true, failed: false })
-      try {
-        const image = await uploadImage.mutateAsync({ productId: id, data: { file: item.file as File } })
-        uploadedIdsRef.current.set(key, image.id)
-        markItem(key, { uploading: false, failed: false, id: image.id, url: image.url })
-        setUploadFailures((current) => Math.max(0, current - 1))
-        notifications.success('notifications.admin.images_uploaded', { session })
-        // The image is committed: refresh the catalog before ordering, which is a
-        // separate request that may still fail.
-        invalidateCatalog()
-        // Ordering is a separate request: an accepted image is never re-uploaded.
-        const orderSaved = await persistOrderIds(id, knownIds(items, { key, id: image.id }), session)
-        if (orderSaved) {
-          // Same cache contract as a normal upload, delete or reorder.
-          invalidateCatalog()
-          if (detail.data) void detail.refetch()
-        }
-      } catch (error) {
-        markItem(key, { uploading: false, failed: true })
-        setGalleryError(adminErrorText(error))
-        notifications.error('notifications.admin.images_upload_failed', { session })
-      } finally {
-        setUploading(false)
-        releaseGalleryLock()
-      }
-    })()
+  /** Reorders the local draft only; the array order is submitted as the cover order. */
+  const reorder = (fromIndex: number, toIndex: number) => {
+    setItems((current) => {
+      const next = [...current]
+      const [moved] = next.splice(fromIndex, 1)
+      if (!moved) return current
+      next.splice(toIndex, 0, moved)
+      return next
+    })
+    setServerError(null)
+    setConflict(false)
   }
 
   /**
-   * Creation-mode batch retry: retries only the uploads that failed, persists the
-   * image order, refreshes the catalog and only then reports success.
+   * Removes a photo from the local draft (#1).
+   *
+   * A stored photo is only marked for deletion here; the server removes the row
+   * inside the single save, so cancelling the form changes nothing.
    */
-  const retryUploads = () => {
-    const product = createdProduct
-    if (!product || !acquireGalleryLock()) return
-    const flowToken = flowTokenRef.current
-    // Session of the retry, captured before the first request starts.
-    const session = currentSessionIdentity()
-    setUploading(true)
-    void (async () => {
-      try {
-        const result = await uploadPending(product.id, items, session)
-        notifyImageBatch(result.accepted, result.failures, session)
-        // Committed images must refresh the cache even when the ordering request
-        // failed or the administrator already left this page.
-        if (result.accepted > 0) invalidateCatalog()
-        // Navigation is only allowed while this page still owns the flow.
-        if (!isCurrentFlow(flowToken)) return
-        setUploadFailures(result.failures)
-        setOrderFailed(!result.orderSaved)
-        if (result.failures === 0 && result.orderSaved) {
-          // The product row was created earlier and already invalidated the
-          // catalog; this retry stored the images, so it refreshes them again.
-          invalidateCatalog()
-          // A recovered creation ends exactly like a direct one: one final
-          // confirmation for the session that started the workflow.
-          notifyCreationComplete(flowToken, product.id, session)
-          navigate(`/admin/products/${product.id}/edit`, { replace: true, state: { created: true } })
-        }
-      } catch (error) {
-        setGalleryError(adminErrorText(error))
-      } finally {
-        setUploading(false)
-        releaseGalleryLock()
-      }
-    })()
-  }
-
-  const reorder = (fromIndex: number, toIndex: number) => {
-    // The cover order changes here: incompatible with any pending gallery request.
-    if (!acquireGalleryLock()) return
-    // Session of the drag, captured before the request.
-    const session = currentSessionIdentity()
-    const next = [...items]
-    const [moved] = next.splice(fromIndex, 1)
-    if (!moved) {
-      releaseGalleryLock()
-      return
-    }
-    next.splice(toIndex, 0, moved)
-    setItems(next)
-    const allUploaded = next.every((item) => item.id !== undefined || uploadedIdsRef.current.has(item.key))
-    if (!isEdit || createdProduct || !allUploaded) {
-      // Every image must have a server id before the order can be persisted.
-      releaseGalleryLock()
-      return
-    }
-    const ids = knownIds(next)
-    void reorderImages
-      .mutateAsync({ productId: numericId, data: { image_ids: ids } })
-      .then(() => {
-        serverOrderRef.current = ids
-        setOrderFailed(false)
-        setGalleryError(null)
-        invalidateCatalog()
-        if (detail.data) void detail.refetch()
-      })
-      .catch((error) => {
-        setGalleryError(adminErrorText(error))
-        notifications.error('notifications.admin.image_order_failed', { session })
-        // Roll back to the last server-confirmed order, keeping only images that
-        // still exist locally so a deleted image is never resurrected.
-        setItems((current) => applyServerOrder(current, serverOrderRef.current))
-      })
-      .finally(releaseGalleryLock)
-  }
-
   const removeItem = (key: string) => {
-    // Opening the removal dialog while another gallery request runs would allow
-    // a deletion to race the pending upload or ordering.
-    if (galleryLockRef.current || reorderImages.isPending || deleteImage.isPending) return
     const item = items.find((entry) => entry.key === key)
     if (!item) return
-    const activeProductId = createdProduct?.id ?? (isEdit ? numericId : null)
-    if (activeProductId && item.id) {
+    if (item.id !== undefined) {
       setRemoveTarget(item)
       return
     }
     releasePreview(item)
-    uploadedIdsRef.current.delete(key)
     setItems((current) => current.filter((entry) => entry.key !== key))
+    setServerError(null)
+    setConflict(false)
   }
 
-  const confirmRemoveImage = async () => {
-    const productId = createdProduct?.id ?? numericId
-    if (!removeTarget?.id) return
-    if (!acquireGalleryLock()) return
-    // Session of the confirmation, captured before the deletion request.
-    const session = currentSessionIdentity()
-    const removedId = removeTarget.id
-    const removedKey = removeTarget.key
-    try {
-      await deleteImage.mutateAsync({ productId, imageId: removedId })
-      releasePreview(removeTarget)
-      uploadedIdsRef.current.delete(removedKey)
-      serverOrderRef.current = serverOrderRef.current.filter((id) => id !== removedId)
-      setItems((current) => current.filter((entry) => entry.key !== removedKey))
-      setRemoveTarget(null)
-      deleteImage.reset()
-      if (detail.data) void detail.refetch()
-      invalidateCatalog()
-      notifications.success('notifications.admin.image_deleted', { session })
-    } catch {
-      // The modal renders the mutation error; the notification reports it too.
-      notifications.error('notifications.admin.image_delete_failed', { session })
-    } finally {
-      releaseGalleryLock()
-    }
-  }
-
-  /** Order-only retry: uses the ids already accepted by the server. */
-  const retryOrder = () => {
-    const id = createdProduct?.id ?? (isEdit ? numericId : null)
-    if (!id) return
-    if (!acquireGalleryLock()) return
-    const flowToken = flowTokenRef.current
-    // Session of the retry, captured before the request.
-    const session = currentSessionIdentity()
-    void (async () => {
-      setUploading(true)
-      try {
-        const orderSaved = await persistOrderIds(id, knownIds(items), session)
-        if (orderSaved) {
-          invalidateCatalog()
-          if (detail.data) void detail.refetch()
-          // Only the flow that started this retry may report completion, and only
-          // when every required image is already accepted: an ordinary reorder of
-          // an existing product never reaches this branch.
-          if (
-            createdProduct &&
-            uploadFailures === 0 &&
-            isCurrentFlow(flowToken)
-          ) {
-            notifyCreationComplete(flowToken, createdProduct.id, session)
-
-            navigate(`/admin/products/${createdProduct.id}/edit`, { replace: true, state: { created: true } })
-          }
-        }
-      } finally {
-        setUploading(false)
-        releaseGalleryLock()
-      }
-    })()
+  /** Confirms removal of a stored photo from the draft; no request is sent. */
+  const confirmRemoveImage = () => {
+    const target = removeTarget
+    if (!target) return
+    releasePreview(target)
+    setItems((current) => current.filter((entry) => entry.key !== target.key))
+    setRemoveTarget(null)
+    setServerError(null)
+    setConflict(false)
   }
 
   /** Canonical amount of the current price draft, or null when it is unusable. */
@@ -911,6 +699,27 @@ export function AdminProductFormPage() {
   const removalConfirmationKey = `${form.categoryId}:${[...blockedCodes].sort().join(',')}`
   const confirmOrphanRemoval = blockedCodes.length > 0
     && removalConfirmation === removalConfirmationKey
+
+  /**
+   * Whether leaving now would discard work (#3).
+   *
+   * Create: always, until a complete creation is confirmed, so an empty form is
+   * still protected. Edit: only when the normalised draft really differs from the
+   * last confirmed server state, so a change that was fully reverted stops
+   * warning. `baseline === null` means no server state has been applied yet (the
+   * form is still loading), so there is nothing to lose.
+   */
+  const shouldBlockNow = () => {
+    if (!isEdit) return !creationSucceeded
+    return baseline !== null
+      && draftSignature({
+        form,
+        price,
+        gallery: items,
+        removableCodes: confirmOrphanRemoval ? blockedCodes : [],
+      }) !== baseline
+  }
+  const { dialog: unsavedDialog, allowDeparture } = useUnsavedChangesGuard(shouldBlockNow())
 
   // Any change of the transition invalidates the confirmation permanently: the
   // state is reset instead of only failing a comparison, so a later transition
@@ -1049,106 +858,191 @@ export function AdminProductFormPage() {
     is_active: form.isActive,
   })
 
-  const handleSubmit = async () => {
+  /**
+   * Applies a confirmed server snapshot to the editor (#2, #3).
+   *
+   * The baseline is rebuilt from the response, never from the optimistic draft, so
+   * only a confirmed save can silence the unsaved-changes warning.
+   */
+  const applyServerSnapshot = (product: AdminProductDetailOut) => {
+    const nextForm = formFromProduct(product)
+    const nextPrice = priceDraftFromText(formatPriceInput(product.price), activeLocale())
+    const images = product.images ?? []
+    // Previews of uploaded files are obsolete once the server owns the images.
+    previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
+    previewUrlsRef.current.clear()
+    const nextItems: GalleryItem[] = images.map((image) => ({
+      key: `image-${image.id}`,
+      id: image.id,
+      url: image.url,
+      altText: image.alt_text,
+    }))
+    setForm(nextForm)
+    setStoredCharacteristics(storedCharacteristicsOf(product))
+    setPrice(nextPrice)
+    setItems(nextItems)
+    setExpectedUpdatedAt(product.updated_at)
+    setRemovalConfirmation(null)
+    setConflict(false)
     setServerError(null)
+    setBaseline(draftSignature({
+      form: nextForm,
+      price: nextPrice,
+      gallery: nextItems,
+      removableCodes: [],
+    }))
+  }
+
+  const handleSubmit = async () => {
+    // Synchronous single-flight: a second submit dispatched in the same tick is
+    // dropped before any request starts (#2).
+    if (savingRef.current) return
+    setServerError(null)
+    setConflict(false)
     if (!validation()) return
-    // Session that started the submission: a slow answer is reported only while
-    // it still belongs to this session.
-    const session = currentSessionIdentity()
     // Validation guarantees a canonical amount; an invalid draft is never sent as 0.
     const amount = priceAmount()
     if (amount === null) return
-    if (createdProduct) {
-      navigate(`/admin/products/${createdProduct.id}/edit`, { replace: true, state: { created: true } })
+    if (isEdit && !expectedUpdatedAt) {
+      // Without the version the save cannot be guarded, and guessing one would
+      // silently defeat the concurrency check (#4).
+      setServerError(t('common.load_error'))
       return
     }
+    // Session that started the save: a slow answer is reported only while it still
+    // belongs to this session.
+    const session = currentSessionIdentity()
 
-    if (isEdit) {
-      // The same builder functions the validation step used: submitted values and
-      // explicit removals are always disjoint, and a code is only removed after
-      // the administrator cleared a value the product actually stores.
-      const draft = characteristicDrafts()
-      const data: AdminProductUpdate = {
-        name: form.name.trim(),
-        product_type_id: Number(form.productTypeId),
-        manufacturer_id: Number(form.manufacturerId),
-        price: amount.toFixed(2),
-        stock_quantity: Number(form.stock),
-        description: form.description,
-        color: form.color || null,
-        characteristics: submittedCharacteristics(),
-        is_active: form.isActive,
+    // New files in gallery order. `upload_index` must be exactly 0..n-1 with no
+    // gaps and no repeats, otherwise the server rejects the whole payload.
+    const files: File[] = []
+    const gallery: DesiredGalleryEntry[] = []
+    for (const item of items) {
+      if (item.id !== undefined) {
+        gallery.push({ kind: 'existing', image_id: item.id })
+        continue
       }
-      if (draft.removals.length > 0) data.remove_characteristics = draft.removals
-      try {
-        const updated = await updateProduct.mutateAsync({ productId: numericId, data })
-        invalidateCatalog([
-          categoryId,
-          // The previous category is no longer used by the product, but its cached
-          // dictionary belongs to the transition that just committed.
-          detail.data?.category.id,
-        ])
-        // The server is the source of truth for the saved state: re-align the
-        // editor with it so a second save builds on the committed values (and a
-        // value just deleted cannot be "deleted" a second time). The confirmation
-        // belonged to the transition that is now committed, so the next one must
-        // be confirmed again.
-        setStoredCharacteristics(storedCharacteristicsOf(updated))
-        setForm((current) => ({ ...current, characteristics: draftsFrom(updated) }))
-        setRemovalConfirmation(null)
-        if (detail.data) void detail.refetch()
-        notifications.success('notifications.admin.product_saved', { session })
-      } catch (error) {
-        setServerError(adminErrorText(error))
-        notifications.error('notifications.admin.product_save_failed', { session })
-      }
-      return
+      if (!item.file) continue
+      gallery.push({ kind: 'new', upload_index: files.length, alt_text: item.altText ?? null })
+      files.push(item.file)
     }
 
-    if (!acquireGalleryLock()) return
-    const flowToken = flowTokenRef.current
+    const draft = characteristicDrafts()
+    const productPayload = payload(amount) as FullProductMetadata['product']
+    // `remove_characteristics` only exists on the update payload; a create has no
+    // stored values to remove.
+    if (isEdit && draft.removals.length > 0) productPayload.remove_characteristics = draft.removals
+
+    const metadata: FullProductMetadata = { product: productPayload, gallery }
+    if (isEdit && expectedUpdatedAt) metadata.expected_updated_at = expectedUpdatedAt
+
+    savingRef.current = true
+    setSaving(true)
     try {
-      const created = await createProduct.mutateAsync({ data: payload(amount) })
-      // The product row is committed on the server: the catalog must refresh even
-      // when the administrator has already left this page. No success is reported
-      // yet — the record alone is not a finished creation while its images and
-      // their order are still missing.
-      invalidateCatalog([categoryId])
-      const active = isCurrentFlow(flowToken)
-      if (active) {
-        setCreatedProduct(created)
-        setOrderFailed(false)
-        setUploading(true)
-      }
-      let result = { accepted: 0, failures: 0, orderSaved: true }
-      try {
-        result = await uploadPending(created.id, items, session)
-      } finally {
-        if (active) setUploading(false)
-      }
-      // One aggregated image-upload report per completed batch.
-      notifyImageBatch(result.accepted, result.failures, session)
-      // Accepted images are separate committed mutations, independent of ordering.
-      if (result.accepted > 0) invalidateCatalog()
-      // The whole creation is complete only when the row, its images and their
-      // order are all committed; a partial result keeps its recovery interface
-      // instead of claiming completion.
-      const complete = result.failures === 0 && result.orderSaved
-      if (complete) notifyCreationComplete(flowToken, created.id, session)
-      // A continuation of a flow the administrator already left must not navigate
-      // (the committed data is still refreshed above). Re-checked after the upload
-      // because the page can be left while the images are still uploading.
-      if (!isCurrentFlow(flowToken)) return
-      setUploadFailures(result.failures)
-      setOrderFailed(!result.orderSaved)
-      if (complete) {
-        navigate(`/admin/products/${created.id}/edit`, { replace: true, state: { created: true } })
+      // One multipart request carries the product, its characteristics and its
+      // gallery. No Content-Type is set by hand: the generated client builds the
+      // FormData and the browser adds the boundary itself.
+      const saved = isEdit
+        ? await updateProductFull.mutateAsync({
+          productId: numericId,
+          data: { metadata: JSON.stringify(metadata), files },
+        })
+        : await createProductFull.mutateAsync({
+          data: { metadata: JSON.stringify(metadata), files },
+        })
+      // Exactly one confirmation, and only after the server confirmed the write.
+      notifications.success(
+        isEdit ? 'notifications.admin.product_saved' : 'notifications.admin.product_created',
+        { session },
+      )
+      const previousCategory = detail.data?.category.id
+      void invalidateCatalog(
+        previousCategory !== undefined && previousCategory !== saved.category.id
+          ? [saved.category.id, previousCategory]
+          : [saved.category.id],
+      )
+      applyServerSnapshot(saved)
+      setCreationSucceeded(true)
+      if (!isEdit) {
+        // Only a fully confirmed creation redirects. The departure is allowed from
+        // this handler, so the guard cannot block the page's own navigation while
+        // `creationSucceeded` is still the pre-commit value.
+        allowDeparture()
+        navigate(`/admin/products/${saved.id}/edit`, { replace: true, state: { created: true } })
       }
     } catch (error) {
-      setServerError(adminErrorText(error))
-      notifications.error('notifications.admin.product_create_failed', { session })
+      if (isEdit && error instanceof ApiError && error.status === 409) {
+        // A stale version: keep every value, every File, the order and the deletion
+        // markers, and offer an explicit reload instead of retrying on its own (#4).
+        setConflict(true)
+        setServerError(adminErrorText(error))
+        notifications.error('notifications.admin.product_conflict', { session })
+      } else {
+        setServerError(adminErrorText(error))
+        notifications.error(
+          isEdit ? 'notifications.admin.product_save_failed' : 'notifications.admin.product_create_failed',
+          { session },
+        )
+      }
     } finally {
-      releaseGalleryLock()
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  /**
+   * Opens the destructive confirmation; nothing is replaced yet (#4).
+   *
+   * A 409 keeps the complete local draft, so the recovery has to be an explicit
+   * decision: replacing it discards every typed value and every attached File.
+   */
+  const requestReloadLatest = () => {
+    if (reloadRef.current || locked) return
+    setReloadError(null)
+    setReloadConfirmOpen(true)
+  }
+
+  /**
+   * Fetches the current server version and replaces the draft with **that**.
+   *
+   * `detail.data` is deliberately not used: after a 409 it is still the version the
+   * administrator opened, so reusing it would neither resolve the conflict nor show
+   * the other administrator's change. Only a successful, freshly returned
+   * `result.data` is applied, and its exact `updated_at` string becomes the next
+   * `expected_updated_at` (microseconds preserved — no `Date` round trip).
+   *
+   * On any failure the draft, the Files, the version and the conflict state are all
+   * kept, and the confirmation stays open for a later retry.
+   */
+  const confirmReloadLatest = async () => {
+    if (reloadRef.current) return
+    const session = currentSessionIdentity()
+    const requestId = ++reloadSequenceRef.current
+    reloadRef.current = true
+    setReloadPending(true)
+    setReloadError(null)
+    try {
+      const result = await detail.refetch({ throwOnError: false })
+      // A late answer after unmount, route change or a session change is dropped.
+      if (!mountedRef.current || requestId !== reloadSequenceRef.current) return
+      if (!isCurrentSession(session)) return
+      // `refetch` keeps the previous data on failure, so the error flag decides.
+      if (result.isError || result.data === undefined) {
+        setReloadError(adminErrorText(result.error) || t('admin.form.conflict_reload_failed'))
+        return
+      }
+      applyServerSnapshot(result.data)
+      setReloadConfirmOpen(false)
+      setReloadError(null)
+    } catch (error) {
+      if (mountedRef.current && requestId === reloadSequenceRef.current) {
+        setReloadError(adminErrorText(error) || t('admin.form.conflict_reload_failed'))
+      }
+    } finally {
+      reloadRef.current = false
+      // Always released: a stuck pending flag would leave the confirmation frozen
+      // and the recovery impossible to retry.
+      setReloadPending(false)
     }
   }
 
@@ -1172,7 +1066,11 @@ export function AdminProductFormPage() {
     )
   }
 
-  if (isEdit && detail.isError) {
+  // Only a request that failed **without any data** replaces the page. A failed
+  // background refetch (for example the explicit "load latest version" recovery,
+  // #4) keeps the loaded record, the form and the local draft on screen — the
+  // project's documented rule for page-level error states.
+  if (isEdit && detail.isError && detail.data === undefined) {
     const status = detail.error instanceof ApiError ? detail.error.status : 0
     return (
       <AdminLayout footer={false}>
@@ -1210,7 +1108,7 @@ export function AdminProductFormPage() {
     )
   }
 
-  const locked = createdProduct !== null || updateProduct.isPending || createProduct.isPending || uploading
+  const locked = saving || updateProductFull.isPending || createProductFull.isPending
   const categoryOptions = (options.data?.categories ?? []).map(({ category }) => ({
     value: String(category.id), label: category.name,
   }))
@@ -1224,13 +1122,12 @@ export function AdminProductFormPage() {
   const colors = filterOptions.data?.colors ?? []
   const colorOptions = colors.includes(form.color) || !form.color ? colors : [form.color, ...colors]
   const templateFields = definitions.data?.fields ?? []
-  const submitLabel = createdProduct
-    ? t('admin.form.go_to_edit')
-    : isEdit ? t('admin.form.submit_save') : t('admin.form.submit_create')
-  const submitPending = createProduct.isPending || updateProduct.isPending || uploading || definitions.isLoading
+  const submitLabel = isEdit ? t('admin.form.submit_save') : t('admin.form.submit_create')
+  const submitPending = saving || createProductFull.isPending || updateProductFull.isPending || definitions.isLoading
 
   return (
     <AdminLayout footer={false}>
+      {unsavedDialog}
       <section className={`${adminCard} px-5 py-6 sm:px-8 sm:py-8`}>
         <h1 className="text-2xl font-semibold tracking-tight text-text-primary sm:text-3xl">
           {isEdit ? t('admin.form.edit_title') : t('admin.form.create_title')}
@@ -1265,51 +1162,14 @@ export function AdminProductFormPage() {
             noValidate
             onSubmit={(event) => { event.preventDefault(); void handleSubmit() }}
           >
-            {createdProduct && uploadFailures > 0 && (
+            {conflict && (
               <div role="alert" className="rounded-lg border border-danger-border bg-danger-surface px-4 py-3 text-sm text-text-primary">
-                <p className="font-medium text-danger">
-                  {t('admin.form.created_images_failed', { count: uploadFailures })}
-                </p>
-                <p className="mt-1 text-text-secondary">{t('admin.form.created_images_failed_hint')}</p>
+                <p className="font-medium text-danger">{t('admin.form.conflict_title')}</p>
+                <p className="mt-1 text-text-secondary">{t('admin.form.conflict_hint')}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={retryUploads}
-                    className={adminSecondaryButton}
-                  >
-                    {t('admin.form.retry_upload')}
+                  <button type="button" disabled={locked} onClick={requestReloadLatest} className={adminSecondaryButton}>
+                    {t('admin.form.conflict_reload')}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/admin/products/${createdProduct.id}/edit`, { replace: true, state: { created: true } })}
-                    className={adminPrimaryButton}
-                  >
-                    {t('admin.form.go_to_edit')}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {uploadFailures === 0 && orderFailed && (
-              <div role="alert" className="rounded-lg border border-danger-border bg-danger-surface px-4 py-3 text-sm text-text-primary">
-                <p className="font-medium text-danger">
-                  {createdProduct ? t('admin.form.order_failed_title') : t('admin.form.order_failed_title_edit')}
-                </p>
-                <p className="mt-1 text-text-secondary">{t('admin.form.order_failed_hint')}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" disabled={uploading} onClick={retryOrder} className={adminSecondaryButton}>
-                    {t('admin.form.retry_order')}
-                  </button>
-                  {createdProduct && (
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/admin/products/${createdProduct.id}/edit`, { replace: true, state: { created: true } })}
-                      className={adminPrimaryButton}
-                    >
-                      {t('admin.form.go_to_edit')}
-                    </button>
-                  )}
                 </div>
               </div>
             )}
@@ -1418,13 +1278,11 @@ export function AdminProductFormPage() {
               <div className="mt-3">
                 <ProductGalleryEditor
                   items={items}
-                  disabled={locked || uploading || reorderImages.isPending || deleteImage.isPending}
+                  disabled={locked}
                   onAddFiles={handleAddFiles}
                   onRemove={removeItem}
                   onReorder={reorder}
-                  onRetry={createdProduct ? retryItem : isEdit ? retryItem : undefined}
                   error={galleryError}
-                  errorHint={orderFailed ? t('admin.form.order_failed_hint') : null}
                 />
               </div>
             </section>
@@ -1590,11 +1448,6 @@ export function AdminProductFormPage() {
                   ? t('admin.common.saving')
                   : submitLabel}
               </button>
-              {createdProduct && (
-                <p className="mt-2 text-center text-xs text-text-muted">
-                  {formatMoney(createdProduct.price)} · {t('admin.form.created')}
-                </p>
-              )}
             </div>
           </form>
           )}
@@ -1608,11 +1461,49 @@ export function AdminProductFormPage() {
         warning={t('admin.form.gallery_remove_warning')}
         note={t('admin.form.gallery_remove_note')}
         confirmLabel={t('admin.form.gallery_remove_confirm')}
-        pending={deleteImage.isPending}
-        error={deleteImage.isError ? adminErrorText(deleteImage.error) : null}
-        onCancel={() => { if (!deleteImage.isPending) { setRemoveTarget(null); deleteImage.reset() } }}
-        onConfirm={() => void confirmRemoveImage()}
+        pending={false}
+        error={null}
+        onCancel={() => setRemoveTarget(null)}
+        onConfirm={confirmRemoveImage}
       />
+
+      {/* #4: replacing the draft is destructive, so it is confirmed explicitly and
+          only the freshly fetched server version is applied. */}
+      <AdminDialog
+        open={reloadConfirmOpen}
+        onClose={() => { if (!reloadPending) { setReloadConfirmOpen(false); setReloadError(null) } }}
+        closeDisabled={reloadPending}
+        labelledBy={reloadTitleId}
+        widthClass="max-w-[520px]"
+      >
+        <h2 id={reloadTitleId} className="text-lg font-semibold text-text-primary">
+          {t('admin.form.conflict_confirm_title')}
+        </h2>
+        <p className="mt-2 text-sm text-text-secondary">{t('admin.form.conflict_confirm_desc')}</p>
+        {reloadError && (
+          <p role="alert" className="mt-3 rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-sm text-danger">
+            {reloadError}
+          </p>
+        )}
+        <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          <button
+            type="button"
+            disabled={reloadPending}
+            onClick={() => { setReloadConfirmOpen(false); setReloadError(null) }}
+            className={adminSecondaryButton}
+          >
+            {t('admin.form.conflict_confirm_stay')}
+          </button>
+          <button
+            type="button"
+            disabled={reloadPending}
+            onClick={() => void confirmReloadLatest()}
+            className={adminPrimaryButton}
+          >
+            {reloadPending ? t('admin.common.loading') : t('admin.form.conflict_confirm_load')}
+          </button>
+        </div>
+      </AdminDialog>
     </AdminLayout>
   )
 }

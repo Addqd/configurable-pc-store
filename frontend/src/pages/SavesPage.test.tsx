@@ -152,7 +152,8 @@ function LocationProbe() {
 const renderSaves = (productResponse: () => Response | Promise<Response>) => {
   const mock = vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url.endsWith('/compatibility')) return json({ build_id: 42, overall_status: 'compatible', items: [] })
-    if (url.includes('/api/v1/products/')) return productResponse()
+    // #14: the editor endpoint returns every component in one owner-scoped response.
+    if (/\/api\/v1\/builds\/42\/editor$/.test(url)) return productResponse()
     if (url.endsWith('/api/v1/builds') && (init.method ?? 'GET') === 'GET') return json([savedBuildWithItem])
     return json({ detail: 'Not found' }, 404)
   })
@@ -182,7 +183,7 @@ describe('saved build loading session ownership', () => {
 
   it('restores a loaded build and opens the configurator', async () => {
     signedInAs()
-    renderSaves(() => json(productDetailFixture))
+    renderSaves(() => json({ build_id: 42, items: [{ slot: 'cpu', product: productDetailFixture }] }))
 
     fireEvent.click(await screen.findByRole('button', { name: /Открыть/i }))
 
@@ -233,7 +234,7 @@ describe('saved build loading session ownership', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Открыть/i }))
     await act(async () => { await reloginSameAccount('7') })
-    await act(async () => { pendingProduct.resolve(json(productDetailFixture)) })
+    await act(async () => { pendingProduct.resolve(json({ build_id: 42, items: [{ slot: 'cpu', product: productDetailFixture }] })) })
 
     // A stale success must neither apply the outdated draft nor navigate.
     expect(screen.getByTestId('location').textContent).toBe('/builds')

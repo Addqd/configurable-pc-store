@@ -9,10 +9,15 @@
     "select_missing": "Select components: {{components}}.",
     "unknown_checks": "Missing data: {{count}} check(s)",
     "selected": "Selected",
+    "component_inactive": "Inactive",
     "saved_build_missing": "This saved build no longer exists. It may have been deleted.",
     "saved_build_forbidden": "You do not have access to this saved build. Sign in as its owner."
   },
   "common": {
+    "unsaved_title": "Close without saving?",
+    "unsaved_desc": "Your changes are not saved and will be lost.",
+    "unsaved_stay": "Continue editing",
+    "unsaved_discard": "Close without saving",
     "items_one": "{{count}} item",
     "items_other": "{{count}} items",
     "reviews_one": "{{count}} review",
@@ -54,7 +59,13 @@
     "saved_link": "your order history",
     "free_shipping_remaining": "{{price}} until free shipping",
     "free_shipping_desc": "On orders of 50,000 RUB or more",
-    "items_count": "{{count}} items"
+    "items_count": "{{count}} items",
+    "inactive": "Inactive",
+    "unavailable_insufficient_stock": "Not enough in stock",
+    "unavailable_missing": "Product unavailable",
+    "unavailable_invalid_build": "Build unavailable",
+    "checkout_blocked_unavailable": "Remove or replace the unavailable items to place the order",
+    "price_changed": "The price or the contents of the cart changed. Check the updated values and confirm the order again"
   },
   "orders": {
     "date_items": "on {{date}} · {{items}}",
@@ -68,6 +79,9 @@
     "days_ago_one": "{{count}} day ago",
     "days_ago_other": "{{count}} days ago",
     "delete_named": "Delete build {{name}}",
+    "open_confirm_title": "Open another build?",
+    "open_confirm_desc": "The current unsaved configurator draft will be replaced.",
+    "open_confirm_btn": "Open build",
     "days_ago_few": "{{count}} days ago",
     "days_ago_many": "{{count}} days ago"
   },
@@ -97,7 +111,12 @@
     "stars_count_one": "Give {{count}} star",
     "stars_count_other": "Give {{count}} stars",
     "stars_count_few": "Give {{count}} stars",
-    "stars_count_many": "Give {{count}} stars"
+    "stars_count_many": "Give {{count}} stars",
+    "delete_title": "Delete this review?",
+    "delete_desc": "Your review of the product will be removed and its rating recalculated.",
+    "delete_warning": "This action cannot be undone. The review cannot be restored.",
+    "delete_confirm": "Delete review",
+    "delete_failed": "The review could not be deleted. Please try again."
   },
   "account": {
     "name_min": "Name must contain at least 2 characters",

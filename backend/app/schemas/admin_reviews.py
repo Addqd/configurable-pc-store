@@ -102,6 +102,11 @@ class AdminReviewUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # The version of `AdminReviewOut.updated_at` the editor was opened with (#6).
+    # Required, so a client that omits it gets 422 instead of silently overwriting
+    # a change another administrator made.
+    expected_updated_at: datetime
+
     author_name: str | None = Field(default=None, min_length=1, max_length=120)
     rating: int | None = Field(default=None, ge=1, le=5)
     body: str | None = Field(default=None, min_length=1, max_length=5000)
@@ -131,6 +136,14 @@ class AdminReviewUpdate(BaseModel):
     @classmethod
     def normalize_displayed_at(cls, value: datetime | None) -> datetime | None:
         return _as_utc(value)
+
+    @field_validator("expected_updated_at")
+    @classmethod
+    def normalize_expected_updated_at(cls, value: datetime) -> datetime:
+        normalized = _as_utc(value)
+        if normalized is None:  # pragma: no cover - the field is required
+            raise ValueError("expected_updated_at is required")
+        return normalized
 
     @model_validator(mode="before")
     @classmethod

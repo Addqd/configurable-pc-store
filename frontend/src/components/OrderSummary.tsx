@@ -8,11 +8,17 @@ interface OrderSummaryProps {
   totalItems: number
   totalPrice: number
   pending?: boolean
+  /**
+   * Why checkout is blocked although items are present (#15). When set, the button
+   * stays disabled and the reason is shown: a greyed-out label alone would not tell
+   * the customer what to fix.
+   */
+  disabledReason?: string | null
 }
 
 const FREE_SHIPPING_THRESHOLD = 50000
 
-export function OrderSummary({ onCheckout, showCheckoutButton = true, totalItems, totalPrice, pending }: OrderSummaryProps) {
+export function OrderSummary({ onCheckout, showCheckoutButton = true, totalItems, totalPrice, pending, disabledReason }: OrderSummaryProps) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
   const isFreeShipping = totalPrice >= FREE_SHIPPING_THRESHOLD
@@ -47,15 +53,20 @@ export function OrderSummary({ onCheckout, showCheckoutButton = true, totalItems
       </div>
 
       {showCheckoutButton && (
-        <button
-          type="button"
-          onClick={onCheckout}
-          disabled={!onCheckout || totalItems === 0 || pending}
-          className="flex w-full items-center justify-center gap-3 rounded-xl bg-primary px-4 py-3.5 text-base font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-default disabled:opacity-50 dark:text-[#08090C]"
-        >
-          {t('cart.checkout')}
-          <FiArrowRight className="h-5 w-5" />
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={onCheckout}
+            disabled={!onCheckout || totalItems === 0 || pending || !!disabledReason}
+            className="flex w-full items-center justify-center gap-3 rounded-xl bg-primary px-4 py-3.5 text-base font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-default disabled:opacity-50 dark:text-[#08090C]"
+          >
+            {t('cart.checkout')}
+            <FiArrowRight className="h-5 w-5" />
+          </button>
+          {disabledReason && (
+            <p role="alert" className="mt-3 text-sm text-red-500">{disabledReason}</p>
+          )}
+        </>
       )}
 
       <div className="mt-4 flex items-center gap-3 rounded-xl border border-border bg-surface-2 p-4">

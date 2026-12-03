@@ -1,6 +1,6 @@
 """Authentication data operations with one-use, revocable refresh sessions."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -14,6 +14,23 @@ from app.services.errors import ForbiddenError
 
 class AccountBlockedError(Exception):
     """Credentials are valid but the account is blocked by an administrator."""
+
+
+def touch_user(db: Session, user: User) -> None:
+    """Advance `User.updated_at` after a real account change (#13).
+
+    `updated_at` is the account version shown to the user and to administrators,
+    so it must strictly increase on every persisted profile, credential or
+    administrative change — and must never move for a login, a token refresh, a
+    `GET /auth/me`, or a PATCH that changes nothing.
+    """
+    previous = user.updated_at
+    now = datetime.now(UTC)
+    if previous is None:
+        user.updated_at = now
+    else:
+        user.updated_at = max(now, previous.astimezone(UTC) + timedelta(microseconds=1))
+    db.flush()
 
 
 def register_user(
@@ -167,7 +184,8 @@ def change_password(
         .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
         .values(revoked_at=datetime.now(UTC))
     )
-    db.flush()
+    # A confirmed credential change is a real account change (#13).
+    touch_user(db, user)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_AUTH,

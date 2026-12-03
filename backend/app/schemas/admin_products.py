@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -536,3 +536,88 @@ class AdminImageOrderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     image_ids: list[int] = Field(min_length=1, max_length=MAX_IMAGE_COUNT)
+
+
+# ── Unified product save (#2) ───────────────────────────────────────
+
+
+class DesiredGalleryItem(BaseModel):
+    """One target position of the unified gallery save.
+
+    `kind='existing'` keeps a stored photo by id, `kind='new'` references one of the
+    repeated `files` parts by its zero-based `upload_index`. The position in the
+    parent `gallery` list **is** the target order, so no separate reorder call is
+    needed. These are request DTOs, not ORM rows.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["existing", "new"]
+    image_id: int | None = Field(default=None, gt=0)
+    upload_index: int | None = Field(default=None, ge=0)
+    alt_text: str | None = Field(default=None, max_length=255)
+
+    @model_validator(mode="after")
+    def _exactly_one_reference(self) -> DesiredGalleryItem:
+        if self.kind == "existing":
+            if self.image_id is None:
+                raise ValueError("An 'existing' gallery item requires image_id")
+            if self.upload_index is not None:
+                raise ValueError(
+                    "An 'existing' gallery item must not carry upload_index"
+                )
+        else:
+            if self.upload_index is None:
+                raise ValueError("A 'new' gallery item requires upload_index")
+            if self.image_id is not None:
+                raise ValueError("A 'new' gallery item must not carry image_id")
+        return self
+
+    def require_image_id(self) -> int:
+        """The stored image id; the validator above already guarantees it."""
+        if self.image_id is None:  # pragma: no cover - rejected by validation
+            raise ValueError("An 'existing' gallery item requires image_id")
+        return self.image_id
+
+    def require_upload_index(self) -> int:
+        """The file index; the validator above already guarantees it."""
+        if self.upload_index is None:  # pragma: no cover - rejected by validation
+            raise ValueError("A 'new' gallery item requires upload_index")
+        return self.upload_index
+
+
+class FullProductCreateMetadata(BaseModel):
+    """The JSON `metadata` part of `POST /admin/products/full`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    product: AdminProductCreate
+    gallery: list[DesiredGalleryItem] = Field(
+        default_factory=list, max_length=MAX_IMAGE_COUNT
+    )
+
+    @model_validator(mode="after")
+    def _create_only_new(self) -> FullProductCreateMetadata:
+        if any(item.kind != "new" for item in self.gallery):
+            raise ValueError("A new product gallery may only reference uploaded files")
+        return self
+
+
+class FullProductUpdateMetadata(BaseModel):
+    """The JSON `metadata` part of `PUT /admin/products/{id}/full`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # The version the editor was opened with; compared under the product row lock.
+    expected_updated_at: datetime
+    product: AdminProductUpdate
+    gallery: list[DesiredGalleryItem] = Field(
+        default_factory=list, max_length=MAX_IMAGE_COUNT
+    )
+
+    @field_validator("expected_updated_at")
+    @classmethod
+    def _normalize_expected(cls, value: datetime) -> datetime:
+        return (
+            value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+        )

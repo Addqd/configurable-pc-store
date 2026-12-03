@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { ProductReviewsPanel } from './ProductReviewsPanel'
 import { render } from '../../test-utils'
@@ -150,10 +150,13 @@ describe('product review administration', () => {
     expect(await screen.findByText('Ответ магазина сохранён')).toBeTruthy()
     const patch = callsTo(fetchMock, '/api/v1/admin/reviews/1').find(([, init]) => init.method === 'PATCH')
     const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
-    // `displayed_at` is omitted so the stored seconds survive an unrelated edit.
-    expect(Object.keys(body).sort()).toEqual(['is_published', 'store_reply'])
+    // #6: only the field that actually changed travels, plus the precondition.
+    // `displayed_at` is omitted so the stored seconds survive an unrelated edit, and
+    // `is_published` is omitted because it was not touched: re-sending it would
+    // overwrite a concurrent publication change by another administrator.
+    expect(Object.keys(body).sort()).toEqual(['expected_updated_at', 'store_reply'])
     expect(body.store_reply).toBe('Новый ответ')
-    expect(body.is_published).toBe(true)
+    expect(body.expected_updated_at).toBe(reviewFixture.updated_at)
   })
 
   it('sends the Moscow instant when only the time control was changed', async () => {
@@ -206,9 +209,12 @@ describe('product review administration', () => {
     await waitFor(() => expect(callsTo(fetchMock, '/api/v1/admin/reviews/5').some(([, init]) => init.method === 'PATCH')).toBe(true))
     const patch = callsTo(fetchMock, '/api/v1/admin/reviews/5').find(([, init]) => init.method === 'PATCH')
     const body = requestBody(patch?.[1] ?? {}) as Record<string, unknown>
-    expect(Object.keys(body).sort()).toEqual(['author_name', 'body', 'is_published', 'rating', 'store_reply'])
+    // `author_name` is unchanged here, so it is not re-sent (#6).
+    expect(Object.keys(body).sort()).toEqual(['body', 'expected_updated_at', 'is_published', 'rating'])
     expect(body.rating).toBe(3)
     expect(body.is_published).toBe(false)
+    // The unchanged shop reply is not re-sent (#6).
+    expect(body.store_reply).toBeUndefined()
   })
 
   it('does not rewrite a stored timestamp that carries seconds', async () => {
@@ -273,5 +279,68 @@ describe('product review administration', () => {
     await waitFor(() => {
       expect(callsTo(fetchMock, '/api/v1/admin/reviews/1').some(([, init]) => init.method === 'DELETE')).toBe(true)
     })
+  })
+})
+
+describe('#10 review editor protects its moderation draft', () => {
+  it('closes an unchanged editor without asking', async () => {
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    await screen.findByRole('dialog')
+
+    fireEvent.click(within(editorDialog()).getByRole('button', { name: 'Отмена' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText('Покинуть страницу?')).toBeNull()
+  })
+
+  it('asks before discarding a changed reply and keeps it on «continue editing»', async () => {
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    const editor = await screen.findByRole('dialog')
+    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Черновик ответа' } })
+
+    fireEvent.click(within(editorDialog()).getByRole('button', { name: 'Отмена' }))
+
+    // The discard confirmation is a nested dialog above the editor, which stays mounted.
+    expect(await screen.findByText('Покинуть страницу?')).toBeTruthy()
+    expect(screen.getAllByRole('dialog')).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Остаться' }))
+
+    await waitFor(() => expect(screen.queryByText('Покинуть страницу?')).toBeNull())
+    // The draft survives: read the field directly, since two dialogs shared the role.
+    expect((screen.getByLabelText('Ответ магазина') as HTMLTextAreaElement).value).toBe('Черновик ответа')
+  })
+
+  it('closes once when the discard is confirmed', async () => {
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    const editor = await screen.findByRole('dialog')
+    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Черновик ответа' } })
+
+    fireEvent.click(within(editorDialog()).getByRole('button', { name: 'Отмена' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Закрыть без сохранения' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('does not stack the discard confirmation on the delete confirmation', async () => {
+    setup()
+    await screen.findByText('Клиент 1')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Изменить' })[0])
+    const editor = await screen.findByRole('dialog')
+    fireEvent.change(within(editor).getByLabelText('Ответ магазина'), { target: { value: 'Черновик ответа' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Удалить отзыв' }))
+    await screen.findByText('Удалить отзыв?')
+
+    // While the deletion confirmation owns the screen, a close attempt must not
+    // open a second overlay.
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByText('Покинуть страницу?')).toBeNull())
   })
 })

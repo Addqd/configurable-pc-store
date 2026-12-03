@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import shutil
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -120,17 +120,35 @@ def test_admin_review_defaults_are_minimal():
 
 def test_admin_review_update_rejects_explicit_nulls():
     """Required review columns reject null instead of reaching PostgreSQL."""
+    version = datetime(2026, 12, 1, 10, 20, 30, tzinfo=UTC)
     for field in ("author_name", "rating", "body", "displayed_at"):
         with pytest.raises(ValidationError):
-            AdminReviewUpdate(**{field: None})
+            AdminReviewUpdate(**{field: None}, expected_updated_at=version)
     # Omitted fields mean "unchanged"; only the shop reply is nullable.
-    assert AdminReviewUpdate().model_fields_set == set()
-    assert AdminReviewUpdate(store_reply=None).store_reply is None
-    assert AdminReviewUpdate(rating=4).rating == 4
+    assert AdminReviewUpdate(expected_updated_at=version).model_fields_set == {
+        "expected_updated_at"
+    }
+    assert (
+        AdminReviewUpdate(store_reply=None, expected_updated_at=version).store_reply
+        is None
+    )
+    assert AdminReviewUpdate(rating=4, expected_updated_at=version).rating == 4
     with pytest.raises(ValidationError):
-        AdminReviewUpdate(rating=6)
+        AdminReviewUpdate(rating=6, expected_updated_at=version)
     with pytest.raises(ValidationError):
-        AdminReviewUpdate(author_name="   ")
+        AdminReviewUpdate(author_name="   ", expected_updated_at=version)
+
+
+def test_admin_review_update_requires_the_optimistic_version():
+    """#6: without the version the API answers 422 instead of overwriting."""
+    with pytest.raises(ValidationError):
+        AdminReviewUpdate(rating=5)
+    # The version is a precondition carried by the request, not a `Review` field.
+    parsed = AdminReviewUpdate(
+        rating=5, expected_updated_at=datetime(2026, 1, 1, tzinfo=UTC)
+    )
+    assert parsed.expected_updated_at == datetime(2026, 1, 1, tzinfo=UTC)
+    assert parsed.model_fields_set == {"rating", "expected_updated_at"}
 
 
 def test_product_payload_validation():

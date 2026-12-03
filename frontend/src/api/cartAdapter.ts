@@ -54,6 +54,11 @@ export function cartItems(cart: CartOut): CartItem[] {
       image: typeof product?.cover_image_url === 'string' ? product.cover_image_url : placeholder,
       category: typeof product?.category === 'string' ? product.category : '',
       specs: Array.isArray(product?.specs) ? product.specs.filter((spec): spec is string => typeof spec === 'string') : [],
+      // Availability and live stock come from the server (#15, #22): the UI never
+      // infers them from a zero price and never invents a stock number.
+      isAvailable: item.is_available !== false,
+      ...(item.unavailable_reason ? { unavailableReason: item.unavailable_reason } : {}),
+      ...(typeof product?.stock_quantity === 'number' ? { stockQuantity: product.stock_quantity } : {}),
       ...(characteristics ? { characteristics } : {}),
     }
   })

@@ -460,18 +460,31 @@ describe('own review writes', () => {
     activeAccountId: '42',
   })
 
-  /** Answers the own-review read and the review write endpoints. */
-  const stubOwnReview = (options: { own: Record<string, unknown> | null }) => {
+  /**
+   * Answers the own-review read and the review write endpoints.
+   *
+   * `ownAfterWrite` lets a test prove the refetch actually happened: the first GET
+   * answers `own`, every later GET answers `ownAfterWrite`. Without that, a stale
+   * manual key would look identical to a refreshed one.
+   */
+  const stubOwnReview = (options: { own: Record<string, unknown> | null; ownAfterWrite?: Record<string, unknown> | null }) => {
     const catalogFetch = vi.mocked(fetch)
     const url = new URL(`http://localhost/api/v1/products/${PRODUCT_ID}/reviews/my`).pathname
     const reviewUrl = new URL(`http://localhost/api/v1/products/${PRODUCT_ID}/reviews`).pathname
     const favoriteUrl = new URL(`http://localhost/api/v1/favorites/${PRODUCT_ID}/is-favorited`).pathname
+    let written = false
+    const ownReads: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit) => {
       const path = new URL(String(input), 'http://localhost').pathname
       const method = init?.method ?? 'GET'
-      if (path === url) return new Response(JSON.stringify(options.own), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (path === url) {
+        ownReads.push(method)
+        const own = written && options.ownAfterWrite !== undefined ? options.ownAfterWrite : options.own
+        return new Response(JSON.stringify(own), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
       if (path === favoriteUrl) return new Response(JSON.stringify({ is_favorited: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (path === reviewUrl && (method === 'POST' || method === 'PATCH')) {
+        written = true
         return new Response(JSON.stringify({
           id: 900, product_id: PRODUCT_ID, user_id: 42, source: 'user', author_name: null,
           reviewer_name: 'me', rating: 5, body: 'Отзыв', is_published: false,
@@ -480,6 +493,7 @@ describe('own review writes', () => {
       }
       return catalogFetch(input, init)
     }))
+    return { ownReads }
   }
 
   const submitOwnReview = async () => {
@@ -524,5 +538,55 @@ describe('own review writes', () => {
 
     await waitFor(() => expect(notificationKeys()).toContain('notifications.review.updated'))
     expect(notificationKeys()).not.toContain('notifications.review.created')
+  })
+
+  it('#20 refetches the manual own-review query and switches the form to edit mode', async () => {
+    signIn()
+    // The own review does not exist before the write and does exist afterwards: the
+    // only way the UI can switch controls is a real refetch of ['my-review', id].
+    const { ownReads } = stubOwnReview({
+      own: null,
+      ownAfterWrite: {
+        id: 900, product_id: PRODUCT_ID, user_id: 42, source: 'user', author_name: null,
+        reviewer_name: 'me', rating: 5, body: 'Отзыв', is_published: false,
+        store_reply: null, displayed_at: '2026-11-01T10:00:00Z', created_at: '2026-11-01T10:00:00Z',
+      },
+    })
+    setup()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Оставить отзыв' })).toBeTruthy())
+    expect(ownReads).toHaveLength(1)
+
+    await submitOwnReview()
+
+    // The manual key was invalidated, so the page re-read the own review…
+    await waitFor(() => expect(ownReads.length).toBeGreaterThan(1))
+    // …and the create control turned into the edit control.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Изменить отзыв' })).toBeTruthy())
+    expect(screen.queryByRole('button', { name: 'Оставить отзыв' })).toBeNull()
+  })
+
+  it('#20 does not invalidate a review query after a failed submission', async () => {
+    signIn()
+    const { ownReads } = stubOwnReview({ own: null })
+    const catalogFetch = vi.mocked(fetch)
+    // Reject the write itself, keeping the own-review read intact.
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      const method = init?.method ?? 'GET'
+      if (path.endsWith('/reviews') && method === 'POST') {
+        return new Response(JSON.stringify({ detail: 'boom' }), { status: 500, headers: { 'Content-Type': 'application/json' } })
+      }
+      return catalogFetch(input, init)
+    }))
+    setup()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Оставить отзыв' })).toBeTruthy())
+    const readsBefore = ownReads.length
+
+    await submitOwnReview()
+
+    await waitFor(() => expect(notificationKeys()).toContain('notifications.review.create_failed'))
+    // A failure must not pretend the own review changed.
+    expect(ownReads.length).toBe(readsBefore)
+    expect(screen.getByRole('button', { name: 'Оставить отзыв' })).toBeTruthy()
   })
 })

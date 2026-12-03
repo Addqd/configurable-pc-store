@@ -201,33 +201,47 @@ def update_profile(
     db: Session = Depends(get_db_session, scope="function"),
 ) -> UserOut:
     fields = body.model_fields_set
+    # `updated_at` moves only for a value that really differs (#13): a repeated
+    # PATCH with the same data is not an account change.
+    changed = False
     if "display_name" in fields:
         if not body.display_name or not body.display_name.strip():
             raise HTTPException(status_code=422, detail="Display name cannot be empty")
-        current_user.display_name = body.display_name.strip()
-    if "avatar_url" in fields:
+        cleaned = body.display_name.strip()
+        if cleaned != current_user.display_name:
+            current_user.display_name = cleaned
+            changed = True
+    if "avatar_url" in fields and body.avatar_url != current_user.avatar_url:
         current_user.avatar_url = body.avatar_url
+        changed = True
     if "email" in fields and body.email:
         mail = body.email.strip().lower()
-        if db.scalar(
-            select(User.id).where(
-                func.lower(User.email) == mail, User.id != current_user.id
-            )
-        ):
-            raise HTTPException(status_code=409, detail="Email already in use")
-        current_user.email = mail
+        if mail != current_user.email:
+            if db.scalar(
+                select(User.id).where(
+                    func.lower(User.email) == mail, User.id != current_user.id
+                )
+            ):
+                raise HTTPException(status_code=409, detail="Email already in use")
+            current_user.email = mail
+            changed = True
     if "username" in fields and body.username:
         username = body.username.strip()
-        if db.scalar(
-            select(User.id).where(
-                func.lower(User.username) == username.lower(),
-                User.id != current_user.id,
-            )
-        ):
-            raise HTTPException(status_code=409, detail="Username already in use")
-        current_user.username = username
+        if username != current_user.username:
+            if db.scalar(
+                select(User.id).where(
+                    func.lower(User.username) == username.lower(),
+                    User.id != current_user.id,
+                )
+            ):
+                raise HTTPException(status_code=409, detail="Username already in use")
+            current_user.username = username
+            changed = True
     try:
-        db.flush()
+        if changed:
+            auth_svc.touch_user(db, current_user)
+        else:
+            db.flush()
     except IntegrityError:
         raise HTTPException(
             status_code=409, detail="Email or username already in use"

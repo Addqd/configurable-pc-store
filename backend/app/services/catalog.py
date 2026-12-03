@@ -460,6 +460,54 @@ def get_product_by_slug(db: Session, slug: str) -> ProductDetailOut | None:
 SIMILAR_LIMIT = 10
 
 
+def get_products_for_build_editor(
+    db: Session, product_ids: Sequence[int]
+) -> dict[int, ProductDetailOut]:
+    """Full details of a saved build's components, including inactive ones (#14).
+
+    The public catalog filters `Product.is_active`, which is exactly why a saved
+    build containing a deactivated component could not be reopened. This helper is
+    reachable only from the owner-scoped `GET /builds/{id}/editor` endpoint, so an
+    inactive product is disclosed to the account that owns the build and to nobody
+    else; `/products`, `/products/{slug}` and search keep their active-only rule.
+
+    Serialization is the catalog's own `_detail`, so nothing is re-implemented on
+    the client and no extra ORM model is introduced.
+    """
+    wanted = sorted({product_id for product_id in product_ids})
+    if not wanted:
+        return {}
+    products = db.scalars(
+        select(Product)
+        .where(Product.id.in_(wanted))
+        .options(
+            joinedload(Product.product_type).joinedload(ProductType.category),
+            joinedload(Product.manufacturer),
+            selectinload(Product.images),
+        )
+    ).all()
+    if not products:
+        return {}
+    ratings = _ratings(db, [product.id for product in products])
+    # Definitions are category-scoped, so one lookup serves every product of the
+    # same category instead of one query per component.
+    definitions: dict[int, Sequence[spec_service.CharacteristicDefinition]] = {}
+    details: dict[int, ProductDetailOut] = {}
+    for product in products:
+        category_id = product.product_type.category.id
+        if category_id not in definitions:
+            definitions[category_id] = spec_service.definitions_for_category(
+                db, category_id
+            )
+        details[product.id] = _detail(
+            product,
+            ratings.get(product.id, (0.0, 0)),
+            definitions[category_id],
+            spec_service.values_for_product(db, product.id),
+        )
+    return details
+
+
 def get_similar_products(
     db: Session, product_id: int, limit: int = SIMILAR_LIMIT
 ) -> list[ProductSummaryOut] | None:

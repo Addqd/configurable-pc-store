@@ -1,7 +1,8 @@
 import { render } from '../test-utils'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, RouterProvider } from 'react-router'
+import { useState, type ReactNode } from 'react'
 import { AccountPage } from './AccountPage'
 import { i18n } from '../i18n'
 import { useAccountStore } from '../stores/accountStore'
@@ -12,6 +13,15 @@ import { notifications } from '../lib/notifications'
 vi.mock('../components/Header', () => ({ Header: () => <div data-testid="header" /> }))
 vi.mock('../components/Footer', () => ({ Footer: () => <div data-testid="footer" /> }))
 
+/**
+ * A **data** router: the account page guards unsaved profile/password drafts with
+ * `useBlocker`, which throws outside a data router (spec §28.9).
+ */
+function DataRouterHost({ children }: { children: ReactNode }) {
+  const [router] = useState(() => createMemoryRouter([{ path: '*', element: <>{children}</> }]))
+  return <RouterProvider router={router} />
+}
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); notifications.reset(); document.cookie = 'csrf_token=; Max-Age=0; path=/' })
 beforeEach(() => {
   useAccountStore.setState({ accounts: {}, activeAccountId: null })
@@ -19,10 +29,50 @@ beforeEach(() => {
 })
 
 describe('account page session isolation', () => {
+  it('#10 guards internal navigation while the profile draft differs', async () => {
+    const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
+    act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
+
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Несохранённое имя' } })
+    fireEvent.click(screen.getByRole('link', { name: /Покупок/ }))
+
+    // The page guard asks before dropping the draft.
+    expect(await screen.findByText('Покинуть страницу?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Остаться' }))
+    await waitFor(() => expect(screen.queryByText('Покинуть страницу?')).toBeNull())
+    // «Stay» keeps exactly what was typed.
+    expect((screen.getByLabelText('Имя') as HTMLInputElement).value).toBe('Несохранённое имя')
+  })
+
+  it('#10 stops warning once the profile draft is reverted', async () => {
+    const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
+    act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
+
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Несохранённое имя' } })
+    fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'First User' } })
+    fireEvent.click(screen.getByRole('link', { name: /Покупок/ }))
+
+    // Nothing was lost, so no confirmation appears.
+    expect(screen.queryByText('Покинуть страницу?')).toBeNull()
+  })
+
+  it('#10 treats filled password inputs as unsaved work', async () => {
+    const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
+    act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
+
+    fireEvent.change(screen.getByLabelText('Текущий пароль'), { target: { value: 'secret-value' } })
+    fireEvent.click(screen.getByRole('link', { name: /Покупок/ }))
+
+    expect(await screen.findByText('Покинуть страницу?')).toBeTruthy()
+  })
+
   it('updates the profile form when the server account changes', () => {
     const account = { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 }
     act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
     fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Unsaved' } })
     act(() => useAccountStore.setState({ accounts: { '1': { account: { ...account, displayName: 'Updated User' } } } }))
     expect((screen.getByLabelText('Имя') as HTMLInputElement).value).toBe('Updated User')
@@ -30,7 +80,7 @@ describe('account page session isolation', () => {
 
   it('discards unsaved personal data, passwords and delete confirmation on account switch', async () => {
     act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account: { id: '1', email: 'first@example.test', username: 'first', displayName: 'First User', avatar: '', createdAt: 0 } } } }))
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
 
     fireEvent.change(screen.getByLabelText('Имя'), { target: { value: 'Unsaved secret name' } })
     fireEvent.change(screen.getByLabelText('Текущий пароль'), { target: { value: 'old-secret' } })
@@ -55,7 +105,7 @@ describe('account password field accessibility', () => {
   afterEach(async () => { await act(async () => { await i18n.changeLanguage('ru') }) })
 
   it('labels the visibility toggle in Russian', () => {
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
 
     fireEvent.click(screen.getByRole('button', { name: 'Показать: Текущий пароль' }))
     expect(screen.getByRole('button', { name: 'Скрыть: Текущий пароль' })).toBeTruthy()
@@ -63,7 +113,7 @@ describe('account password field accessibility', () => {
 
   it('labels the visibility toggle in English', async () => {
     await act(async () => { await i18n.changeLanguage('en') })
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
 
     fireEvent.click(screen.getByRole('button', { name: 'Show: Current password' }))
     expect(screen.getByRole('button', { name: 'Hide: Current password' })).toBeTruthy()
@@ -88,7 +138,7 @@ describe('account page statistics cards', () => {
     })
     vi.stubGlobal('fetch', mock)
     act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
     return mock
   }
 
@@ -156,7 +206,7 @@ describe('account page notifications', () => {
     })
     vi.stubGlobal('fetch', mock)
     act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
     return mock
   }
 
@@ -255,7 +305,7 @@ describe('account avatar session ownership', () => {
 
   const renderAccount = () => {
     act(() => useAccountStore.setState({ activeAccountId: account.id, accounts: { [account.id]: { account } } }))
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
   }
 
   afterEach(() => { vi.restoreAllMocks() })
@@ -303,7 +353,7 @@ describe('account page session restore', () => {
     const mock = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify({ detail: 'Not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
     vi.stubGlobal('fetch', mock)
 
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
 
     expect(await screen.findByLabelText('Имя')).toBeTruthy()
     expect(mock.mock.calls.some(([url]) => String(url).includes('/auth/refresh'))).toBe(false)
@@ -323,7 +373,7 @@ describe('account page session restore', () => {
     })
     vi.stubGlobal('fetch', mock)
 
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Не удалось загрузить')
@@ -363,7 +413,7 @@ describe('account errors follow the interface language', () => {
       return json({ detail: 'not found' }, 404)
     }))
     act(() => useAccountStore.setState({ activeAccountId: '1', accounts: { '1': { account } } }))
-    render(<MemoryRouter><AccountPage /></MemoryRouter>)
+    render(<DataRouterHost><AccountPage /></DataRouterHost>)
     return () => patches
   }
 

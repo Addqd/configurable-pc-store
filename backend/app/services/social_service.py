@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -20,6 +20,26 @@ from app.models import (
 from app.schemas.catalog import FilterOptionsOut, PaginatedProductsOut
 from app.services import catalog as catalog_service
 from app.services import event_service
+
+
+def touch_review(db: Session, review: Review) -> None:
+    """Advance `Review.updated_at` monotonically on a real change (#6).
+
+    Shared by the customer's own edit and by administrative moderation: both sides
+    use `Review.updated_at` as the optimistic version, so each of them must be able
+    to detect a change made by the other. Without this, a customer edit inside the
+    same clock tick left the version unchanged and a concurrent administrator's
+    stale precondition matched when it should have conflicted.
+    """
+    previous = review.updated_at
+    now = datetime.now(UTC)
+    if previous is None:
+        review.updated_at = now
+    else:
+        review.updated_at = max(
+            now, previous.astimezone(UTC) + timedelta(microseconds=1)
+        )
+    db.flush()
 
 
 def get_favorites(db: Session, user: User) -> list[Favorite]:
@@ -285,8 +305,9 @@ def update_review(
             review.body = cleaned
             changed = True
     if changed:
-        review.updated_at = datetime.now(UTC)
-    db.flush()
+        touch_review(db, review)
+    else:
+        db.flush()
     if changed:
         event_service.record_event(
             db,

@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 import { useUIStore } from '../stores/uiStore'
 import { useListProductsApiV1ProductsGet, useSearchSuggestionsApiV1ProductsSearchSuggestionsGet } from '../api/generated/client'
 import { useDebouncedValue } from '../utils/useDebouncedValue'
@@ -30,19 +31,22 @@ export function SearchDropdown() {
     <div className="w-full bg-surface rounded-xl border border-border shadow-[0_8px_30px_var(--color-shadow-md)] py-4" onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>
       <div className="px-4 mb-2 flex items-center justify-between">
         <span className="text-sm font-medium text-text-primary">{t('header.search_results')}</span>
-        <a href={`/catalog?q=${encodeURIComponent(searchQuery)}`} className="text-sm text-primary hover:underline" onClick={closeSearch}>
+        {/* #21: an internal destination travels through the router, so the app is
+            not reloaded and the builder draft survives the jump. */}
+        <Link to={`/catalog?q=${encodeURIComponent(searchQuery)}`} className="text-sm text-primary hover:underline" onClick={closeSearch}>
           {total === null ? t('header.show_all_no_count') : t('header.show_all', { count: total })} <HiMiniChevronRight className="w-3.5 h-3.5 inline" />
-        </a>
+        </Link>
       </div>
       <div className="px-2 space-y-1">
         {results.slice(0, 5).map((product) => (
-          <a key={product.id} href={`/products/${product.slug}`} className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-3 transition-colors" onClick={closeSearch}>
+          // #21: SPA navigation, same classes and the same `closeSearch` handler.
+          <Link key={product.id} to={`/products/${product.slug}`} className="flex items-center gap-3 p-2 rounded-lg hover:bg-surface-3 transition-colors" onClick={closeSearch}>
             <img src={product.cover_image_url} alt={product.name} className="w-12 h-12 rounded-lg object-cover bg-surface-3" />
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-text-primary truncate">{product.name}</p>
             </div>
             <span className="text-sm font-semibold text-text-primary shrink-0">{formatPrice(Number(product.price))}</span>
-          </a>
+          </Link>
         ))}
         {isSettling || suggestions.isLoading ? <SearchResultsSkeleton /> : suggestions.isError ? <div role="alert" className="px-4 py-6 text-center text-text-muted text-sm">{t('common.load_error')}</div> : results.length === 0 && <div className="px-4 py-6 text-center text-text-muted text-sm">{t('header.search_empty')}</div>}
       </div>

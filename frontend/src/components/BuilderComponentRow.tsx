@@ -41,6 +41,13 @@ export function BuilderComponentRow({ category, conflicts = [] }: BuilderCompone
                 className="h-14 w-16 shrink-0 rounded-md bg-surface object-contain" />
               <div className="min-w-0 flex-1">
                 <p className="break-words text-sm font-semibold text-text-primary">{product.name}</p>
+                {/* #14: a deactivated component stays visible and replaceable, but is
+                    never presented as purchasable. */}
+                {product.isActive === false && (
+                  <span className="mt-1 inline-flex items-center rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                    {t('builder.component_inactive')}
+                  </span>
+                )}
                 <p className="mt-0.5 line-clamp-2 text-xs text-text-muted">{lines.join(', ')}</p>
               </div>
             </div>

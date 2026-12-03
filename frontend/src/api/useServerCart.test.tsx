@@ -23,10 +23,20 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 
 const date = '2026-01-01T00:00:00Z'
+/**
+ * A complete `CartProductInfo` fixture.
+ *
+ * The response DTO is typed (#15), so a cart line's product must carry every
+ * required field — a partial object is rejected by the generated Zod schema.
+ */
+const cartProduct = (id: number, name: string) => ({
+  id, name, slug: `p-${id}`, category: 'Видеокарты', specs: [], short_characteristics: [],
+  price: '5990.00', cover_image_url: '/p.jpg', is_active: true, stock_quantity: 10,
+})
 const cartBody = {
   id: 1,
   items: [{
-    id: 11, kind: 'product', product_id: 4, product: { id: 4, name: 'Server item' },
+    id: 11, kind: 'product', product_id: 4, product: cartProduct(4, 'Server item'),
     quantity: 1, unit_price: '5990.00', line_total: '5990.00', created_at: date, updated_at: date,
   }],
   subtotal: '5990.00', item_count: 1, created_at: date, updated_at: date,
@@ -220,8 +230,11 @@ describe('useServerCart notifications', () => {
  */
 describe('cart checkout cache ownership', () => {
   const cartKey = getGetCartApiV1CartGetQueryKey()
+  // #16: checkout now confirms the displayed quote; these tests only exercise the
+  // cache-ownership contract, so a minimal, structurally valid quote is enough.
+  const quote = { expectedTotal: '0.00', expectedLines: [] }
   const line = (id: number, name: string, quantity = 1) => ({
-    id, kind: 'product', product_id: 4, product: { id: 4, name }, quantity,
+    id, kind: 'product', product_id: 4, product: cartProduct(4, name), quantity,
     unit_price: '5990.00', line_total: String(5990 * quantity), created_at: date, updated_at: date,
   })
   const cartWith = (items: ReturnType<typeof line>[]) => ({
@@ -252,7 +265,7 @@ describe('cart checkout cache ownership', () => {
     render(<Probe />, { client })
     await waitFor(() => expect(client.getQueryData(cartKey)).toBeTruthy())
 
-    act(() => { hookOf().checkout.mutate() })
+    act(() => { hookOf().checkout.mutate(quote) })
     await waitFor(() => expect(resolveCheckout).not.toBeNull())
 
     // The customer switches accounts — the new account's cart is on screen — and
@@ -295,7 +308,7 @@ describe('cart checkout cache ownership', () => {
 
     // The confirmed empty cart must survive a refresh that never answers with data.
     cartFails = true
-    await act(async () => { await hookOf().checkout.mutateAsync() })
+    await act(async () => { await hookOf().checkout.mutateAsync(quote) })
 
     const cached = client.getQueryData<CartOut>(cartKey)
     expect(cached?.items).toEqual([])

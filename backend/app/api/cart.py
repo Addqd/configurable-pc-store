@@ -4,18 +4,18 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.db.session import get_db_session
-from app.models import Cart, Order, Product, ProductType, SavedBuild, User
+from app.models import Cart, Order, SavedBuild, User
 from app.schemas.cart import (
     BuyNowRequest,
     CartAddBuildRequest,
     CartAddProductRequest,
     CartOut,
     CartUpdateQuantityRequest,
+    CheckoutRequest,
     CheckoutResponse,
     OrderItemOut,
     OrderOut,
@@ -26,28 +26,36 @@ from app.services.catalog import _images, short_characteristics
 router = APIRouter(prefix="/api/v1/cart", tags=["cart"])
 
 
-def _cart_products(db: Session, cart: Cart) -> dict[int, Product]:
-    """Load every catalog product referenced by the cart in one query.
+def _display_snapshot(
+    db: Session, cart: Cart, item: object, line: svc.CartLineDisplay
+) -> dict | None:
+    """Cart-line snapshot shaped for display, with live prices (#16).
 
-    Images are eager-loaded together with the category chain: without it every
-    cart line lazily fetched its own images while serializing the cover URL.
+    The stored `build_snapshot` is never rewritten by a read. Only the copy sent
+    to the client carries the current component prices, so what the user sees is
+    what `checkout` will verify.
     """
-    wanted = [
-        item.product_id
-        for item in cart.items
-        if item.kind == "product" and item.product_id is not None
-    ]
-    if not wanted:
-        return {}
-    rows = db.scalars(
-        select(Product)
-        .where(Product.id.in_(list(dict.fromkeys(wanted))))
-        .options(
-            selectinload(Product.images),
-            selectinload(Product.product_type).selectinload(ProductType.category),
-        )
-    ).all()
-    return {product.id: product for product in rows}
+    snapshot = getattr(item, "build_snapshot", None)
+    if not isinstance(snapshot, dict):
+        return snapshot
+    display = dict(snapshot)
+    if not display.get("name"):
+        saved_build_id = getattr(item, "saved_build_id", None)
+        build = db.get(SavedBuild, saved_build_id) if saved_build_id else None
+        if build is not None and build.user_id == cart.user_id:
+            display["name"] = build.name
+    display["total_price"] = str(line.unit_price)
+    if line.components:
+        live = {product.id: product.price for product in line.components}
+        captured = display.get("components")
+        if isinstance(captured, list):
+            display["components"] = [
+                {**row, "price": str(live[row["product_id"]])}
+                if isinstance(row, dict) and row.get("product_id") in live
+                else row
+                for row in captured
+            ]
+    return display
 
 
 def _cart_to_out(cart: Cart | None, db: Session) -> CartOut:
@@ -61,46 +69,30 @@ def _cart_to_out(cart: Cart | None, db: Session) -> CartOut:
             created_at=now,
             updated_at=now,
         )
-    products = _cart_products(db, cart)
+    # One shared pricing rule for the whole cart (#15, #16, #22).
+    pricing = svc.calculate_cart_display(db, cart)
     # One bulk load feeds both the ready-to-render lines and the structured rows
     # the client needs to present them in another language.
-    characteristics = short_characteristics(db, list(products.values()))
+    characteristics = short_characteristics(db, list(pricing.products.values()))
     items: list[dict] = []
-    subtotal = Decimal("0.00")
-    count = 0
     for item in cart.items:
-        price = Decimal("0.00")
+        line = pricing.lines[item.id]
         info = None
-        if item.kind == "product" and item.product_id:
-            product = products.get(item.product_id)
-            if product and product.is_active:
-                price = product.price
-                rows = characteristics.get(product.id, [])
-                info = {
-                    "id": product.id,
-                    "slug": product.slug,
-                    "name": product.name,
-                    "category": product.product_type.category.name,
-                    "specs": [row.display_value for row in rows],
-                    "short_characteristics": [row.model_dump() for row in rows],
-                    "price": str(product.price),
-                    "cover_image_url": _images(product)[1],
-                }
-        elif item.kind == "custom_build" and isinstance(item.build_snapshot, dict):
-            price = Decimal(str(item.build_snapshot.get("total_price", "0")))
-        subtotal += price * item.quantity
-        count += item.quantity
-        snapshot = item.build_snapshot
-        if (
-            item.kind == "custom_build"
-            and isinstance(snapshot, dict)
-            and not snapshot.get("name")
-        ):
-            build = (
-                db.get(SavedBuild, item.saved_build_id) if item.saved_build_id else None
-            )
-            if build is not None and build.user_id == cart.user_id:
-                snapshot = {**snapshot, "name": build.name}
+        if line.product is not None:
+            product = line.product
+            rows = characteristics.get(product.id, [])
+            info = {
+                "id": product.id,
+                "slug": product.slug,
+                "name": product.name,
+                "category": product.product_type.category.name,
+                "specs": [row.display_value for row in rows],
+                "short_characteristics": [row.model_dump() for row in rows],
+                "price": product.price,
+                "cover_image_url": _images(product)[1],
+                "is_active": product.is_active,
+                "stock_quantity": product.stock_quantity,
+            }
         items.append(
             {
                 "id": item.id,
@@ -108,10 +100,12 @@ def _cart_to_out(cart: Cart | None, db: Session) -> CartOut:
                 "product_id": item.product_id,
                 "saved_build_id": item.saved_build_id,
                 "product": info,
-                "build_snapshot": snapshot,
+                "build_snapshot": _display_snapshot(db, cart, item, line),
                 "quantity": item.quantity,
-                "unit_price": price,
-                "line_total": price * item.quantity,
+                "unit_price": line.unit_price,
+                "line_total": line.line_total,
+                "is_available": line.is_available,
+                "unavailable_reason": line.unavailable_reason,
                 "created_at": item.created_at,
                 "updated_at": item.updated_at,
             }
@@ -119,8 +113,8 @@ def _cart_to_out(cart: Cart | None, db: Session) -> CartOut:
     return CartOut(
         id=cart.id,
         items=items,
-        subtotal=subtotal,
-        item_count=count,
+        subtotal=pricing.subtotal,
+        item_count=pricing.item_count,
         created_at=cart.created_at,
         updated_at=cart.updated_at,
     )
@@ -259,11 +253,20 @@ def buy_now(
 
 @router.post("/checkout", response_model=CheckoutResponse)
 def checkout(
+    body: CheckoutRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db_session, scope="function"),
 ) -> CheckoutResponse:
     try:
-        order = svc.checkout_demo(db, current_user)
+        order = svc.checkout_demo(
+            db,
+            current_user,
+            body.expected_total,
+            [
+                (line.cart_item_id, line.quantity, line.unit_price)
+                for line in body.expected_lines
+            ],
+        )
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     db.refresh(order, ["items"])

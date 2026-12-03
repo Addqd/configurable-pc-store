@@ -14,6 +14,16 @@ const reloadPage = vi.hoisted(() => vi.fn())
 vi.mock('../utils/goHome', () => ({ goHome }))
 vi.mock('../utils/reloadPage', () => ({ reloadPage }))
 const date = '2026-01-01T00:00:00Z'
+/**
+ * A complete `CartProductInfo` fixture.
+ *
+ * The response DTO is typed (#15), so a cart line's product must carry every
+ * required field — a partial object is rejected by the generated Zod schema.
+ */
+const cartProduct = (id = 4, name = 'Server item') => ({
+  id, name, slug: `p-${id}`, category: 'Видеокарты', specs: [], short_characteristics: [],
+  price: '120.00', cover_image_url: '/p.jpg', is_active: true, stock_quantity: 10,
+})
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 beforeEach(() => {
   goHome.mockClear()
@@ -28,7 +38,7 @@ describe('server cart', () => {
     const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
       if (url === '/api/v1/cart/8' && init.method === 'PATCH') quantity = JSON.parse(String(init.body)).quantity
       if (url === '/api/v1/cart/8' && init.method === 'DELETE') quantity = 0
-      return json({ id: 1, items: quantity ? [{ id: 8, kind: 'product', product_id: 4, product: { id: 4, name: 'Server item', cover_image_url: '/p.jpg' }, quantity, unit_price: '120.00', line_total: String(quantity * 120), created_at: date, updated_at: date }] : [], subtotal: String(quantity * 120), item_count: quantity, created_at: date, updated_at: date })
+      return json({ id: 1, items: quantity ? [{ id: 8, kind: 'product', product_id: 4, product: cartProduct(), quantity, unit_price: '120.00', line_total: String(quantity * 120), created_at: date, updated_at: date }] : [], subtotal: String(quantity * 120), item_count: quantity, created_at: date, updated_at: date })
     })
     vi.stubGlobal('fetch', fetchMock)
     render(<MemoryRouter><CartPage /></MemoryRouter>)
@@ -42,7 +52,7 @@ describe('server cart', () => {
   it('does not display checkout success when the server rejects the order', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/checkout')
       ? json({ detail: 'out of stock' }, 409)
-      : json({ id: 1, items: [{ id: 8, kind: 'product', product_id: 4, product: { name: 'Server item' }, quantity: 1, unit_price: '120.00', line_total: '120.00', created_at: date, updated_at: date }], subtotal: '120.00', item_count: 1, created_at: date, updated_at: date })))
+      : json({ id: 1, items: [{ id: 8, kind: 'product', product_id: 4, product: cartProduct(), quantity: 1, unit_price: '120.00', line_total: '120.00', created_at: date, updated_at: date }], subtotal: '120.00', item_count: 1, created_at: date, updated_at: date })))
     render(<MemoryRouter><CartPage /></MemoryRouter>)
     await screen.findByText('Server item')
     fireEvent.click(screen.getByRole('button', { name: 'Купить' }))
@@ -57,7 +67,7 @@ describe('server cart', () => {
 
 describe('fullscreen cart errors', () => {
   const cartPayload = {
-    id: 1, items: [{ id: 8, kind: 'product', product_id: 4, product: { id: 4, name: 'Server item', cover_image_url: '/p.jpg' }, quantity: 1, unit_price: '120.00', line_total: '120.00', created_at: date, updated_at: date }],
+    id: 1, items: [{ id: 8, kind: 'product', product_id: 4, product: cartProduct(), quantity: 1, unit_price: '120.00', line_total: '120.00', created_at: date, updated_at: date }],
     subtotal: '120.00', item_count: 1, created_at: date, updated_at: date,
   }
 
@@ -186,7 +196,7 @@ describe('saved build in the cart', () => {
 })
 
 describe('cart checkout confirmation', () => {
-  const line = (quantity = 1) => ({ id: 8, kind: 'product', product_id: 4, product: { id: 4, name: 'Server item', cover_image_url: '/p.jpg' }, quantity, unit_price: '120.00', line_total: String(120 * quantity), created_at: date, updated_at: date })
+  const line = (quantity = 1) => ({ id: 8, kind: 'product', product_id: 4, product: cartProduct(), quantity, unit_price: '120.00', line_total: String(120 * quantity), created_at: date, updated_at: date })
   const filled = (quantity = 1) => ({ id: 1, items: [line(quantity)], subtotal: String(120 * quantity), item_count: quantity, created_at: date, updated_at: date })
   const emptyCart = { id: 1, items: [], subtotal: '0.00', item_count: 0, created_at: date, updated_at: date }
   /** Minimum order payload the generated client accepts as a confirmed checkout. */

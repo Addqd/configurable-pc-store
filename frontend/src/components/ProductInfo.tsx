@@ -35,6 +35,16 @@ export function ProductInfo({
 }: ProductInfoProps) {
   const { t, i18n } = useTranslation()
   const formatPrice = useFormatPrice()
+  /**
+   * Live stock bound for the quantity stepper (#22).
+   *
+   * A zero-stock product keeps a displayed quantity of 1 but cannot be bought, so
+   * the stepper is bounded by at least one to stay usable as a display value.
+   */
+  const stockLimit = Math.max(1, product.stockQuantity ?? 0)
+  const atStockLimit = quantity >= stockLimit
+  /** Clamps a requested quantity: never below 1, never above the real stock. */
+  const clampQuantity = (next: number) => Math.min(Math.max(1, next), stockLimit)
 
   const handleCopy = async () => {
     // The shared clipboard helper's real answer decides the notification. Copying
@@ -105,15 +115,16 @@ export function ProductInfo({
           </span>
           <button
             type="button"
-            onClick={() => onQuantityChange(quantity + 1)}
-            className="flex h-full w-12 items-center justify-center text-lg font-medium text-text-primary transition-colors hover:bg-surface-3"
+            onClick={() => onQuantityChange(clampQuantity(quantity + 1))}
+            disabled={atStockLimit}
+            className="flex h-full w-12 items-center justify-center text-lg font-medium text-text-primary transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40"
             aria-label={t('cart.increase_named', { name: product.name })}
           >+</button>
         </div>
 
         <button
           type="button"
-          onClick={() => onAddToCart(quantity)}
+          onClick={() => onAddToCart(clampQuantity(quantity))}
           disabled={product.stockQuantity === 0}
           className="flex w-full flex-1 items-center justify-center rounded-xl bg-primary px-5 py-3 text-base font-semibold text-white transition-colors hover:bg-primary-hover dark:text-[#08090C]"
         >
@@ -123,7 +134,7 @@ export function ProductInfo({
 
       <button
         type="button"
-        onClick={() => onBuyNow(quantity)}
+        onClick={() => onBuyNow(clampQuantity(quantity))}
         disabled={product.stockQuantity === 0 || buyPending}
         className="mt-3 flex w-full items-center justify-center rounded-xl border border-border px-5 py-3 text-base font-semibold text-text-primary transition-colors hover:bg-surface-3"
       >

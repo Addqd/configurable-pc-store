@@ -11,6 +11,8 @@ import placeholder from '../assets/placeholder.jpg'
 import { FiCamera, FiAlertCircle, FiTrash2, FiShoppingCart, FiMessageSquare, FiEye, FiEyeOff, FiHeart } from 'react-icons/fi'
 import { Link } from 'react-router'
 import { AccountSkeleton, AccountStatValueSkeleton } from '../components/skeletons/StoreSkeletons'
+import { isDraftDirty, normalizeText } from '../utils/draftComparison'
+import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard'
 
 function PasswordField({ id, labelKey, value, onChange }: {
   id: string; labelKey: string; value: string; onChange: (value: string) => void
@@ -111,7 +113,32 @@ function AccountContent() {
   const [repeatPassword, setRepeatPassword] = useState('')
   const [passwordError, setPasswordError] = useState<ErrorRef | null>(null)
   const [changingPassword, setChangingPassword] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+
+  /**
+   * Whether leaving the page would lose work (#10).
+   *
+   * Two independent drafts: the profile fields, compared the way the save
+   * normalizes them (a trimmed display name), and the password inputs, which are
+   * only checked for being filled — their content is never compared, stored, logged
+   * or passed to the guard.
+   *
+   * The guard hook runs before the «not signed in» branch so the hook order is
+   * stable for every render of this component.
+   */
+  const profileDirty = profileDraft !== null && isDraftDirty(
+    {
+      name: normalizeText(profileDraft.originalName),
+      email: normalizeText(profileDraft.originalEmail),
+    },
+    {
+      name: normalizeText(profileDraft.name),
+      email: normalizeText(profileDraft.email),
+    },
+  )
+  const passwordDirty = currentPassword !== '' || newPassword !== '' || repeatPassword !== ''
+  const { dialog: unsavedDialog } = useUnsavedChangesGuard(profileDirty || passwordDirty)
 
   if (!account) {
     return (
@@ -140,19 +167,37 @@ function AccountContent() {
 
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    // A duplicate submission must not be discarded silently.
+    if (savingProfile) return
     setProfileError(null)
     // Session that starts the save: the confirmation cannot be reported to
     // another account, nor to a later login of this one.
     const session = currentSessionIdentity()
-    const result = await updateProfile({ displayName: name, email })
-    if (result.success) notifications.success('notifications.account.saved', { session })
-    else {
-      // The store answers with its own wording (e.g. a taken email). The raw message is
-      // stored; `knownError()` maps the known ones to the language that is active when
-      // the error is displayed, and leaves an unrecognized message untouched. The
-      // shared notification reports the failure.
-      setProfileError({ message: result.error })
-      notifications.error('notifications.account.save_failed', { session })
+    const submitted = { name, email }
+    setSavingProfile(true)
+    try {
+      const result = await updateProfile({ displayName: name, email })
+      if (result.success) {
+        // The confirmed server/account state becomes the new baseline, so the
+        // profile stops counting as unsaved work.
+        setProfileDraft({
+          originalName: submitted.name,
+          originalEmail: submitted.email,
+          name: submitted.name,
+          email: submitted.email,
+        })
+        notifications.success('notifications.account.saved', { session })
+      } else {
+        // The store answers with its own wording (e.g. a taken email). The raw message is
+        // stored; `knownError()` maps the known ones to the language that is active when
+        // the error is displayed, and leaves an unrecognized message untouched. The
+        // shared notification reports the failure. The draft and the original baseline
+        // stay exactly as they were.
+        setProfileError({ message: result.error })
+        notifications.error('notifications.account.save_failed', { session })
+      }
+    } finally {
+      setSavingProfile(false)
     }
   }
 
@@ -218,6 +263,7 @@ function AccountContent() {
 
   return (
     <div className="bg-surface-2 px-4 pt-24 pb-12">
+      {unsavedDialog}
       <div className="max-w-[1120px] mx-auto space-y-5">
         <BackButton />
         <section className="rounded-xl border border-border bg-surface p-6 sm:p-8 shadow-[0_5px_24px_var(--color-shadow)]">

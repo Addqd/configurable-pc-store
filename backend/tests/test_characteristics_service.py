@@ -733,7 +733,7 @@ def test_ensure_option_returns_an_existing_case_and_whitespace_variant() -> None
     assert "characteristic_options.characteristic_name_id =" in lookup
 
 
-def test_ensure_option_inserts_a_new_value_with_expression_conflict_target() -> None:
+def test_ensure_option_inserts_a_new_value_with_untargeted_conflict_clause() -> None:
     db = _RecordingSession(reads=[None], inserted=11)
 
     option_id = spec_service.ensure_option(db, 5, "AM4")
@@ -742,12 +742,14 @@ def test_ensure_option_inserts_a_new_value_with_expression_conflict_target() -> 
     # One lookup before the insert, none afterwards.
     assert len(db.reads) == 1
     insert_sql = _compiled(db.inserts[0])
-    # The conflict target is the expression index the database enforces, so a
-    # case/whitespace duplicate can never surface as a unique violation.
-    assert (
-        "ON CONFLICT (characteristic_name_id, lower(btrim(value))) DO NOTHING"
-        in insert_sql
-    )
+    # The dictionary carries two unique rules: the plain
+    # `(characteristic_name_id, value)` constraint and the expression index on
+    # `lower(btrim(value))`. Naming only the expression index leaves the plain
+    # constraint outside the arbiter, so the clause must not name a target at
+    # all (#26). Both constraints and the index are untouched in the database.
+    assert "ON CONFLICT DO NOTHING" in insert_sql
+    assert "ON CONSTRAINT" not in insert_sql
+    assert "ON CONFLICT (" not in insert_sql
     assert "RETURNING characteristic_options.id" in insert_sql
 
 

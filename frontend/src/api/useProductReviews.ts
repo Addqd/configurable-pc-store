@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { getProductReviewsApiV1ProductsProductIdReviewsGet } from './generated/client'
+import { PRODUCT_REVIEWS_KEY } from './queryInvalidation'
 import type { PaginatedReviewsOut } from './generated/model'
 import type { ReviewSort } from '../components/ProductReviews'
 import {
@@ -98,7 +99,7 @@ export function useProductReviews(productId: number, sort: ReviewSort): ProductR
   }
 
   const query = useInfiniteQuery({
-    queryKey: ['product-reviews', productId, sort],
+    queryKey: [...PRODUCT_REVIEWS_KEY(productId), sort],
     queryFn: ({ pageParam, signal }) => getProductReviewsApiV1ProductsProductIdReviewsGet(
       productId,
       { page: pageParam, page_size: REVIEW_PAGE_SIZE, sort },

@@ -60,6 +60,7 @@
       "product_created": "Product created",
       "product_create_failed": "Could not create the product",
       "product_saved": "Changes saved",
+      "product_conflict": "Another administrator changed this product — load the latest version",
       "product_save_failed": "Could not save the changes",
       "product_deactivated": "Product deactivated",
       "product_deactivate_failed": "Could not deactivate the product",

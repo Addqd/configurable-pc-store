@@ -82,3 +82,66 @@ describe('temporary builder draft', () => {
     expect(estimateComponentPower(parts)).toBeNull()
   })
 })
+
+describe('#8 draft persistence', () => {
+  const storageKey = 'pc-builder-draft'
+
+  /** Writes a stored draft the way `persist` does and rehydrates it. */
+  async function restoreStoredDraft(stored: unknown) {
+    sessionStorage.setItem(storageKey, JSON.stringify(stored))
+    await useBuilderStore.persist.rehydrate()
+    return useBuilderStore.getState()
+  }
+
+  it('restores the configuration and always starts unverified', async () => {
+    const cpu = getProductsForCategory('cpu')[0]
+    const state = await restoreStoredDraft({
+      state: { selections: { ...emptyBuilderSelections(), cpu }, editingBuildId: 4, draftOwnerAccountId: null },
+      version: 1,
+    })
+    expect(state.selections.cpu?.id).toBe(cpu.id)
+    expect(state.editingBuildId).toBe(4)
+    // A restored configuration is never presented as checked.
+    expect(state.verification).toBeNull()
+  })
+
+  it('keeps the persisted owner so another account can be detected', async () => {
+    const cpu = getProductsForCategory('cpu')[0]
+    const state = await restoreStoredDraft({
+      state: { selections: { ...emptyBuilderSelections(), cpu }, editingBuildId: null, draftOwnerAccountId: '7' },
+      version: 1,
+    })
+    expect(state.draftOwnerAccountId).toBe('7')
+    // A different account clears it; the same one keeps it.
+    useBuilderStore.getState().startNewBuild()
+    expect(countSelected(useBuilderStore.getState().selections)).toBe(0)
+    expect(useBuilderStore.getState().draftOwnerAccountId).toBeNull()
+  })
+
+  it('lets a guest draft be claimed by the account that signs in', () => {
+    useBuilderStore.getState().setProduct('cpu', getProductsForCategory('cpu')[0])
+    expect(useBuilderStore.getState().draftOwnerAccountId).toBeNull()
+    useBuilderStore.getState().claimDraft('42')
+    expect(useBuilderStore.getState().draftOwnerAccountId).toBe('42')
+    // Claiming again with the same owner is a no-op, never a reset.
+    useBuilderStore.getState().claimDraft('42')
+    expect(countSelected(useBuilderStore.getState().selections)).toBe(1)
+  })
+
+  it('survives corrupt storage instead of breaking the configurator', async () => {
+    sessionStorage.setItem(storageKey, '{not json')
+    await useBuilderStore.persist.rehydrate()
+    expect(countSelected(useBuilderStore.getState().selections)).toBe(0)
+    expect(useBuilderStore.getState().editingBuildId).toBeNull()
+  })
+
+  it('drops a draft written by an older version', async () => {
+    const cpu = getProductsForCategory('cpu')[0]
+    const state = await restoreStoredDraft({
+      state: { selections: { ...emptyBuilderSelections(), cpu }, editingBuildId: 9, draftOwnerAccountId: null },
+      version: 0,
+    })
+    expect(countSelected(state.selections)).toBe(0)
+    expect(state.editingBuildId).toBeNull()
+  })
+})

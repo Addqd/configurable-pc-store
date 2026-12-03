@@ -20,6 +20,13 @@ export function ProductCartItem({ item, onQuantityChange: updateQuantity, onRemo
   const specs = characteristicLines(item.characteristics, item.specs, {
     language: i18n.resolvedLanguage ?? 'ru',
   })
+  // An inactive existing product keeps its real displayed price and label (#15);
+  // it only stops being buyable. The line stays removable.
+  const availabilityLabel = item.isAvailable !== false
+    ? null
+    : t(`cart.${item.unavailableReason === 'inactive' ? 'inactive' : `unavailable_${item.unavailableReason ?? 'missing'}`}`)
+  // The stepper never exceeds the live stock the server reported (#22).
+  const atStockLimit = typeof item.stockQuantity === 'number' && item.quantity >= item.stockQuantity
 
   return (
     <article className="flex flex-col gap-4 px-3 py-5 sm:px-4 md:flex-row md:items-center">
@@ -33,6 +40,11 @@ export function ProductCartItem({ item, onQuantityChange: updateQuantity, onRemo
           <h2 className="text-sm font-semibold leading-snug text-text-primary sm:text-base">
             {item.name}
           </h2>
+          {availabilityLabel && (
+            <p className="mt-1 inline-flex items-center rounded-md border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-xs font-medium text-red-500">
+              {availabilityLabel}
+            </p>
+          )}
           <p className="mt-1 text-sm leading-relaxed text-text-muted">
             {specs.map((spec, index) => (
               <Fragment key={`${index}-${spec}`}>
@@ -62,8 +74,8 @@ export function ProductCartItem({ item, onQuantityChange: updateQuantity, onRemo
           <button
             type="button"
             onClick={() => updateQuantity(item.id, item.quantity + 1)}
-            disabled={pending}
-            className="flex h-full w-9 items-center justify-center text-lg text-text-primary hover:bg-surface-3"
+            disabled={pending || item.isAvailable === false || atStockLimit}
+            className="flex h-full w-9 items-center justify-center text-lg text-text-primary hover:bg-surface-3 disabled:cursor-default disabled:opacity-40"
             aria-label={t('cart.increase_named', { name: item.name })}
           >
             +

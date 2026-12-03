@@ -234,7 +234,11 @@ def update_user(
         reason_changed = True
 
     # Journal only changes that were actually persisted.
-    db.flush()
+    if role_change is not None or status_change is not None or reason_changed:
+        # A role, status or published-reason change is a real account change (#13).
+        auth_service.touch_user(db, target)
+    else:
+        db.flush()
     target_id = target.id
     username = target.username
     if role_change is not None:

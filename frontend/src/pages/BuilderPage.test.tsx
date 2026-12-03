@@ -1,4 +1,4 @@
-﻿import { getProductsForCategory } from '../test-api'
+import { getProductsForCategory } from '../test-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
@@ -1061,3 +1061,72 @@ function signedIn() {
     accounts: { '7': { account: { id: '7', username: 'test', email: 'test@example.com', displayName: 'Test', avatar: '', createdAt: 0 } } },
   })
 }
+
+describe('#10 builder save dialog protects its own text draft', () => {
+  const saveDialog = () => screen.getByRole('dialog')
+  const nameField = () => screen.getByLabelText('Название') as HTMLInputElement
+
+  function rejectEverything() {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ detail: 'unexpected request' }, 500)))
+  }
+
+  it('closes an unchanged dialog without asking', async () => {
+    signedIn(); selectAll(); rejectEverything()
+    renderBuilder()
+    fireEvent.click(createButton(/Сохранить сборку/i))
+    await screen.findByRole('dialog')
+
+    fireEvent.click(within(saveDialog()).getByRole('button', { name: 'Отмена' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('asks before discarding a changed name and keeps it on «continue editing»', async () => {
+    signedIn(); selectAll(); rejectEverything()
+    renderBuilder()
+    fireEvent.click(createButton(/Сохранить сборку/i))
+    await screen.findByRole('dialog')
+    fireEvent.change(nameField(), { target: { value: 'Моя сборка' } })
+
+    fireEvent.click(within(saveDialog()).getByRole('button', { name: 'Отмена' }))
+
+    // The confirmation appears above the dialog instead of closing it.
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    expect(screen.getByRole('dialog')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Продолжить редактирование' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(nameField().value).toBe('Моя сборка')
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('discards once when the discard is confirmed', async () => {
+    signedIn(); selectAll(); rejectEverything()
+    renderBuilder()
+    fireEvent.click(createButton(/Сохранить сборку/i))
+    await screen.findByRole('dialog')
+    fireEvent.change(nameField(), { target: { value: 'Моя сборка' } })
+
+    fireEvent.click(within(saveDialog()).getByRole('button', { name: 'Отмена' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Закрыть без сохранения' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('captures a fresh baseline each time the dialog opens', async () => {
+    signedIn(); selectAll(); rejectEverything()
+    renderBuilder()
+    // Change the configuration first: that is not a draft of this text dialog.
+    act(() => useBuilderStore.getState().setProduct('cpu', getProductsForCategory('cpu')[1]))
+    fireEvent.click(createButton(/Сохранить сборку/i))
+    await screen.findByRole('dialog')
+
+    fireEvent.click(within(saveDialog()).getByRole('button', { name: 'Отмена' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+})

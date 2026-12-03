@@ -16,6 +16,7 @@ export const adminReviewUpdateStoreReplyOneMax = 2000;
 
 
 export const AdminReviewUpdate = zod.object({
+  "expected_updated_at": zod.iso.datetime({"offset":true}),
   "author_name": zod.union([zod.string().min(1).max(adminReviewUpdateAuthorNameOneMax),zod.null()]).optional(),
   "rating": zod.union([zod.int().min(1).max(adminReviewUpdateRatingOneMax),zod.null()]).optional(),
   "body": zod.union([zod.string().min(1).max(adminReviewUpdateBodyOneMax),zod.null()]).optional(),

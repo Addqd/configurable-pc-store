@@ -28,6 +28,9 @@ export function productFromSummary(item: PaginatedProductsOut['items'][number]):
     rating: item.average_rating ?? 0, reviewCount: item.review_count ?? 0,
     specs: lines, shortSpecs: lines, characteristics: short,
     addedAt: '', onSale: item.on_sale,
+    // Summary rows carry the flag too, so the catalog can mark an inactive item
+    // even when only the summary was fetched (#14).
+    isActive: item.is_active ?? true,
   }
 }
 
@@ -58,6 +61,7 @@ export function productFromDetail(item: ProductDetailOut): EnrichedProduct {
       return label && value ? [{ label, value }] : []
     }),
     stockQuantity: item.stock_quantity,
+    isActive: item.is_active ?? true,
   }
 }
 

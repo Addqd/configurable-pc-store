@@ -9,10 +9,15 @@
     "select_missing": "Выберите комплектующие: {{components}}.",
     "unknown_checks": "Недостаточно данных: {{count}}",
     "selected": "Выбрано",
+    "component_inactive": "Неактивен",
     "saved_build_missing": "Сохранённая сборка не найдена. Возможно, она была удалена.",
     "saved_build_forbidden": "Нет доступа к этой сохранённой сборке. Войдите в аккаунт её владельца."
   },
   "common": {
+    "unsaved_title": "Закрыть без сохранения?",
+    "unsaved_desc": "Внесённые изменения не сохранены и будут потеряны.",
+    "unsaved_stay": "Продолжить редактирование",
+    "unsaved_discard": "Закрыть без сохранения",
     "items_one": "{{count}} товар",
     "items_few": "{{count}} товара",
     "items_many": "{{count}} товаров",
@@ -54,7 +59,13 @@
     "saved_link": "истории ваших заказов",
     "free_shipping_remaining": "Осталось {{price}} до бесплатной доставки",
     "free_shipping_desc": "При заказе от 50 000 ₽",
-    "items_count": "{{count}} товаров"
+    "items_count": "{{count}} товаров",
+    "inactive": "Неактивен",
+    "unavailable_insufficient_stock": "Недостаточно на складе",
+    "unavailable_missing": "Товар недоступен",
+    "unavailable_invalid_build": "Сборка недоступна",
+    "checkout_blocked_unavailable": "Уберите или замените недоступные позиции, чтобы оформить заказ",
+    "price_changed": "Цена или состав корзины изменились. Проверьте обновлённые данные и подтвердите заказ снова"
   },
   "orders": {
     "date_items": "от {{date}} · {{items}}",
@@ -69,7 +80,10 @@
     "days_ago_few": "{{count}} дня назад",
     "days_ago_many": "{{count}} дней назад",
     "days_ago_other": "{{count}} дней назад",
-    "delete_named": "Удалить сборку {{name}}"
+    "delete_named": "Удалить сборку {{name}}",
+    "open_confirm_title": "Открыть другую сборку?",
+    "open_confirm_desc": "Текущий несохранённый черновик конфигуратора будет заменён.",
+    "open_confirm_btn": "Открыть сборку"
   },
   "product": {
     "details_label": "Подробнее: {{name}}",
@@ -97,7 +111,12 @@
     "stars_count_one": "Оставить {{count}} звезду",
     "stars_count_few": "Оставить {{count}} звезды",
     "stars_count_many": "Оставить {{count}} звёзд",
-    "stars_count_other": "Оставить {{count}} звезды"
+    "stars_count_other": "Оставить {{count}} звезды",
+    "delete_title": "Удалить отзыв?",
+    "delete_desc": "Ваш отзыв о товаре будет удалён, а рейтинг товара пересчитан.",
+    "delete_warning": "Действие необратимо. Восстановить отзыв не получится.",
+    "delete_confirm": "Удалить отзыв",
+    "delete_failed": "Не удалось удалить отзыв. Попробуйте ещё раз."
   },
   "account": {
     "name_min": "Имя должно содержать минимум 2 символа",
