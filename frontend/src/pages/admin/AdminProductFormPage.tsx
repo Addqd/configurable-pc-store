@@ -399,10 +399,23 @@ export function AdminProductFormPage() {
   const createProductFull = useCreateProductFullApiV1AdminProductsFullPost()
   const updateProductFull = useUpdateProductFullApiV1AdminProductsProductIdFullPut()
 
-  useEffect(() => () => {
-    mountedRef.current = false
-    previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
-    previewUrlsRef.current.clear()
+  /**
+   * Mounted-lifecycle flag for asynchronous work (#4 recovery).
+   *
+   * The effect below is symmetric on purpose: `StrictMode` runs an extra
+   * setup → cleanup → setup cycle in development, and an effect that only flips the
+   * ref inside its cleanup left it `false` while the component was still mounted,
+   * which silently discarded a valid recovery response. Restoring `true` in setup
+   * keeps the flag meaningful after every remount, in development and production.
+   */
+  useEffect(() => {
+    mountedRef.current = true
+
+    return () => {
+      mountedRef.current = false
+      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
+      previewUrlsRef.current.clear()
+    }
   }, [])
 
   // The product detail is external server state: hydrate the editable draft once

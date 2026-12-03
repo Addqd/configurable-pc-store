@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, StrictMode, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { act } from 'react'
@@ -6,6 +6,7 @@ import {
   createMemoryRouter, Link, Route, RouterProvider, Routes,
 } from 'react-router'
 import { notifications } from '../../lib/notifications'
+import { useAccountStore } from '../../stores/accountStore'
 import i18n from '../../i18n'
 import { render } from '../../test-utils'
 import { AdminProductFormPage } from './AdminProductFormPage'
@@ -48,6 +49,8 @@ interface SetupOptions {
    * A `status: 0` entry simulates a network failure (the request rejects).
    */
   detailResponses?: Array<{ status?: number; body?: Record<string, unknown> }>
+  /** Mount the page inside a real `<StrictMode>`, as the application root does. */
+  strict?: boolean
 }
 
 interface Captured {
@@ -109,16 +112,22 @@ function setup(options: SetupOptions = {}): { fetchMock: ReturnType<typeof vi.fn
   }
 
   const fetchMock = stubAdminFetch({ handler })
-  render(
+  const page = options.strict
+    ? () => <StrictMode><AdminProductFormPage /></StrictMode>
+    : () => <AdminProductFormPage />
+  const tree = (
     <DataMemoryRouter initialEntries={[options.create ? '/admin/products/new' : '/admin/products/7/edit']}>
       <Routes>
-        <Route path="/admin/products/new" element={<AdminProductFormPage />} />
-        <Route path="/admin/products/:productId/edit" element={<AdminProductFormPage />} />
+        <Route path="/admin/products/new" element={page()} />
+        <Route path="/admin/products/:productId/edit" element={page()} />
         <Route path="/admin/products" element={<div>LIST PAGE</div>} />
       </Routes>
       <Link to="/admin/products">to list</Link>
-    </DataMemoryRouter>,
+    </DataMemoryRouter>
   )
+  // `main.tsx` mounts the whole tree inside `<StrictMode>`; wrapping the route
+  // element keeps the development setup/cleanup cycle that the real app has.
+  render(tree)
   return { fetchMock, captured: { writes, metadata: () => lastMetadata, files: () => lastFiles, detailGets: () => detailGets } }
 }
 
@@ -573,5 +582,128 @@ describe('existing form behaviour is preserved', () => {
 
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
     expect(success.mock.calls[0][0]).toBe('notifications.admin.product_saved')
+  })
+})
+
+describe('StrictMode lifecycle of the product form', () => {
+  /** The version another administrator produced, with the description they saved. */
+  const OTHER_VERSION = '2026-11-18T09:15:30.654321Z'
+  const otherAdminProduct = {
+    ...productDetailFixture,
+    description: 'Changed by another administrator',
+    updated_at: OTHER_VERSION,
+  }
+
+  const descriptionField = () => screen.getByLabelText('Полное описание') as HTMLTextAreaElement
+  const confirmButton = () => within(screen.getByRole('dialog')).getByRole('button', { name: 'Загрузить актуальную версию' })
+
+  /** Edits the draft and reaches the 409 conflict banner. */
+  async function reachConflict(options: SetupOptions = {}) {
+    const harness = setup({ saveStatus: 409, ...options })
+    await screen.findByRole('heading', { name: 'Редактирование товара' })
+    fireEvent.change(descriptionField(), { target: { value: 'My unsaved draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    await screen.findByText('Товар изменён другим администратором')
+    return harness
+  }
+
+  /**
+   * Makes the recovery GET hang until the test resolves it.
+   *
+   * Only the request issued **after** `start()` is intercepted, so the initial
+   * mount read still goes through the regular handler.
+   */
+  function holdRecovery() {
+    const original = globalThis.fetch
+    let started = false
+    let resolveRecovery: ((response: Response) => void) | null = null
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      const method = init.method ?? 'GET'
+      // Ending the session must really succeed so the generation changes.
+      if (path === '/api/v1/auth/logout') return jsonResponse({ detail: 'Logged out' })
+      if (started && path === '/api/v1/admin/products/7' && method === 'GET') {
+        return new Promise<Response>((resolve) => { resolveRecovery = resolve })
+      }
+      return (original as typeof fetch)(input, init)
+    }))
+    return {
+      start: () => { started = true },
+      settle: async (body: Record<string, unknown>) => {
+        await act(async () => { resolveRecovery?.(jsonResponse(body)) })
+      },
+    }
+  }
+
+  it('#A recovery still applies the freshly fetched version under <StrictMode>', async () => {
+    // Two real server versions: X on the initial GET, Y on the recovery GET.
+    const { captured } = await reachConflict({
+      strict: true,
+      detailResponses: [{ body: editFixture }, { body: otherAdminProduct }],
+    })
+    const getsBeforeRecovery = captured.detailGets()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    fireEvent.click(await confirmButton())
+
+    // A real second GET happens…
+    await waitFor(() => expect(captured.detailGets()).toBe(getsBeforeRecovery + 1))
+    // …and its body is NOT ignored. With the asymmetric effect this failed: the
+    // StrictMode cleanup left `mountedRef.current === false` on a mounted form.
+    await waitFor(() => expect(descriptionField().value).toBe('Changed by another administrator'))
+    expect(screen.queryByText('Товар изменён другим администратором')).toBeNull()
+
+    // The next save must carry version Y (microseconds preserved), not the stale X.
+    fireEvent.change(descriptionField(), { target: { value: 'Мой новый текст' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    await waitFor(() => expect(captured.writes.length).toBe(2))
+    const metadata = captured.metadata() as Record<string, unknown>
+    expect(metadata.expected_updated_at).toBe(OTHER_VERSION)
+    expect(metadata.expected_updated_at).not.toBe(VERSION)
+  })
+
+  it('#B a response that resolves after unmount is dropped', async () => {
+    const { captured } = await reachConflict({ strict: true })
+    const recovery = holdRecovery()
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    fireEvent.click(await confirmButton())
+    recovery.start()
+
+    // The page is gone before the server answers.
+    cleanup()
+    await recovery.settle(otherAdminProduct)
+
+    // Nothing thrown, nothing rendered, and no second write was attempted.
+    expect(screen.queryByLabelText('Полное описание')).toBeNull()
+    expect(captured.writes).toEqual(['PUT /api/v1/admin/products/7/full'])
+  })
+
+  it('#C a recovery from an ended session does not modify the draft', async () => {
+    const { captured } = await reachConflict({ strict: true })
+    const recovery = holdRecovery()
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    fireEvent.click(await confirmButton())
+    recovery.start()
+
+    // Ending the session invalidates every captured identity.
+    await act(async () => { await useAccountStore.getState().logout() })
+    await recovery.settle(otherAdminProduct)
+
+    // The obsolete answer must not replace the draft that is still on screen.
+    expect(descriptionField().value).toBe('My unsaved draft')
+    expect(captured.writes).toEqual(['PUT /api/v1/admin/products/7/full'])
+  })
+
+  it('#D the same flow works without the StrictMode double cycle', async () => {
+    const { captured } = await reachConflict({
+      detailResponses: [{ body: editFixture }, { body: otherAdminProduct }],
+    })
+    const getsBeforeRecovery = captured.detailGets()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить актуальную версию' }))
+    fireEvent.click(await confirmButton())
+
+    await waitFor(() => expect(captured.detailGets()).toBe(getsBeforeRecovery + 1))
+    await waitFor(() => expect(descriptionField().value).toBe('Changed by another administrator'))
   })
 })
