@@ -55,12 +55,6 @@ FAILURE_COOLDOWN_SECONDS: Final = 60.0
 SHARED_REFRESH_POLL_SECONDS: Final = 0.25
 SHARED_REFRESH_MAX_WAIT_SECONDS: Final = 20.0
 
-# How often the coordination step may be re-entered after Redis turned out to be
-# unreachable during a wait. Bounded on purpose: a recovered cache is re-checked
-# once, and the provider is asked directly if coordination still cannot be
-# confirmed. The whole step shares one deadline, so this never doubles the wait.
-_COORDINATION_ATTEMPTS: Final = 2
-
 PROVIDER_UNAVAILABLE_MESSAGE: Final = "exchange rates are temporarily unavailable"
 
 # The XML declaration is ASCII in every encoding this module accepts.
@@ -421,9 +415,17 @@ class SharedSnapshotStore:
             return None
         return read.snapshot, read.stale
 
-    async def save(self, snapshot: RateSnapshot) -> None:
-        await cache.async_write_snapshot(
-            self.name, encode_shared_snapshot(snapshot), self.retention_seconds
+    async def save_if_owner(self, snapshot: RateSnapshot, token: str) -> bool:
+        """Share the snapshot only while ``token`` still owns the refresh lease.
+
+        Publication is guarded atomically in Redis, so a worker whose lease expired
+        during its provider request cannot overwrite the newer owner's document.
+        """
+        return await cache.async_write_snapshot_if_owner(
+            self.name,
+            encode_shared_snapshot(snapshot),
+            self.retention_seconds,
+            token,
         )
 
     async def acquire(self) -> cache.LeaseResult:
@@ -528,38 +530,59 @@ class ExchangeRateCache:
         return await self._store.acquire()
 
     async def _refresh_from_provider(self) -> tuple[RateSnapshot, bool]:
-        """Become the refresher, wait for the current one, or fetch alone.
+        """Become the refresher, wait for the current one, or fail open.
 
-        The upstream call is made by exactly one process per refresh window. While
-        a peer owns the lease this process only waits; if Redis disappears during
-        that wait it stops polling and behaves like a single-process install,
-        re-checking the lease once (connectivity may have returned) before asking
-        the provider directly. The whole coordination step shares one monotonic
-        deadline, so a recovery can never restart an unbounded wait.
+        Coordination is driven by the *observed lease state*, never by a retry
+        counter: while the last lease answer is `busy`, this worker only waits. A
+        failed snapshot read is not permission to fetch — it only means the shared
+        document cannot be consulted right now — so the loop sleeps cooperatively
+        and re-checks ownership, always bounded by one monotonic deadline. Only a
+        lease operation that itself reports `unavailable` (Redis unreachable)
+        switches to the single-process refresh.
         """
         deadline = self._monotonic() + self._wait_max_seconds
-        for _ in range(_COORDINATION_ATTEMPTS):
+        while True:
+            if self._monotonic() >= deadline:
+                # Bounded window exhausted: keep the existing contract (the local
+                # stale snapshot if this process has one, otherwise the controlled
+                # 503). Never fetch while another worker owns the refresh.
+                return self._fallback()
             lease = await self._acquire_lease()
-            if lease.status == "busy":
-                waited = await self._await_shared_refresh(deadline)
-                if waited is not None:
-                    return waited
-                # The cache became unreachable while waiting: coordinate once more,
-                # then fall through to an uncoordinated provider fetch.
-                continue
-            return await self._fetch_and_publish(lease)
-        return await self._fetch_and_publish(cache.LeaseResult(status="unavailable"))
+            if lease.status in ("acquired", "unavailable"):
+                # An owned lease is a coordinated refresh; an unreachable Redis is
+                # the only situation that permits a fail-open provider request.
+                return await self._fetch_and_publish(lease)
+            waited = await self._await_shared_refresh(deadline)
+            if waited is not None:
+                return waited
+            # The holder is still alive but its document could not be read: wait
+            # before re-checking ownership instead of spinning or fetching.
+            await asyncio.sleep(self._wait_poll_seconds)
 
     async def _fetch_and_publish(
         self, lease: cache.LeaseResult
     ) -> tuple[RateSnapshot, bool]:
-        """Fetch from the provider, publish locally and share best-effort.
+        """Fetch from the provider, publish locally and share only when owned.
 
-        Only the lease this call actually acquired is ever released (the store
-        ignores a non-`acquired` result), so a waiter can never drop another
-        worker's lease.
+        With an owned lease the shared document is re-checked first: another worker
+        may have published between the read that started this refresh and the
+        acquisition, and that document is newer than anything fetched here. The
+        successful result is always kept locally; shared publication goes through
+        the token-checked atomic write, so an expired owner can never overwrite the
+        current owner's document. Only a lease this call actually acquired is ever
+        released.
         """
         try:
+            if lease.status == "acquired":
+                read = await self._shared_read()
+                if read.snapshot is not None:
+                    if not read.stale:
+                        # Published while this worker was acquiring the lease.
+                        self._failure_at = None
+                        return self._adopt(read.snapshot), False
+                    # Keep the expired document as the local fallback candidate, but
+                    # do not let it prevent a legitimate refresh by the owner.
+                    self._adopt(read.snapshot)
             try:
                 quote = await self._fetcher()
             except Exception as exc:  # Every provider failure must fall back.
@@ -577,9 +600,10 @@ class ExchangeRateCache:
             # One immutable assignment publishes a fully validated snapshot.
             self._snapshot = snapshot
             self._failure_at = None
-            if self._store is not None:
-                # Best effort: a Redis failure never discards a valid snapshot.
-                await self._store.save(snapshot)
+            if self._store is not None and lease.status == "acquired" and lease.token:
+                # Best effort: a rejected or failed guarded write never discards the
+                # locally validated rates.
+                await self._store.save_if_owner(snapshot, lease.token)
             return snapshot, False
         finally:
             if self._store is not None:

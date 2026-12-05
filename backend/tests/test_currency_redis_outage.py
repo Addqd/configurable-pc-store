@@ -43,7 +43,9 @@ class FlakyStore:
     `lease` is one of ``busy`` (another worker refreshes), ``acquirable`` (nobody
     holds it) or ``unavailable`` (Redis does not answer). ``fail_at_read``,
     ``recover_at_read`` and ``recover_at_acquire`` model a transient outage and its
-    recovery at a precise point of the coordination sequence.
+    recovery at a precise point of the coordination sequence. ``fail_reads_from``
+    models the state the race requires: snapshot reads fail while the lease
+    operation itself keeps answering ``busy``.
     """
 
     def __init__(
@@ -58,6 +60,8 @@ class FlakyStore:
         recover_at_acquire: int | None = None,
         publish_at_read: int | None = None,
         pending: Any | None = None,
+        fail_reads_from: int | None = None,
+        acquirable_from: int | None = None,
     ) -> None:
         self.lease = lease
         self.available = available
@@ -68,10 +72,15 @@ class FlakyStore:
         self.recover_at_acquire = recover_at_acquire
         self.publish_at_read = publish_at_read
         self.pending = pending
+        self.fail_reads_from = fail_reads_from
+        self.acquirable_from = acquirable_from
         self.reads = 0
         self.acquire_calls = 0
         self.acquired = 0
         self.released = 0
+        self.saved: list[Any] = []
+        self.save_if_owner_calls: list[str] = []
+        self.lease_token = "token"
 
     async def read(self) -> service.SharedSnapshotRead:
         self.reads += 1
@@ -81,6 +90,9 @@ class FlakyStore:
             self.available = False
         if self.reads == self.recover_at_read:
             self.available = True
+        if self.fail_reads_from is not None and self.reads >= self.fail_reads_from:
+            # Snapshot reads fail while the lease path below keeps working.
+            return service.SharedSnapshotRead(status="unavailable")
         if not self.available:
             return service.SharedSnapshotRead(status="unavailable")
         if (
@@ -104,8 +116,20 @@ class FlakyStore:
         return read.snapshot, read.stale
 
     async def save(self, snapshot: Any) -> None:
+        """Unguarded write, kept so a regression back to it stays visible."""
+        self.saved.append(snapshot)
         self.shared = snapshot
         self.stale = False
+
+    async def save_if_owner(self, snapshot: Any, token: str) -> bool:
+        """Guarded publication: accepted only for the token this store issued."""
+        self.save_if_owner_calls.append(token)
+        if not token or token != self.lease_token:
+            return False
+        self.saved.append(snapshot)
+        self.shared = snapshot
+        self.stale = False
+        return True
 
     async def acquire(self) -> cache.LeaseResult:
         self.acquire_calls += 1
@@ -116,6 +140,13 @@ class FlakyStore:
             self.available = True
         if not self.available:
             return cache.LeaseResult(status="unavailable")
+        if (
+            self.acquirable_from is not None
+            and self.acquire_calls >= self.acquirable_from
+        ):
+            # The holder finished and released: the lease is free again.
+            self.acquired += 1
+            return cache.LeaseResult(status="acquired", token=self.lease_token)
         if self.lease == "busy":
             return cache.LeaseResult(status="busy")
         if self.lease == "acquirable":
@@ -373,3 +404,113 @@ def test_the_outage_path_does_not_release_the_holders_lease(
 
     assert store.released == 0
     assert store.acquired == 0
+
+
+# ── The race: a `busy` lease must never be bypassed ────────────────────────
+
+
+def test_a_busy_lease_is_not_bypassed_when_snapshot_reads_keep_failing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The holder stays alive while reads fail: fetch must never be started.
+
+    Reproduces the reported race: Worker A owns the lease and Worker B receives
+    `busy`, then loses snapshot reads, receives `busy` again and loses reads again.
+    Exhausting a fixed retry count must not override the last ownership answer.
+    """
+    calls: list[int] = []
+    _ok_fetcher(monkeypatch, calls)
+    store = FlakyStore(lease="busy", fail_reads_from=2)
+    rate_cache = _rate_cache(store, wait_poll_seconds=0.01, wait_max_seconds=0.1)
+
+    with pytest.raises(service.ServiceUnavailableError):
+        _run(rate_cache.snapshot())
+
+    assert calls == [], "a live lease holder must never be duplicated"
+    assert store.acquire_calls > 1, "the lease must be re-checked after a read failure"
+    assert store.acquired == 0
+    assert store.released == 0
+    assert store.saved == [], "the bypassing worker must not touch the shared document"
+
+
+def test_an_uncoordinated_refresh_never_writes_the_shared_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fail-open fetch (no lease) must stay process-local."""
+    calls: list[int] = []
+    _ok_fetcher(monkeypatch, calls)
+    # Redis answers reads, but the lease operation itself is unavailable.
+    store = FlakyStore(lease="unavailable")
+    rate_cache = _rate_cache(store)
+
+    snapshot, stale = _run(rate_cache.snapshot())
+
+    assert len(calls) == 1
+    assert (stale, snapshot.rates["USD"]) == (False, Decimal("90.5"))
+    assert store.saved == [], "an unowned refresh must not overwrite shared Redis"
+    assert store.save_if_owner_calls == [], "no guarded write is even attempted"
+
+
+def test_a_lease_that_becomes_free_is_acquired_before_the_provider_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The holder finishes during the wait: the waiter takes over correctly."""
+    calls: list[int] = []
+    _ok_fetcher(monkeypatch, calls)
+    # Busy while the first snapshots are unreadable, then the holder releases.
+    store = FlakyStore(lease="busy", fail_reads_from=2, acquirable_from=2)
+    rate_cache = _rate_cache(store, wait_poll_seconds=0.005, wait_max_seconds=1.0)
+
+    snapshot, stale = _run(rate_cache.snapshot())
+
+    assert (stale, snapshot.rates["USD"]) == (False, Decimal("90.5"))
+    assert len(calls) == 1
+    assert store.acquired == 1, "the free lease must be taken before fetching"
+    assert store.released == 1
+    # The owned refresh publishes through the guarded path with its own token.
+    assert store.save_if_owner_calls == [store.lease_token]
+    assert len(store.saved) == 1
+
+
+def test_a_snapshot_published_while_acquiring_is_adopted_without_a_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner re-checks the document after taking the lease (no extra request)."""
+    calls: list[int] = []
+    _ok_fetcher(monkeypatch, calls)
+    # Nothing on the first read; the holder's document appears right after this
+    # worker acquires the now-free lease.
+    store = FlakyStore(
+        lease="acquirable",
+        publish_at_read=2,
+        pending=_snapshot(usd="93"),
+    )
+    rate_cache = _rate_cache(store)
+
+    snapshot, stale = _run(rate_cache.snapshot())
+
+    assert (stale, snapshot.rates["USD"]) == (False, Decimal(93))
+    assert calls == [], "an already published document must not be fetched again"
+    assert store.acquired == 1
+    assert store.released == 1
+    assert store.saved == [], "adopting a document never rewrites it"
+
+
+def test_a_rejected_guarded_write_still_returns_the_fetched_rates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Losing ownership at publication time must not lose the local result."""
+    calls: list[int] = []
+    _ok_fetcher(monkeypatch, calls)
+    store = FlakyStore(lease="acquirable")
+    # The lease was replaced by a newer owner between fetch and publication.
+    store.lease_token = "someone-else"
+    rate_cache = _rate_cache(store)
+
+    snapshot, stale = _run(rate_cache.snapshot())
+
+    assert (stale, snapshot.rates["USD"]) == (False, Decimal("90.5"))
+    assert store.save_if_owner_calls == ["token"]
+    assert store.saved == [], "a rejected guarded write must not publish"
+    assert rate_cache._snapshot is not None, "the local snapshot keeps the new rates"
+    assert rate_cache._snapshot.rates["USD"] == Decimal("90.5")

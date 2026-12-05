@@ -900,6 +900,8 @@ class FakeStore:
         self.shared_stale = False
         self.publish_after = publish_after
         self.pending = pending
+        self.lease_token = "token"
+        self.save_if_owner_calls: list[str] = []
 
     async def read(self) -> service.SharedSnapshotRead:
         self.loads += 1
@@ -924,9 +926,20 @@ class FakeStore:
         return read.snapshot, read.stale
 
     async def save(self, snapshot: service.RateSnapshot) -> None:
+        """Unguarded write, kept so a regression back to it stays visible."""
         self.saved.append(snapshot)
         self.shared = snapshot
         self.shared_stale = False
+
+    async def save_if_owner(self, snapshot: service.RateSnapshot, token: str) -> bool:
+        """Guarded publication: accepted only for the token this store issued."""
+        self.save_if_owner_calls.append(token)
+        if not token or token != self.lease_token:
+            return False
+        self.saved.append(snapshot)
+        self.shared = snapshot
+        self.shared_stale = False
+        return True
 
     async def acquire(self) -> cache.LeaseResult:
         if self.lease == "acquired":
@@ -1271,7 +1284,8 @@ def test_shared_store_is_a_noop_without_redis(
     async def scenario() -> None:
         assert await store.load() is None
         assert await store.acquire() == cache_module.LeaseResult(status="unavailable")
-        await store.save(_snapshot(FIXED_WALL_CLOCK))
+        # Without a client no guarded publication can succeed either.
+        assert await store.save_if_owner(_snapshot(FIXED_WALL_CLOCK), "token") is False
         await store.release(cache_module.LeaseResult(status="unavailable"))
 
     _run(scenario())

@@ -14,6 +14,7 @@ from typing import Any
 import redis
 
 PUBLISH_MARKER = "redis.call('SET', KEYS[2]"
+COMPARE_AND_SET_MARKER = "redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])"
 RELEASE_MARKER = "redis.call('DEL', KEYS[1])"
 
 
@@ -202,7 +203,16 @@ class FakeAsyncRedis:
                 self.store.pop(key, None)
                 self.expires_at.pop(key, None)
                 return 1
-        return 0
+            return 0
+        if COMPARE_AND_SET_MARKER in script:
+            # Token-checked publication: compare the lease with the caller's token
+            # and write the document in one step, exactly like the real script.
+            lease, document, token, payload, ttl = params
+            if self._read(lease) == token:
+                self._write(document, payload, int(ttl))
+                return 1
+            return 0
+        raise AssertionError("the cache layer issued an unexpected async script")
 
     async def aclose(self) -> None:
         self.closed = True

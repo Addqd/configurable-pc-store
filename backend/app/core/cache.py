@@ -108,6 +108,18 @@ _RELEASE_LEASE_SCRIPT: Final = (
     "return 0"
 )
 
+# Store a shared document only while the caller still owns its refresh lease. The
+# comparison and the write happen inside one script, so a worker whose lease
+# expired (and was re-acquired by someone else) cannot overwrite the newer owner's
+# document, even when its own provider request finishes later.
+_WRITE_SNAPSHOT_IF_OWNER_SCRIPT: Final = (
+    "if redis.call('GET', KEYS[1]) == ARGV[1] then "
+    "redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3]) "
+    "return 1 "
+    "end "
+    "return 0"
+)
+
 # ------------------------------------------------------------------- metrics
 
 
@@ -591,7 +603,12 @@ async def async_read_snapshot(name: str) -> str | None:
 
 
 async def async_write_snapshot(name: str, payload: str, ttl: int) -> bool:
-    """Store a shared snapshot document; a failure is never fatal."""
+    """Store a shared snapshot document; a failure is never fatal.
+
+    Unconditional: for seeding and tests. A refresh path must use
+    `async_write_snapshot_if_owner()` so it cannot overwrite another worker's
+    document after losing the lease.
+    """
     client = get_async_client()
     if client is None:
         return False
@@ -601,6 +618,37 @@ async def async_write_snapshot(name: str, payload: str, ttl: int) -> bool:
     except (RedisError, OSError) as exc:
         _note_failure("snapshot write", exc)
         return False
+
+
+async def async_write_snapshot_if_owner(
+    name: str, payload: str, ttl: int, token: str
+) -> bool:
+    """Store a shared snapshot only while ``token`` still owns its refresh lease.
+
+    One atomic Lua script compares the lease value with the caller's token and
+    writes only on a match, so the validity check and the write cannot be split by
+    a competing worker. Returns ``False`` when the lease is absent, belongs to
+    another worker, the token is empty, or Redis cannot answer.
+    """
+    if not token:
+        return False
+    client = get_async_client()
+    if client is None:
+        return False
+    try:
+        stored = await client.eval(
+            _WRITE_SNAPSHOT_IF_OWNER_SCRIPT,
+            2,
+            lease_key(name),
+            snapshot_key(name),
+            token,
+            payload,
+            ttl,
+        )
+    except (RedisError, OSError) as exc:
+        _note_failure("snapshot write", exc)
+        return False
+    return bool(stored)
 
 
 @dataclass(frozen=True, slots=True)

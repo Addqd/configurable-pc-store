@@ -161,7 +161,153 @@ def test_an_unreachable_redis_reports_unavailable_and_never_blocks(
         assert (await cache.async_acquire_lease(NAME)).status == "unavailable"
         assert await cache.async_read_snapshot(NAME) is None
         assert await cache.async_write_snapshot(NAME, "{}", 10) is False
+        assert (
+            await cache.async_write_snapshot_if_owner(NAME, "{}", 10, "token") is False
+        )
         # Releasing without a lease must be a no-op, not an error.
         await cache.async_release_lease(NAME, "token")
+
+    _run(scenario())
+
+
+# ── Token-checked atomic publication ───────────────────────────────────────
+
+
+def test_the_lease_owner_writes_the_snapshot_with_the_retention_ttl(
+    async_client: FakeAsyncRedis,
+) -> None:
+    async def scenario() -> None:
+        holder = await cache.async_acquire_lease(NAME)
+        assert holder.status == "acquired"
+
+        stored = await cache.async_write_snapshot_if_owner(
+            NAME, '{"rates": {"USD": "92"}}', 3600, holder.token
+        )
+
+        assert stored is True
+        assert (
+            async_client.store[cache.snapshot_key(NAME)] == '{"rates": {"USD": "92"}}'
+        )
+        assert async_client.expires_at[cache.snapshot_key(NAME)] == (
+            async_client.clock() + 3600
+        )
+
+    _run(scenario())
+
+
+def test_a_wrong_token_cannot_write_the_snapshot(
+    async_client: FakeAsyncRedis,
+) -> None:
+    async def scenario() -> None:
+        holder = await cache.async_acquire_lease(NAME)
+        assert holder.status == "acquired"
+
+        stored = await cache.async_write_snapshot_if_owner(
+            NAME, '{"rates": {}}', 60, "some-other-token"
+        )
+
+        assert stored is False
+        assert cache.snapshot_key(NAME) not in async_client.store
+        # The holder's lease is untouched as well.
+        assert async_client.store[cache.lease_key(NAME)] == holder.token
+
+    _run(scenario())
+
+
+def test_an_empty_token_can_never_write_the_snapshot(
+    async_client: FakeAsyncRedis,
+) -> None:
+    async def scenario() -> None:
+        await cache.async_acquire_lease(NAME)
+
+        assert (
+            await cache.async_write_snapshot_if_owner(NAME, "payload", 60, "") is False
+        )
+        assert cache.snapshot_key(NAME) not in async_client.store
+
+    _run(scenario())
+
+
+def test_an_expired_lease_cannot_write_the_snapshot(
+    async_client: FakeAsyncRedis,
+) -> None:
+    async def scenario() -> None:
+        holder = await cache.async_acquire_lease(NAME)
+        assert holder.status == "acquired"
+        # The worker keeps fetching while its lease expires underneath it.
+        async_client.clock.advance(cache.SNAPSHOT_LEASE_SECONDS + 1)
+
+        stored = await cache.async_write_snapshot_if_owner(
+            NAME, '{"rates": {}}', 60, holder.token
+        )
+
+        assert stored is False
+        assert cache.snapshot_key(NAME) not in async_client.store
+
+    _run(scenario())
+
+
+def test_a_previous_owner_cannot_overwrite_the_new_owners_snapshot(
+    async_client: FakeAsyncRedis,
+) -> None:
+    """Worker A finishes after losing the lease; B's document must survive."""
+
+    async def scenario() -> None:
+        old_owner = await cache.async_acquire_lease(NAME)
+        assert old_owner.status == "acquired"
+        async_client.clock.advance(cache.SNAPSHOT_LEASE_SECONDS + 1)  # A's lease dies
+
+        new_owner = await cache.async_acquire_lease(NAME)
+        assert new_owner.status == "acquired"
+        assert (
+            await cache.async_write_snapshot_if_owner(
+                NAME, '{"rates": {"USD": "new"}}', 60, new_owner.token
+            )
+            is True
+        )
+
+        # A finally completes its provider request and tries to publish.
+        stale_write = await cache.async_write_snapshot_if_owner(
+            NAME, '{"rates": {"USD": "old"}}', 60, old_owner.token
+        )
+
+        assert stale_write is False
+        assert await cache.async_read_snapshot(NAME) == '{"rates": {"USD": "new"}}'
+
+    _run(scenario())
+
+
+def test_a_redis_failure_during_the_guarded_write_reports_failure(
+    async_client: FakeAsyncRedis,
+) -> None:
+    async def scenario() -> None:
+        holder = await cache.async_acquire_lease(NAME)
+        assert holder.status == "acquired"
+        async_client.fail_with(cache.RedisError("redis is gone"))
+
+        stored = await cache.async_write_snapshot_if_owner(
+            NAME, '{"rates": {}}', 60, holder.token
+        )
+
+        assert stored is False
+        assert cache.snapshot_key(NAME) not in async_client.store
+
+    _run(scenario())
+
+
+def test_the_release_stays_token_checked_after_a_guarded_write(
+    async_client: FakeAsyncRedis,
+) -> None:
+    async def scenario() -> None:
+        holder = await cache.async_acquire_lease(NAME)
+        await cache.async_write_snapshot_if_owner(NAME, "payload", 60, holder.token)
+
+        # A different token must not remove the lease, the holder's must.
+        await cache.async_release_lease(NAME, "other")
+        assert async_client.store[cache.lease_key(NAME)] == holder.token
+        await cache.async_release_lease(NAME, holder.token)
+        assert cache.lease_key(NAME) not in async_client.store
+        # Releasing never removes the document itself.
+        assert await cache.async_read_snapshot(NAME) == "payload"
 
     _run(scenario())
