@@ -244,6 +244,11 @@ def reviews_changed(
     groups = [
         target(cache_policy.PRODUCT_DETAIL),
         target(cache_policy.CATALOG_PRODUCTS),
+        # Similar-product summaries carry the same `_ratings()` aggregate (average
+        # rating and review count) as a product detail or a catalog card, so they
+        # are invalidated with them: otherwise a published review left stale
+        # ratings in the recommendations for the whole 300 s TTL.
+        target(cache_policy.CATALOG_SIMILAR),
         target(cache_policy.ADMIN_STATS),
     ]
     if public:
@@ -333,6 +338,9 @@ def user_deleted(
                 target(cache_policy.REVIEWS_PUBLIC),
                 target(cache_policy.PRODUCT_DETAIL),
                 target(cache_policy.CATALOG_PRODUCTS),
+                # The cascade removed published reviews, which changes the ratings
+                # shown for *other* products in the recommendations.
+                target(cache_policy.CATALOG_SIMILAR),
             )
         )
     if favorited:

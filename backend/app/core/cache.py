@@ -544,17 +544,50 @@ def cached[T](
 
 # ------------------------------------------- shared snapshots (async, generic)
 
+#: Transport state of a shared-snapshot read. Kept explicit so a caller can tell
+#: "no document yet" from "the cache is unreachable".
+type SnapshotStatus = Literal["available", "missing", "unavailable"]
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotRead:
+    """Outcome of reading one shared snapshot document from Redis.
+
+    The three states are deliberately distinct, because "no document yet" and
+    "Redis is gone" must lead to different decisions:
+
+    * ``available`` — the document was read and is in ``payload``;
+    * ``missing`` — Redis answered, but no document is stored;
+    * ``unavailable`` — the client is absent or an actual Redis/network operation
+      failed.
+
+    Corrupt or unusable *content* is never reported here: that is a data
+    condition detected by the caller's decoder, not a transport failure.
+    """
+
+    status: SnapshotStatus = "unavailable"
+    payload: str | None = None
+
+
+async def async_read_snapshot_status(name: str) -> SnapshotRead:
+    """Read a shared snapshot document, keeping the transport state explicit."""
+    client = get_async_client()
+    if client is None:
+        return SnapshotRead(status="unavailable")
+    try:
+        payload = _as_text(await client.get(snapshot_key(name)))
+    except (RedisError, OSError) as exc:
+        _note_failure("snapshot read", exc)
+        return SnapshotRead(status="unavailable")
+    if payload is None:
+        return SnapshotRead(status="missing")
+    return SnapshotRead(status="available", payload=payload)
+
 
 async def async_read_snapshot(name: str) -> str | None:
     """Read a raw shared snapshot document, or ``None`` when unavailable."""
-    client = get_async_client()
-    if client is None:
-        return None
-    try:
-        return _as_text(await client.get(snapshot_key(name)))
-    except (RedisError, OSError) as exc:
-        _note_failure("snapshot read", exc)
-        return None
+    read = await async_read_snapshot_status(name)
+    return read.payload
 
 
 async def async_write_snapshot(name: str, payload: str, ttl: int) -> bool:

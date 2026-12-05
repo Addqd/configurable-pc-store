@@ -881,7 +881,7 @@ class FakeStore:
     """Stand-in for `SharedSnapshotStore` with controllable lease behaviour.
 
     `publish_after` models a lease holder that publishes its snapshot while a
-    waiting worker is polling: the document appears on the Nth `load()` call.
+    waiting worker is polling: the document appears on the Nth `read()` call.
     """
 
     def __init__(
@@ -901,7 +901,7 @@ class FakeStore:
         self.publish_after = publish_after
         self.pending = pending
 
-    async def load(self) -> tuple[service.RateSnapshot, bool] | None:
+    async def read(self) -> service.SharedSnapshotRead:
         self.loads += 1
         if (
             self.publish_after is not None
@@ -912,8 +912,16 @@ class FakeStore:
             self.shared_stale = False
             self.pending = None
         if self.shared is None:
+            return service.SharedSnapshotRead(status="missing")
+        return service.SharedSnapshotRead(
+            status="available", snapshot=self.shared, stale=self.shared_stale
+        )
+
+    async def load(self) -> tuple[service.RateSnapshot, bool] | None:
+        read = await self.read()
+        if read.snapshot is None:
             return None
-        return self.shared, self.shared_stale
+        return read.snapshot, read.stale
 
     async def save(self, snapshot: service.RateSnapshot) -> None:
         self.saved.append(snapshot)

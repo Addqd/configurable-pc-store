@@ -673,7 +673,10 @@ def _commit_product_update(
             reason="SKU or slug conflict",
         )
         raise ConflictError("SKU or slug already exists") from None
-    cache_invalidation.catalog_changed(db)
+    # A product edit can change `is_active` (see `_apply_product_fields`), and the
+    # gallery endpoint caches its 404 decision inside the loader, so the gallery
+    # generation moves whenever activity changes. Ordinary edits leave it alone.
+    cache_invalidation.catalog_changed(db, product_images="is_active" in changed)
     cache_invalidation.product_options_changed(db)
     event_service.record_event(
         db,
@@ -702,9 +705,12 @@ def deactivate_product(
         # Idempotent soft delete: no business change, therefore no duplicate event.
         return
     product.is_active = False
-    # Deactivation is a real Product change, so the optimistic version moves.
+    # Deactivation is a real Product change, so the optimistic version moves. The
+    # gallery generation moves with it: the activity check lives inside the gallery
+    # loader, which a cache HIT would otherwise skip, so an inactive product would
+    # keep answering 200 instead of 404.
     touch_product(db, product)
-    cache_invalidation.catalog_changed(db)
+    cache_invalidation.catalog_changed(db, product_images=True)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,

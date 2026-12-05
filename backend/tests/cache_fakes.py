@@ -149,6 +149,12 @@ class FakeAsyncRedis:
         if self.failure is not None:
             raise self.failure
 
+    def fail_with(self, error: Exception) -> None:
+        self.failure = error
+
+    def recover(self) -> None:
+        self.failure = None
+
     def _expired(self, key: str) -> bool:
         deadline = self.expires_at.get(key)
         return deadline is not None and self.clock() >= deadline
@@ -233,6 +239,10 @@ class FakeSession:
 
     def get_nested_transaction(self) -> FakeTransaction | None:
         return self._nested
+
+    # -- collaborators used by the admin write paths -----------------------
+    def refresh(self, *args: Any, **kwargs: Any) -> None:
+        """No-op: the doubles never hold database state to expire."""
 
     # -- event emitters ---------------------------------------------------
     def open_savepoint(self) -> FakeTransaction:
