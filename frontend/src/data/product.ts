@@ -58,6 +58,14 @@ export interface Product {
    * but is never presented as purchasable.
    */
   isActive?: boolean
+  /**
+   * Server category slug of the summary (`item.category.slug`).
+   *
+   * Front-end only, never a backend column change. It lets presentation code
+   * classify a product (for example the 3:2 artwork of prebuilt PCs) from stable
+   * API data instead of depending on a localized display name.
+   */
+  categorySlug?: string
 }
 
 /** Look up one structured characteristic by its stable code. */

@@ -1,7 +1,7 @@
 import type { CharacteristicValueOut, PaginatedProductsOut, FilterOptionsOut, ListProductsApiV1ProductsGetParams, ProductDetailOut } from './generated/model'
 import type { Product, ProductCharacteristic } from '../data/product'
 import type { EnrichedProduct } from '../data/productDetails'
-import { CATEGORY_SLUG_MAP, type FilterState } from '../data/catalogModel'
+import { CATEGORY_SLUG_MAP, PAGE_SIZE, type FilterState } from '../data/catalogModel'
 
 /** One API characteristic row mapped to the front-end shape. */
 function toCharacteristic(row: CharacteristicValueOut): ProductCharacteristic {
@@ -24,6 +24,9 @@ export function productFromSummary(item: PaginatedProductsOut['items'][number]):
   return {
     id: item.id, slug: item.slug, name: item.name, price: Number(item.price),
     image: item.cover_image_url, category: item.category.name, type: item.product_type.name,
+    // The slug rides along with the display name: presentation code (the 3:2
+    // prebuilt artwork) reads stable API data, not a localized label.
+    categorySlug: item.category.slug,
     manufacturer: item.manufacturer.name, color: item.color ?? undefined,
     rating: item.average_rating ?? 0, reviewCount: item.review_count ?? 0,
     specs: lines, shortSpecs: lines, characteristics: short,
@@ -117,7 +120,10 @@ export function resolveCatalogQuery(filters: FilterState, query: string, page: n
   const manufacturers = resolveSelection(filters.manufacturers, options?.manufacturers)
   return {
     params: {
-      page, page_size: 49, q: query || undefined,
+      // One page size for the public catalogue and the favorites page: both read
+      // the shared constant, and the server keeps accepting it (its own maximum
+      // stays 49 and is not changed here).
+      page, page_size: PAGE_SIZE, q: query || undefined,
       categories: categories.slugs.join(',') || undefined,
       types: types.slugs.join(',') || undefined,
       manufacturers: manufacturers.slugs.join(',') || undefined,

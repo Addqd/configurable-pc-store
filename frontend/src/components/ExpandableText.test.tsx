@@ -8,10 +8,11 @@ import { ExpandableText } from './ExpandableText'
  * node (`getBoundingClientRect`) and the real computed line-height.
  */
 const LINE_HEIGHT = 20
-/** One and two lines fit without any control. */
+/** Up to three lines fit without any control: a review needs a fourth one. */
 const TWO_LINES = LINE_HEIGHT * 2
-/** The collapsed region: three line boxes, the third one faded. */
 const THREE_LINES = LINE_HEIGHT * 3
+/** The first height that earns a control, and the collapsed region: three boxes, the third faded. */
+const FOUR_LINES = LINE_HEIGHT * 4
 
 let textHeight = LINE_HEIGHT
 let resizeCallbacks: Array<() => void> = []
@@ -64,6 +65,20 @@ const setup = (text = 'Длинный текст отзыва', expandLabel = '�
   return result
 }
 
+/** The product-description window: 4 readable lines, 5 visible, 5 as the threshold. */
+const setupDescription = (text = 'Описание товара') => render(
+  <ExpandableText
+    text={text}
+    className="text-base"
+    expandLabel="Развернуть"
+    collapseLabel="Свернуть"
+    controlClassName="mt-4 flex justify-center"
+    previewLines={4}
+    collapsedLines={5}
+    expandThresholdLines={5}
+  />,
+)
+
 /** The element that carries the three-line clip. */
 const clipOf = (paragraph: HTMLElement) => paragraph.parentElement as HTMLElement
 const paragraph = () => document.querySelector('p') as HTMLElement
@@ -74,6 +89,7 @@ describe('ExpandableText', () => {
   it.each([
     ['a single line', LINE_HEIGHT],
     ['exactly two lines', TWO_LINES],
+    ['exactly three lines', THREE_LINES],
   ])('shows %s in full, with no control and no blur', (_label, height) => {
     textHeight = height
     setup()
@@ -85,8 +101,8 @@ describe('ExpandableText', () => {
     expect(clipOf(paragraph()).style.overflow).toBe('')
   })
 
-  it('collapses an exactly three-line text and offers the expand control', () => {
-    textHeight = THREE_LINES
+  it('collapses an exactly four-line text and offers the expand control', () => {
+    textHeight = FOUR_LINES
     setup()
 
     const button = control() as HTMLButtonElement
@@ -103,7 +119,7 @@ describe('ExpandableText', () => {
   })
 
   it('clips text longer than three lines to the same three line boxes', () => {
-    // Five lines: the threshold is two, the clip remains three.
+    // Five lines: the threshold is three, the clip remains three.
     textHeight = LINE_HEIGHT * 5
     setup()
 
@@ -113,7 +129,7 @@ describe('ExpandableText', () => {
   })
 
   it('positions the blur over the third line only, never the first two', () => {
-    textHeight = THREE_LINES
+    textHeight = FOUR_LINES
     setup()
 
     const fade = overlay()!
@@ -134,7 +150,7 @@ describe('ExpandableText', () => {
     // The endpoint is the colour behind the text: `--color-surface` by default, or
     // the value a caller sets through `--expandable-text-fade-background` (the store
     // reply panel is surface-3). No caller loses the previous appearance.
-    textHeight = THREE_LINES
+    textHeight = FOUR_LINES
     setup()
 
     expect(overlay()!.style.background).toContain(
@@ -146,14 +162,14 @@ describe('ExpandableText', () => {
     // Any spacing above the paragraph (a margin on it, padding on the box) moves
     // the text down; the blur has to move with the text, not stay at 2 lines.
     vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(4)
-    textHeight = THREE_LINES
+    textHeight = FOUR_LINES
     setup()
 
     expect(overlay()!.style.top).toBe(`${4 + LINE_HEIGHT * 2}px`)
   })
 
   it('expands to the complete text and collapses back to the exact preview', () => {
-    textHeight = THREE_LINES
+    textHeight = FOUR_LINES
     setup()
 
     fireEvent.click(control()!)
@@ -174,7 +190,7 @@ describe('ExpandableText', () => {
   })
 
   it('keeps the collapsed text and the expanded text independent per instance', () => {
-    textHeight = THREE_LINES
+    textHeight = FOUR_LINES
     render(
       <>
         <ExpandableText text="Первый отзыв" className="text-sm" expandLabel="Развернуть" collapseLabel="Свернуть" />
@@ -199,13 +215,13 @@ describe('ExpandableText', () => {
     expect(buttons[1].getAttribute('aria-expanded')).toBe('true')
   })
 
-  it('re-measures when a width change re-wraps a two-line text onto a third line', () => {
-    textHeight = TWO_LINES
+  it('re-measures when a width change re-wraps a three-line text onto a fourth line', () => {
+    textHeight = THREE_LINES
     setup()
     expect(control()).toBeNull()
 
-    // A narrower container wraps the same text onto a third line.
-    textHeight = THREE_LINES
+    // A narrower container wraps the same text onto a fourth line.
+    textHeight = FOUR_LINES
     act(() => { resizeCallbacks.forEach(report => report()) })
 
     expect(control()).toBeTruthy()
@@ -213,7 +229,7 @@ describe('ExpandableText', () => {
     expect(clipOf(paragraph()).style.maxHeight).toBe(`${THREE_LINES}px`)
 
     // Widening it again removes the control and the decoration.
-    textHeight = TWO_LINES
+    textHeight = THREE_LINES
     act(() => { resizeCallbacks.forEach(report => report()) })
 
     expect(control()).toBeNull()
@@ -222,11 +238,11 @@ describe('ExpandableText', () => {
   })
 
   it('re-measures when the text itself changes', () => {
-    textHeight = TWO_LINES
+    textHeight = THREE_LINES
     const { rerender } = setup('Короткий текст')
     expect(control()).toBeNull()
 
-    textHeight = LINE_HEIGHT * 4
+    textHeight = FOUR_LINES
     rerender(<ExpandableText text="Совсем другой, гораздо более длинный текст" className="text-sm" expandLabel="Развернуть" collapseLabel="Свернуть" />)
 
     expect(control()).toBeTruthy()
@@ -234,9 +250,103 @@ describe('ExpandableText', () => {
   })
 
   it('disconnects its observer on unmount', () => {
-    textHeight = THREE_LINES
+    textHeight = FOUR_LINES
     const { unmount } = setup()
     unmount()
     expect(disconnect).toHaveBeenCalled()
+  })
+})
+
+describe('ExpandableText — configurable preview window', () => {
+  it('keeps the review geometry when no window is configured', () => {
+    // The default is what the review bodies rely on: 2 readable lines, 3 visible,
+    // and a control only once a fourth line exists.
+    textHeight = FOUR_LINES
+    setup()
+
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${LINE_HEIGHT * 3}px`)
+    expect(overlay()!.style.top).toBe(`${LINE_HEIGHT * 2}px`)
+    expect(overlay()!.style.height).toBe(`${LINE_HEIGHT}px`)
+  })
+
+  it.each([
+    ['a single line', LINE_HEIGHT],
+    ['four lines', LINE_HEIGHT * 4],
+    ['exactly five lines', LINE_HEIGHT * 5],
+  ])('shows %s in full, with no control and no blur', (_label, height) => {
+    textHeight = height
+    setupDescription()
+
+    expect(control()).toBeNull()
+    expect(overlay()).toBeNull()
+    expect(clipOf(paragraph()).style.maxHeight).toBe('')
+    expect(clipOf(paragraph()).style.overflow).toBe('')
+  })
+
+  it('collapses a six-line text to five visible lines and expands it again', () => {
+    textHeight = LINE_HEIGHT * 6
+    setupDescription()
+
+    const button = control() as HTMLButtonElement
+    expect(button).toBeTruthy()
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    // Five visible line boxes, of which the fifth is the faded one.
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${LINE_HEIGHT * 5}px`)
+    expect(overlay()!.style.top).toBe(`${LINE_HEIGHT * 4}px`)
+    expect(overlay()!.style.height).toBe(`${LINE_HEIGHT}px`)
+    // The control sits in the caller's wrapper, not on the measured paragraph.
+    expect(button.parentElement!.className).toBe('mt-4 flex justify-center')
+
+    fireEvent.click(button)
+    expect((control() as HTMLButtonElement).getAttribute('aria-expanded')).toBe('true')
+    expect(clipOf(paragraph()).style.maxHeight).toBe('')
+    expect(overlay()).toBeNull()
+
+    fireEvent.click(control()!)
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${LINE_HEIGHT * 5}px`)
+    expect(overlay()).toBeTruthy()
+  })
+
+  it('re-measures a width change against the configured threshold', () => {
+    textHeight = LINE_HEIGHT * 5
+    setupDescription()
+    expect(control()).toBeNull()
+
+    // One more rendered line crosses the threshold.
+    textHeight = LINE_HEIGHT * 6
+    act(() => { resizeCallbacks.forEach(report => report()) })
+    expect(control()).toBeTruthy()
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${LINE_HEIGHT * 5}px`)
+
+    textHeight = LINE_HEIGHT * 5
+    act(() => { resizeCallbacks.forEach(report => report()) })
+    expect(control()).toBeNull()
+    expect(clipOf(paragraph()).style.maxHeight).toBe('')
+  })
+
+  it('does not change the review window when a description instance is on screen', () => {
+    textHeight = FOUR_LINES
+    render(
+      <>
+        <ExpandableText text="Отзыв" className="text-sm" expandLabel="Развернуть" collapseLabel="Свернуть" />
+        <ExpandableText
+          text="Описание"
+          className="text-base"
+          expandLabel="Развернуть"
+          collapseLabel="Свернуть"
+          previewLines={4}
+          collapsedLines={5}
+          expandThresholdLines={5}
+        />
+      </>,
+    )
+
+    // A four-line review collapses while a description of the same height does not.
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(1)
+    const reviewParagraph = screen.getByText('Отзыв')
+    expect((reviewParagraph.parentElement as HTMLElement).style.maxHeight).toBe(`${LINE_HEIGHT * 3}px`)
+    const descriptionParagraph = screen.getByText('Описание')
+    expect((descriptionParagraph.parentElement as HTMLElement).style.maxHeight).toBe('')
   })
 })

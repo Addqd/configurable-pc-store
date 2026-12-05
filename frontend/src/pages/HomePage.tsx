@@ -52,7 +52,8 @@ export function HomePage() {
             />
           </div>
 
-          {/* Product Sections: each section owns its request and its own state. */}
+          {/* Product Sections: each section owns its request and its own state, and
+              every card shares the same storefront thumbnail geometry. */}
           <ProductSection
             titleKey="home.categories.prebuilt"
             icon={HiMiniCube}

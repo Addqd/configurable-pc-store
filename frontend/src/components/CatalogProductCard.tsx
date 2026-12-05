@@ -9,6 +9,8 @@ import { FiShoppingCart } from 'react-icons/fi'
 import { Link } from 'react-router'
 import { Skeleton } from './ui/skeleton'
 import { useImageLoadState } from './ui/useImageLoadState'
+import { CATALOG_CARD_XL } from './catalogCardGeometry'
+import { isPrebuiltProduct, PREBUILT_MEDIA_FRAME } from './productCardImage'
 
 export function CatalogProductCard({ product, variant = 'catalog' }: { product: Product; variant?: 'catalog' | 'carousel' }) {
   const { t, i18n } = useTranslation()
@@ -20,6 +22,10 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
   const rating = product.rating
   const reviewCount = product.reviewCount
   const { state: imageState, imgRef, onLoad, onError } = useImageLoadState()
+  // Prebuilt PCs ship 3:2 artwork, so their picture gets a genuine 3:2 frame inside
+  // the shared 4:3 slot. The slot keeps its height — that is what aligns the
+  // content block of a mixed row — and the frame is what states the real ratio.
+  const prebuilt = isPrebuiltProduct(product)
   // Structured short characteristics are formatted for the active language;
   // the pre-formatted demo lines are only a fallback.
   const lines = characteristicLines(product.characteristics, product.shortSpecs ?? product.specs, {
@@ -41,10 +47,14 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
       <Link to={`/products/${product.slug}`} className="absolute inset-0 z-10 rounded-lg" aria-label={t('product.details_label', { name: product.name })} />
       <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-surface-3">
         {imageState === 'loading' && <Skeleton className="absolute inset-0 rounded-none" />}
-        <img ref={imgRef} src={product.image} alt={product.name} loading="lazy" onLoad={onLoad} onError={onError} className="h-full w-full object-contain p-2" />
+        {prebuilt
+          ? <span className={`relative ${PREBUILT_MEDIA_FRAME}`}>
+            <img ref={imgRef} src={product.image} alt={product.name} loading="lazy" onLoad={onLoad} onError={onError} className="h-full w-full object-contain" />
+          </span>
+          : <img ref={imgRef} src={product.image} alt={product.name} loading="lazy" onLoad={onLoad} onError={onError} className={`h-full w-full object-contain p-2${compact ? '' : ` ${CATALOG_CARD_XL.imagePadding}`}`} />}
       </div>
-      <div className={compact ? 'flex flex-1 flex-col p-3' : 'flex flex-1 flex-col p-2.5'}>
-        {!compact && <p className="mb-0.5 truncate text-[11px] text-text-muted" title={catalogDisplay(product.category)}>{catalogDisplay(product.category)}</p>}
+      <div className={compact ? 'flex flex-1 flex-col p-3' : `flex flex-1 flex-col p-2.5 ${CATALOG_CARD_XL.padding}`}>
+        {!compact && <p className={`mb-0.5 truncate text-[11px] text-text-muted ${CATALOG_CARD_XL.category}`} title={catalogDisplay(product.category)}>{catalogDisplay(product.category)}</p>}
         {/* One flex column holds the name, the characteristics and (in the catalogue)
             the rating, and distributes the remaining space between them: a one-line
             name leaves more of that space, a two-line name leaves less, and the last
@@ -55,10 +65,10 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
             nothing. The compact card keeps the rating outside its reserved name block. */}
         <div className={compact
           ? 'mb-1.5 flex min-h-[2.75rem] flex-col justify-between gap-1'
-          : 'flex min-h-[6.25rem] flex-1 flex-col justify-between'}>
+          : `flex min-h-[6.25rem] flex-1 flex-col justify-between ${CATALOG_CARD_XL.reservedBlock}`}>
           <p className={compact
             ? 'text-sm font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'
-            : 'mb-1 text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'} title={product.name}>{product.name}</p>
+            : `mb-1 text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary ${CATALOG_CARD_XL.title}`} title={product.name}>{product.name}</p>
           {compact
             ? lines.length > 0 && <p className="overflow-hidden whitespace-nowrap text-[11px] leading-4 text-text-muted mask-r-from-85%" title={compactLine}>
               {lines.map((spec, i) => (
@@ -68,10 +78,10 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
                 </Fragment>
               ))}
             </p>
-            : <div className="mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted">
+            : <div className={`mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted ${CATALOG_CARD_XL.characteristics}`}>
               {lines.map((spec,i) => <p key={`${i}-${spec}`} className="truncate" title={spec}>{spec}</p>)}
             </div>}
-          {!compact && ratingRow('flex min-h-5 items-center gap-1 text-[11px]')}
+          {!compact && ratingRow(`flex min-h-5 items-center gap-1 text-[11px] ${CATALOG_CARD_XL.rating}`)}
         </div>
         {compact && ratingRow('mt-auto flex min-h-5 items-center gap-1 text-[11px]')}
         {compact ? (
@@ -83,9 +93,9 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
           </div>
         ) : (
           <>
-            <p className="mt-1 mb-1.5 whitespace-nowrap text-sm font-bold text-text-primary">{formatPrice(product.price)}</p>
-            <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: product.name })}>
-              <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
+            <p className={`mt-1 mb-1.5 whitespace-nowrap text-sm font-bold text-text-primary ${CATALOG_CARD_XL.price}`}>{formatPrice(product.price)}</p>
+            <button type="button" onClick={handleAdd} disabled={add.isPending} className={`relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon ${CATALOG_CARD_XL.cartButton}`} aria-label={t('product.add_to_cart_named', { name: product.name })}>
+              <FiShoppingCart aria-hidden="true" className={`h-4 w-4 ${CATALOG_CARD_XL.cartIcon}`} />
             </button>
           </>
         )}

@@ -1,6 +1,15 @@
 import type { Product } from './product'
 
-export const PAGE_SIZE = 49
+/**
+ * Products per public catalogue page.
+ *
+ * The catalogue is six columns wide at `xl`, so a full page is exactly five
+ * complete rows. Both the public catalogue and the favorites page read this one
+ * constant through `resolveCatalogQuery()`, and both grids' skeletons use it as
+ * their placeholder count, so request, layout and loading state cannot drift
+ * apart.
+ */
+export const PAGE_SIZE = 30
 
 /** Stable keys for individual product categories, including future categories without demo fixtures. */
 export const CATEGORY_SLUG_MAP: Record<string, string> = {

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, within, waitFor } from '@testing-library/react'
 import { createTestQueryClient, render } from '../test-utils'
 import { mockCatalogFetch } from '../test-api'
+import { PAGE_SIZE } from '../data/catalogModel'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { CatalogPage } from './CatalogPage'
 
@@ -54,9 +55,10 @@ const renderCatalog = (client: QueryClient) => render(
 describe('server catalog', () => {
   it('fetches a page and fetches the next page after navigation', async () => {
     setup()
-    expect(within(await screen.findByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(49)
+    // 51 fixtures / PAGE_SIZE 30 → a full first page of 30 and 21 on page 2.
+    expect(within(await screen.findByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(30)
     fireEvent.click(screen.getByRole('link', { name: 'Страница 2' }))
-    await waitFor(() => expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(2))
+    await waitFor(() => expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(21))
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('page=2'))).toBe(true)
   })
   it('sends a selected category to the backend and displays its response', async () => {
@@ -285,7 +287,7 @@ describe('catalog filter drawer and URL synchronization', () => {
 
   it('restores the previous catalogue state on browser Back with the drawer closed', async () => {
     setupWithNavigate()
-    expect(within(await screen.findByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(49)
+    expect(within(await screen.findByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(30)
 
     fireEvent.click(screen.getByRole('button', { name: 'Фильтры' }))
     const dialog = await screen.findByRole('dialog', { name: 'Фильтры' })
@@ -303,7 +305,7 @@ describe('catalog filter drawer and URL synchronization', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'назад' }))
 
-    await waitFor(() => expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(49))
+    await waitFor(() => expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(30))
     expect(screen.queryByRole('dialog', { name: 'Фильтры' })).toBeNull()
 
     // Returning Forward to the filtered URL must not resurrect the discarded draft.
@@ -312,6 +314,91 @@ describe('catalog filter drawer and URL synchronization', () => {
     await waitFor(() => expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')
       .every(card => card.textContent?.includes('Процессоры'))).toBe(true))
     expect(screen.queryByRole('dialog', { name: 'Фильтры' })).toBeNull()
+  })
+})
+
+describe('catalog grid geometry', () => {
+  const items = () => Array.from(screen.getByTestId('catalog-grid').children)
+  const classesOf = (node: Element) => (node.getAttribute('class') ?? '').split(/\s+/)
+
+  it('gives every card the six-column width at xl and keeps the smaller breakpoints', async () => {
+    setup()
+    await screen.findByTestId('catalog-grid')
+
+    for (const item of items()) {
+      const classes = classesOf(item)
+      // Six columns = five 12px gaps = 3.75rem of the row width.
+      expect(classes).toContain('xl:w-[calc((100%-3.75rem)/6)]')
+      // The previous seven-column track must be gone.
+      expect(classes).not.toContain('xl:w-[calc((100%-4.5rem)/7)]')
+      // Two, three, four and five columns below xl are untouched.
+      expect(classes).toContain('w-[calc((100%-0.75rem)/2)]')
+      expect(classes).toContain('sm:w-[calc((100%-1.5rem)/3)]')
+      expect(classes).toContain('md:w-[calc((100%-2.25rem)/4)]')
+      expect(classes).toContain('lg:w-[calc((100%-3rem)/5)]')
+    }
+  })
+
+  it('requests the shared 30-item page and renders five full rows of six', async () => {
+    setup()
+    await screen.findByTestId('catalog-grid')
+
+    expect(PAGE_SIZE).toBe(30)
+    expect(items()).toHaveLength(30)
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('page_size=30'))).toBe(true)
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('page_size=49'))).toBe(false)
+    expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(30)
+  })
+
+  it('serves page 1 and page 2 without a repeated or a missing product', async () => {
+    setup()
+    const firstPage = within(await screen.findByTestId('catalog-grid')).getAllByRole('article')
+    const firstNames = firstPage.map(card => card.textContent ?? '')
+    expect(firstNames).toHaveLength(30)
+
+    fireEvent.click(screen.getByRole('link', { name: 'Страница 2' }))
+    await waitFor(() => expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(21))
+    const secondNames = within(screen.getByTestId('catalog-grid')).getAllByRole('article').map(card => card.textContent ?? '')
+
+    // No product is dropped and none is shown twice across the two pages.
+    expect(secondNames.filter(name => firstNames.includes(name))).toEqual([])
+    expect(new Set([...firstNames, ...secondNames]).size).toBe(51)
+    // The request really moved to the second page, keeping the page size.
+    const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter(url => url.startsWith('/api/v1/products?') || url.includes('/api/v1/products?'))
+    expect(urls.some(url => url.includes('page=2') && url.includes('page_size=30'))).toBe(true)
+  })
+
+  it('repairs an out-of-range page without showing an empty catalogue', async () => {
+    setup('/catalog?page=99')
+
+    // The first response has no rows for page 99, but the catalogue is not empty:
+    // the canonical page is requested and rendered instead.
+    expect(await screen.findByTestId('catalog-grid')).toBeTruthy()
+    expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(21)
+    expect(screen.queryByRole('heading', { name: 'Ничего не найдено' })).toBeNull()
+
+    // One canonical request, and the URL now names the real last page.
+    const pageRequests = vi.mocked(fetch).mock.calls
+      .map(([url]) => String(url))
+      .filter(url => url.includes('/api/v1/products?'))
+    expect(pageRequests.filter(url => url.includes('page=2')).length).toBeGreaterThan(0)
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Страница 2' }).getAttribute('aria-current')).toBe('page'))
+  })
+
+  it('keeps filters in the URL while repairing an out-of-range page', async () => {
+    setup('/catalog?category=gpu&sort=price_asc&page=99')
+
+    expect(await screen.findByTestId('catalog-grid')).toBeTruthy()
+    // The filtered catalogue still has one page, so the repair drops `page` and
+    // keeps the category and the sorting.
+    const named = vi.mocked(fetch).mock.calls.map(([url]) => String(url))
+    expect(named.some(url => url.includes('categories=gpu') && url.includes('sort=price_asc'))).toBe(true)
+    await waitFor(() => {
+      const cards = within(screen.getByTestId('catalog-grid')).getAllByRole('article')
+      expect(cards.length).toBeGreaterThan(0)
+      expect(cards.every(card => card.textContent?.includes('Видеокарты'))).toBe(true)
+    })
+    expect(screen.queryByRole('heading', { name: 'Ничего не найдено' })).toBeNull()
   })
 })
 

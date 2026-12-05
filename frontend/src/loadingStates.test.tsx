@@ -149,7 +149,7 @@ describe('skeleton primitives', () => {
     section.unmount()
 
     const grid = render(<CatalogGridSkeleton />)
-    expect(grid.container.querySelectorAll('[data-testid="catalog-grid-skeleton"] > div')).toHaveLength(49)
+    expect(grid.container.querySelectorAll('[data-testid="catalog-grid-skeleton"] > div')).toHaveLength(30)
     grid.unmount()
 
     const table = render(
@@ -158,6 +158,43 @@ describe('skeleton primitives', () => {
     expect(table.container.querySelectorAll('tbody tr')).toHaveLength(3)
     expect(table.container.querySelectorAll('thead th')).toHaveLength(2)
     expect(table.container.querySelectorAll('tbody tr:first-child td')).toHaveLength(2)
+  })
+
+  it('gives the catalogue skeleton the six-column track and the scaled card geometry', () => {
+    const grid = render(<CatalogGridSkeleton count={2} />)
+    const [first] = Array.from(grid.container.querySelectorAll('[data-testid="catalog-grid-skeleton"] > div'))
+    const track = (first.getAttribute('class') ?? '').split(/\s+/)
+
+    expect(track).toContain('xl:w-[calc((100%-3.75rem)/6)]')
+    expect(track).not.toContain('xl:w-[calc((100%-4.5rem)/7)]')
+    // 2/3/4/5 columns below xl stay as they were.
+    expect(track).toContain('w-[calc((100%-0.75rem)/2)]')
+    expect(track).toContain('lg:w-[calc((100%-3rem)/5)]')
+
+    const card = first.firstElementChild as HTMLElement
+    const content = card.children[1] as HTMLElement
+    const contentClasses = (content.getAttribute('class') ?? '').split(/\s+/)
+    // The loaded card's padding and reserved block, so the rows do not jump.
+    expect(contentClasses).toContain('p-2.5')
+    expect(contentClasses).toContain('xl:p-[11.78px]')
+    const reserved = content.children[1] as HTMLElement
+    expect((reserved.getAttribute('class') ?? '').split(/\s+/)).toContain('xl:min-h-[117.82px]')
+    // The action keeps the scaled height.
+    const action = content.children[content.children.length - 1] as HTMLElement
+    expect((action.getAttribute('class') ?? '').split(/\s+/)).toContain('xl:h-[37.7px]')
+    grid.unmount()
+  })
+
+  it('gives every homepage card the same fixed 96×64 loading viewport', () => {
+    const section = render(<ProductSectionSkeleton cards={2} />)
+    const boxes = [...section.container.querySelectorAll('[data-slot="skeleton"]')]
+      .filter(node => /(^|\s)h-16(\s|$)/.test(node.getAttribute('class') ?? ''))
+    expect(boxes).toHaveLength(2)
+    for (const box of boxes) {
+      expect((box.getAttribute('class') ?? '').split(/\s+/)).toContain('h-16')
+      expect((box.getAttribute('class') ?? '').split(/\s+/)).toContain('w-24')
+    }
+    section.unmount()
   })
 })
 

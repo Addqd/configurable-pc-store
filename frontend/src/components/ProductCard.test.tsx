@@ -81,6 +81,83 @@ describe('ProductCard', () => {
   })
 })
 
+describe('ProductCard image variant', () => {
+  const product = mockProducts[0]
+  const hasClass = (node: Element | null | undefined, name: string) =>
+    (node?.className ?? '').split(/\s+/).includes(name)
+
+  /** The picture box: the wrapper span that owns the skeleton and the `<img>`. */
+  const boxOf = () => {
+    const img = screen.getByAltText(product.name)
+    return { img, wrap: img.parentElement as HTMLElement }
+  }
+
+  it('uses one fixed 96×64 (3:2) thumbnail for every storefront card', () => {
+    render(<MemoryRouter><ProductCard product={product} /></MemoryRouter>)
+    const { img, wrap } = boxOf()
+
+    for (const node of [wrap, img]) {
+      expect(hasClass(node, 'h-16')).toBe(true)
+      expect(hasClass(node, 'w-24')).toBe(true)
+      // The previous 64×64 storefront box is gone.
+      expect(hasClass(node, 'w-16')).toBe(false)
+    }
+    // The picture keeps its aspect ratio instead of being stretched or cropped.
+    expect(hasClass(img, 'object-contain')).toBe(true)
+    expect(hasClass(img, 'object-cover')).toBe(false)
+    // The wrapper still clips and owns the loading placeholder.
+    expect(hasClass(wrap, 'overflow-hidden')).toBe(true)
+    expect(wrap.querySelector('[data-slot="skeleton"]')).toBeTruthy()
+  })
+
+  it('takes no image-variant prop: the geometry is the component\'s own behaviour', () => {
+    // A variant prop would put the box back under a parent's control; the card must
+    // render the same box for a prebuilt PC and for a component.
+    const prebuilt = render(
+      <MemoryRouter>
+        <ProductCard product={{ ...product, id: 901, slug: 'prebuilt-x', category: 'Готовые сборки', categorySlug: 'prebuilt' }} />
+      </MemoryRouter>,
+    )
+    const prebuiltImg = prebuilt.container.querySelector('img') as HTMLImageElement
+    const prebuiltWrap = prebuiltImg.parentElement as HTMLElement
+    expect(hasClass(prebuiltWrap, 'w-24')).toBe(true)
+    expect(hasClass(prebuiltWrap, 'w-16')).toBe(false)
+    expect(prebuiltWrap.className).not.toMatch(/w-\d+ .*w-\d+/)
+    // Exactly one width utility defines the box.
+    expect(prebuiltWrap.className.split(/\s+/).filter(name => /^w-/.test(name))).toHaveLength(1)
+    prebuilt.unmount()
+
+    const gpu = render(<MemoryRouter><ProductCard product={{ ...product, categorySlug: 'gpu' }} /></MemoryRouter>)
+    const gpuImg = gpu.container.querySelector('img') as HTMLImageElement
+    expect((gpuImg.parentElement as HTMLElement).className).toBe(prebuiltWrap.className)
+    gpu.unmount()
+  })
+
+  it('keeps the title, the characteristics, the price and the cart action', () => {
+    render(<MemoryRouter><ProductCard product={product} /></MemoryRouter>)
+    const specs = product.shortSpecs ?? product.specs
+
+    expect(screen.getByText(product.name)).toBeTruthy()
+    expect(screen.getByText(specs.slice(0, 2).join(' • '))).toBeTruthy()
+    expect(screen.getByText(/[\d\s]+ ₽/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Добавить в корзину' })).toBeTruthy()
+    expect(screen.getByRole('link').getAttribute('href')).toBe(`/products/${product.slug}`)
+  })
+
+  it('keeps the thumbnail loading placeholder and the failed-image fallback', () => {
+    render(<MemoryRouter><ProductCard product={product} /></MemoryRouter>)
+    const { img, wrap } = boxOf()
+
+    expect(wrap.querySelector('[data-slot="skeleton"]')).toBeTruthy()
+    fireEvent.load(img)
+    expect(wrap.querySelector('[data-slot="skeleton"]')).toBeNull()
+    // A failed request ends the placeholder for the 96×64 box too.
+    fireEvent.error(img)
+    expect(wrap.querySelector('[data-slot="skeleton"]')).toBeNull()
+    expect(hasClass(wrap, 'w-24')).toBe(true)
+  })
+})
+
 describe('catalog and favorites cards', () => {
   const product = mockProducts[0]
 

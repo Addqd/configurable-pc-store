@@ -34,7 +34,9 @@ export function ProductCard({ product }: ProductCardProps) {
           to={`/products/${product.slug}`}
           className="group flex min-w-0 flex-1 items-center gap-3"
         >
-          <span className="relative block h-16 w-16 shrink-0 overflow-hidden rounded-md bg-surface-3">
+          {/* Storefront thumbnails are one fixed 96×64 (3:2) box for every
+              category, the shape the storefront photography is shot in. */}
+          <span className="relative block h-16 w-24 shrink-0 overflow-hidden rounded-md bg-surface-3">
             {imageState === 'loading' && <Skeleton className="absolute inset-0 rounded-none" />}
             <img
               ref={imgRef}
@@ -42,7 +44,7 @@ export function ProductCard({ product }: ProductCardProps) {
               alt={product.name}
               onLoad={onLoad}
               onError={onError}
-              className="h-16 w-16 shrink-0 rounded-md bg-surface-3 object-contain"
+              className="h-16 w-24 shrink-0 rounded-md bg-surface-3 object-contain"
             />
           </span>
           <div className="min-w-0 flex-1">
