@@ -284,6 +284,8 @@ def test_a_redis_outage_during_the_wait_falls_back_to_the_provider_promptly(
         f"the outage must not consume the 20 s budget ({elapsed:.3f}s)"
     )
     assert store.released == 0, "the waiter never owned a lease to release"
+    assert store.saved == [], "a fail-open refresh publishes nothing to Redis"
+    assert store.save_if_owner_calls == [], "no unowned shared write is attempted"
 
 
 def test_redis_unavailable_with_a_working_provider_returns_fresh_rates(
@@ -389,7 +391,10 @@ def test_the_deadline_still_applies_while_redis_stays_healthy(
         _run(rate_cache.snapshot())
 
     assert calls == [], "a healthy lease holder must never be duplicated"
+    assert store.acquire_calls > 1, "the lease must be re-attempted while waiting"
     assert store.reads < 50, "the poll loop must respect its interval (no busy loop)"
+    assert store.released == 0
+    assert store.acquired == 0
 
 
 def test_the_outage_path_does_not_release_the_holders_lease(
@@ -423,14 +428,17 @@ def test_a_busy_lease_is_not_bypassed_when_snapshot_reads_keep_failing(
     store = FlakyStore(lease="busy", fail_reads_from=2)
     rate_cache = _rate_cache(store, wait_poll_seconds=0.01, wait_max_seconds=0.1)
 
+    started = time.monotonic()
     with pytest.raises(service.ServiceUnavailableError):
         _run(rate_cache.snapshot())
+    elapsed = time.monotonic() - started
 
     assert calls == [], "a live lease holder must never be duplicated"
     assert store.acquire_calls > 1, "the lease must be re-checked after a read failure"
     assert store.acquired == 0
     assert store.released == 0
     assert store.saved == [], "the bypassing worker must not touch the shared document"
+    assert elapsed < 1.0, f"the wait must stay bounded ({elapsed:.3f}s)"
 
 
 def test_an_uncoordinated_refresh_never_writes_the_shared_snapshot(
@@ -470,6 +478,37 @@ def test_a_lease_that_becomes_free_is_acquired_before_the_provider_request(
     # The owned refresh publishes through the guarded path with its own token.
     assert store.save_if_owner_calls == [store.lease_token]
     assert len(store.saved) == 1
+
+
+def test_a_released_lease_is_acquired_instead_of_waiting_for_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reported bug: a holder that exits without publishing frees the lease.
+
+    Redis stays healthy and the shared document stays missing the whole time, so
+    the waiter must notice the released lease, take ownership itself and refresh.
+    Waiting only for a snapshot would sit out the whole deadline and then answer a
+    stale value or 503 although the lease was free.
+    """
+    calls: list[int] = []
+    _ok_fetcher(monkeypatch, calls)
+    # Busy at first, then released without publishing (the holder's fetch failed).
+    store = FlakyStore(lease="busy", acquirable_from=3)
+    rate_cache = _rate_cache(store, wait_poll_seconds=0.005, wait_max_seconds=0.5)
+
+    started = time.monotonic()
+    snapshot, stale = _run(rate_cache.snapshot())
+    elapsed = time.monotonic() - started
+
+    assert (stale, snapshot.rates["USD"]) == (False, Decimal("90.5"))
+    assert len(calls) == 1, "the provider is asked exactly once, after acquiring"
+    assert store.acquired == 1, "the released lease must be acquired"
+    assert store.released == 1, "the acquired lease is released again"
+    assert store.save_if_owner_calls == [store.lease_token]
+    assert len(store.saved) == 1
+    assert elapsed < 0.5, (
+        f"the free lease must be found before the deadline ({elapsed:.3f}s)"
+    )
 
 
 def test_a_snapshot_published_while_acquiring_is_adopted_without_a_fetch(
