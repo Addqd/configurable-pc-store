@@ -76,6 +76,14 @@ pcbuilder:cache:v1:gen:user:<user_id>:<scope>   (private generation)
 - `<digest>` = SHA-256 of `json.dumps(parameters, sort_keys=True, separators=(",", ":"))`.
   Every parameter that can change the response is present; unordered filter
   selections are sorted and de-duplicated because the SQL applies `IN (...)`.
+- Private results that are derived from public product rows — favorites pages,
+  favorites filter options and the profile counters — additionally carry the
+  current **public catalog generation** as `catalog_generation`. Advancing the
+  public catalog generation therefore makes every dependent private entry
+  unreachable at once, without scanning Redis for account ids and without bumping
+  each account's private generation. The generation is read before the loader, so
+  a payload loaded before a concurrent commit can only be stored under the older
+  generation, which that commit orphans.
 - Search terms keep case and inner spacing (PostgreSQL compares them) and are only
   trimmed, which is exactly what the query does. No raw query string, e-mail,
   token or password ever reaches a key.
@@ -130,8 +138,8 @@ is added; `cache.metrics.snapshot()` is available for tests and future metrics.
 | 10 | `catalog.product_images` | 180 s | product_id | Gallery metadata and order, never binaries |
 | 11 | `currency.rates` (shared snapshot) | fresh 1 h, retained 24 h | fixed name | Not a response cache; see §6 |
 | 12 | `admin.product_options`, `admin.characteristic_definitions` | 1800 s | form / category_id | Admin editor data |
-| 13 | `user.favorites`, `user.favorites_filters` | 60 s | page, filters, sort, q / filters | Private: key carries `current_user.id` |
-| 14 | `user.profile_stats` | 60 s | fixed | Private: counters only (`order_count`, `review_count`, `favorite_count`) |
+| 13 | `user.favorites`, `user.favorites_filters` | 60 s | page, filters, sort, q / filters + `catalog_generation` | Private: key carries `current_user.id` |
+| 14 | `user.profile_stats` | 60 s | `catalog_generation` | Private: counters only (`order_count`, `review_count`, `favorite_count`) |
 | 15 | `admin.event_filters` | 300 s | fixed | Distinct audit vocabulary |
 
 ## 4. Invalidation and transaction safety
@@ -174,6 +182,14 @@ untouched; the two mechanisms are independent and both remain correct.
 | Audit event insertion (success) | admin event filters, inside the caller's SAVEPOINT → merged into the business transaction |
 | Audit event insertion (failure, independently committed) | admin event filters, registered on the isolated audit session and published by its own commit |
 
+Private results derived from public product rows follow the public catalog
+generation rather than their own per-account generation: any row above that advances
+`catalog.products` (product create/update/deactivate, gallery changes, review and
+rating changes, display-name changes, user deletion) immediately makes the previous
+favorites pages, favorites filter options and profile counters unreachable, while
+still leaving every other account's entries untouched. The per-owner invalidations
+in the table above keep covering changes that only that owner can cause.
+
 ## 5. Non-caching boundaries (unchanged, database-backed)
 
 Authentication, login/logout/refresh, JWT validity, session revocation, account
@@ -198,10 +214,20 @@ The existing process-local behaviour is preserved and extended, not replaced:
   `RateSnapshot.monotonic_at` is process-local and **never** written to Redis.
 - A shared document is re-validated on read; an implausible (future) timestamp or
   any malformed field rejects the whole document.
-- A short Redis lease (`SET NX EX 5`, released only by its owner) means one worker
-  refreshes while the others reuse the result instead of all calling the provider.
+- A Redis lease (`SET NX EX 30`, released only by its owner through the
+  token-checked Lua script) means one worker refreshes while the others reuse the
+  result instead of all calling the provider. The 30 s lease deliberately exceeds
+  the 15 s provider deadline, the 20 s waiter deadline and the snapshot
+  publication, so a holder never loses ownership in the middle of its own fetch.
   `busy` and `unavailable` are distinguished: a busy peer is waited for, an
   unreachable cache never blocks a refresh.
+- A worker that finds the lease `busy` does not fail: it re-reads the shared
+  snapshot and, when nothing usable is there yet, polls Redis with
+  `asyncio.sleep()` (interval 0.25 s) against a monotonic deadline of 20 s. A fresh
+  snapshot published by the holder is adopted without a second provider request; an
+  expired snapshot is still served with `stale: true`; only after the deadline with
+  nothing available does the endpoint answer the established 503. The wait is
+  cooperative (the event loop stays free) and an outer cancellation propagates.
 - The stale snapshot is retained in Redis for 24 h so other processes can serve it
   with `stale: true` during a provider outage.
 - Money calculations are untouched: rates remain presentation-only.

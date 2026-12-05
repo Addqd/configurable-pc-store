@@ -868,12 +868,21 @@ def form_options(db: Session) -> ProductFormOptionsOut:
 def characteristic_definitions(
     db: Session, category_id: int
 ) -> CharacteristicDefinitionsOut:
-    """Category-scoped definitions and their dictionary, for the admin editor."""
+    """Category-scoped definitions and their dictionary, for the admin editor.
+
+    Reachable only from the read-only admin GET
+    (`GET /api/v1/admin/categories/{category_id}/characteristics`), so it may use the
+    read-only characteristic caches: the definitions and the dictionary are shared
+    between categories and change only when a product write inserts a new option,
+    which `product_options_changed()` invalidates after the commit. The write path
+    (`validate_values`, `replace_values`, `ensure_option`) keeps using the uncached
+    loaders, so it always sees the rows of its own transaction.
+    """
     category = db.get(Category, category_id)
     if category is None:
         raise InvalidInputError("Unknown category")
-    definitions = spec_service.definitions_for_category(db, category.id)
-    dictionary = spec_service.load_options(
+    definitions = spec_service.cached_definitions_for_category(db, category.id)
+    dictionary = spec_service.cached_options(
         db, [definition.id for definition in definitions]
     )
     return CharacteristicDefinitionsOut(

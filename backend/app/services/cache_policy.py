@@ -127,6 +127,28 @@ USER_PROFILE_STATS: Final = CachePolicy(
     summary="order/review/favorite counters of one account (counters only)",
 )
 
+#: Key of the extra cache parameter that binds a private, product-derived result to
+#: the public catalog generation it was computed from. A favorite page, its filter
+#: options and the favorite counter are all derived from public product rows, so an
+#: administrative product change or a published rating change must make the
+#: previous private entries unreachable — without scanning Redis for account ids
+#: and without bumping every account's private generation individually.
+CATALOG_DEPENDENCY_PARAMETER: Final = "catalog_generation"
+
+
+def with_catalog_dependency(
+    parameters: Mapping[str, Any], catalog_generation: str | None
+) -> dict[str, Any]:
+    """Bind a private cache key to the public catalog generation it derives from.
+
+    The value is opaque and comes from `cache.current_generation()`, so advancing
+    the public generation changes every dependent private digest at once. Passing
+    `None` (the generation could not be read) is the caller's signal to bypass the
+    cache and answer from PostgreSQL.
+    """
+    return {**parameters, CATALOG_DEPENDENCY_PARAMETER: catalog_generation}
+
+
 # ── Administration ──────────────────────────────────────────────────────────
 
 ADMIN_STATS: Final = CachePolicy(

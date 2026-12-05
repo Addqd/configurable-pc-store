@@ -100,6 +100,17 @@ def is_favorite(db: Session, user: User, product_id: int) -> bool:
     return db.get(Favorite, (user.id, product_id)) is not None
 
 
+def _catalog_generation() -> str | None:
+    """The public catalog generation a private product-derived result depends on.
+
+    Read *before* the loader so a payload computed before a concurrent commit can
+    only be published under the previous generation. `None` means the generation
+    is unavailable (for example Redis is down); the caller then bypasses the cache
+    instead of reusing an entry it cannot tie to the current catalog.
+    """
+    return cache.current_generation(cache_policy.CATALOG_PRODUCTS.scope)
+
+
 def get_favorite_products(
     db: Session,
     user: User,
@@ -118,25 +129,36 @@ def get_favorite_products(
     The account is taken from the authenticated user object only; there is no
     parameter a client could use to read another account's favorites. The cached
     key carries that id, so two accounts can never share an entry.
+
+    The key is also bound to the public catalog generation: a favorite page renders
+    current product prices, characteristics, ratings and activity, so a product
+    change must not leave a previous page reachable. Reading the generation before
+    the loader guarantees a payload loaded before a concurrent commit can only
+    ever be stored under the *old* generation, which the commit makes unreachable.
     """
     policy = cache_policy.USER_FAVORITES
+    catalog_generation = _catalog_generation()
     return cache.cached(
         scope=policy.scope,
-        parameters=cache_policy.catalog_list_parameters(
-            page=page,
-            page_size=page_size,
-            categories=categories,
-            types=types,
-            manufacturers=manufacturers,
-            colors=colors,
-            sale_only=sale_only,
-            sort=sort,
-            q=q,
+        parameters=cache_policy.with_catalog_dependency(
+            cache_policy.catalog_list_parameters(
+                page=page,
+                page_size=page_size,
+                categories=categories,
+                types=types,
+                manufacturers=manufacturers,
+                colors=colors,
+                sale_only=sale_only,
+                sort=sort,
+                q=q,
+            ),
+            catalog_generation,
         ),
         ttl=policy.ttl,
         user_id=user.id,
         adapter=_PAGINATED_ADAPTER,
-        eligible=cache_policy.catalog_list_eligible(page=page, q=q),
+        eligible=cache_policy.catalog_list_eligible(page=page, q=q)
+        and catalog_generation is not None,
         loader=lambda: catalog_service.list_favorite_products(
             db,
             user.id,
@@ -161,19 +183,29 @@ def get_favorite_filter_options(
     manufacturers: list[str] | None = None,
     colors: list[str] | None = None,
 ) -> FilterOptionsOut:
-    """Filter metadata scoped to the caller's available favorites."""
+    """Filter metadata scoped to the caller's available favorites.
+
+    The categories, types, colors and manufacturers offered are computed from the
+    account's favorited product rows, so the key carries the public catalog
+    generation exactly like the favorites page itself.
+    """
     policy = cache_policy.USER_FAVORITES_FILTERS
+    catalog_generation = _catalog_generation()
     return cache.cached(
         scope=policy.scope,
-        parameters=cache_policy.filter_options_parameters(
-            categories=categories,
-            types=types,
-            manufacturers=manufacturers,
-            colors=colors,
+        parameters=cache_policy.with_catalog_dependency(
+            cache_policy.filter_options_parameters(
+                categories=categories,
+                types=types,
+                manufacturers=manufacturers,
+                colors=colors,
+            ),
+            catalog_generation,
         ),
         ttl=policy.ttl,
         user_id=user.id,
         adapter=_FILTER_OPTIONS_ADAPTER,
+        eligible=catalog_generation is not None,
         loader=lambda: catalog_service.get_favorite_filter_options(
             db, user.id, categories, types, manufacturers, colors
         ),
@@ -396,14 +428,21 @@ def get_profile_stats(db: Session, user: User) -> dict:
     Only derived numbers are cached. The profile's e-mail, username and other
     identity fields are always read from PostgreSQL by the route and merged in,
     so no personal data can ever be served from the cache.
+
+    `favorite_count` only counts active products, so the entry is bound to the
+    public catalog generation: deactivating a favorited product refreshes it.
     """
     policy = cache_policy.USER_PROFILE_STATS
+    catalog_generation = _catalog_generation()
     stats = cache.cached(
         scope=policy.scope,
-        parameters={"counters": "profile"},
+        parameters=cache_policy.with_catalog_dependency(
+            {"counters": "profile"}, catalog_generation
+        ),
         ttl=policy.ttl,
         user_id=user.id,
         adapter=_PROFILE_STATS_ADAPTER,
+        eligible=catalog_generation is not None,
         loader=lambda: _profile_stats(db, user),
     )
     return stats.model_dump()

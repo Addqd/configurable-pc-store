@@ -131,10 +131,17 @@ class FakeRedis:
 
 
 class FakeAsyncRedis:
-    """Minimal asyncio client for the shared-snapshot helpers."""
+    """Minimal asyncio client for the shared-snapshot helpers.
 
-    def __init__(self) -> None:
+    Lease keys carry a real expiry measured on a controllable clock, so a test can
+    prove that a lease survives a long provider request and still expires in the
+    end without sleeping.
+    """
+
+    def __init__(self, clock: FakeClock | None = None) -> None:
         self.store: dict[str, str] = {}
+        self.expires_at: dict[str, float] = {}
+        self.clock = clock if clock is not None else FakeClock()
         self.failure: Exception | None = None
         self.closed = False
 
@@ -142,17 +149,35 @@ class FakeAsyncRedis:
         if self.failure is not None:
             raise self.failure
 
+    def _expired(self, key: str) -> bool:
+        deadline = self.expires_at.get(key)
+        return deadline is not None and self.clock() >= deadline
+
+    def _read(self, key: str) -> str | None:
+        if self._expired(key):
+            self.store.pop(key, None)
+            self.expires_at.pop(key, None)
+            return None
+        return self.store.get(key)
+
+    def _write(self, key: str, value: str, ex: int | None) -> None:
+        self.store[key] = value
+        if ex is None:
+            self.expires_at.pop(key, None)
+        else:
+            self.expires_at[key] = self.clock() + float(ex)
+
     async def get(self, key: str) -> str | None:
         self._guard()
-        return self.store.get(key)
+        return self._read(key)
 
     async def set(
         self, key: str, value: str, *, nx: bool = False, ex: int | None = None
     ) -> bool | None:
         self._guard()
-        if nx and key in self.store:
+        if nx and self._read(key) is not None:
             return None
-        self.store[key] = value
+        self._write(key, value, ex)
         return True
 
     async def delete(self, *keys: str) -> int:
@@ -160,14 +185,16 @@ class FakeAsyncRedis:
         removed = 0
         for key in keys:
             removed += 1 if self.store.pop(key, None) is not None else 0
+            self.expires_at.pop(key, None)
         return removed
 
     async def eval(self, script: str, numkeys: int, *params: Any) -> int:
         self._guard()
         if RELEASE_MARKER in script:
             key, token = params
-            if self.store.get(key) == token:
+            if self._read(key) == token:
                 self.store.pop(key, None)
+                self.expires_at.pop(key, None)
                 return 1
         return 0
 

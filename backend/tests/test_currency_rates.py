@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -877,17 +878,39 @@ def test_openapi_documents_the_public_contract(monkeypatch: pytest.MonkeyPatch) 
 
 
 class FakeStore:
-    """Stand-in for `SharedSnapshotStore` with controllable lease behaviour."""
+    """Stand-in for `SharedSnapshotStore` with controllable lease behaviour.
 
-    def __init__(self, *, lease: str = "acquired") -> None:
+    `publish_after` models a lease holder that publishes its snapshot while a
+    waiting worker is polling: the document appears on the Nth `load()` call.
+    """
+
+    def __init__(
+        self,
+        *,
+        lease: str = "acquired",
+        publish_after: int | None = None,
+        pending: service.RateSnapshot | None = None,
+    ) -> None:
         self.saved: list[service.RateSnapshot] = []
         self.lease = lease
         self.acquired = 0
         self.released = 0
+        self.loads = 0
         self.shared: service.RateSnapshot | None = None
         self.shared_stale = False
+        self.publish_after = publish_after
+        self.pending = pending
 
     async def load(self) -> tuple[service.RateSnapshot, bool] | None:
+        self.loads += 1
+        if (
+            self.publish_after is not None
+            and self.pending is not None
+            and self.loads >= self.publish_after
+        ):
+            self.shared = self.pending
+            self.shared_stale = False
+            self.pending = None
         if self.shared is None:
             return None
         return self.shared, self.shared_stale
@@ -925,13 +948,18 @@ def _shared_cache(
     clock: Clock,
     wall_clock: Callable[[], datetime] | None = None,
     handler: Callable[[httpx.Request], httpx.Response] | None = None,
+    monotonic: Callable[[], float] | None = None,
+    wait_poll_seconds: float = 0.001,
+    wait_max_seconds: float = 2.0,
 ) -> service.ExchangeRateCache:
     resolved = handler if handler is not None else _ok_handler(_document())
     return service.ExchangeRateCache(
         fetcher=partial(service.fetch_quote, transport=_transport(resolved)),
-        monotonic=clock,
+        monotonic=monotonic if monotonic is not None else clock,
         wall_clock=wall_clock or (lambda: FIXED_WALL_CLOCK),
         store=store,  # type: ignore[arg-type]
+        wait_poll_seconds=wait_poll_seconds,
+        wait_max_seconds=wait_max_seconds,
     )
 
 
@@ -1020,17 +1048,152 @@ def test_a_busy_refresh_lease_prevents_a_second_provider_request() -> None:
     assert snapshot.rates["USD"] == Decimal(92)
 
 
-def test_a_busy_lease_without_a_snapshot_is_a_controlled_503() -> None:
+def test_a_busy_lease_waits_for_the_holders_snapshot_instead_of_failing() -> None:
+    """Worker B waits asynchronously and reuses A's snapshot; it never fetches."""
+    clock = Clock()
+    holder_snapshot = _snapshot(FIXED_WALL_CLOCK, usd="94")
+    # The holder publishes on the third read of a waiting worker.
+    store = FakeStore(lease="busy", publish_after=3, pending=holder_snapshot)
+    seen: list[httpx.Request] = []
+    cache_impl = _shared_cache(
+        store=store,
+        clock=clock,
+        handler=_ok_handler(_document(), seen),
+        monotonic=time.monotonic,
+        wait_poll_seconds=0.001,
+        wait_max_seconds=2.0,
+    )
+
+    snapshot, stale = _run(cache_impl.snapshot())
+
+    assert stale is False
+    assert snapshot.rates["USD"] == Decimal(94)
+    assert snapshot.fetched_at == FIXED_WALL_CLOCK
+    # No duplicate upstream request while another worker held the lease.
+    assert seen == []
+    # It really waited and polled instead of failing on the first look.
+    assert store.loads >= 3
+    # The waiter never took the lease away from the holder.
+    assert store.acquired == 0
+    assert store.released == 0
+
+
+def test_a_busy_lease_with_a_stale_snapshot_serves_it_instead_of_failing() -> None:
+    """Existing stale fallback behaviour is preserved while a peer refreshes."""
+    clock = Clock()
+    store = FakeStore(lease="busy")
+    stale_at = FIXED_WALL_CLOCK - timedelta(seconds=service.CACHE_TTL_SECONDS + 1)
+    store.shared = _snapshot(stale_at, usd="86")
+    store.shared_stale = True
+    seen: list[httpx.Request] = []
+    cache_impl = _shared_cache(
+        store=store,
+        clock=clock,
+        handler=_ok_handler(_document(), seen),
+        monotonic=time.monotonic,
+        wait_poll_seconds=0.001,
+        wait_max_seconds=2.0,
+    )
+
+    snapshot, stale = _run(cache_impl.snapshot())
+
+    assert stale is True
+    assert snapshot.rates["USD"] == Decimal(86)
+    assert seen == []
+    assert store.acquired == 0
+
+
+def test_a_busy_lease_without_any_snapshot_exits_after_the_bounded_deadline() -> None:
+    """No snapshot ever appears, so the controlled 503 is returned after the deadline."""
     clock = Clock()
     store = FakeStore(lease="busy")
     seen: list[httpx.Request] = []
     cache_impl = _shared_cache(
-        store=store, clock=clock, handler=_ok_handler(_document(), seen)
+        store=store,
+        clock=clock,
+        handler=_ok_handler(_document(), seen),
+        monotonic=time.monotonic,
+        wait_poll_seconds=0.005,
+        wait_max_seconds=0.05,
     )
 
+    started = time.monotonic()
     with pytest.raises(service.ServiceUnavailableError):
         _run(cache_impl.snapshot())
+    elapsed = time.monotonic() - started
+
+    assert seen == [], "the waiter must not duplicate the holder's request"
+    assert store.loads > 2, "it must poll before giving up"
+    assert elapsed < 2.0, f"the wait must be bounded, took {elapsed:.3f}s"
+
+
+def test_waiting_for_a_busy_lease_does_not_block_the_event_loop() -> None:
+    """The wait is cooperative: other tasks keep running while it polls."""
+    store = FakeStore(lease="busy")
+    cache_impl = _shared_cache(
+        store=store,
+        clock=Clock(),
+        monotonic=time.monotonic,
+        wait_poll_seconds=0.005,
+        wait_max_seconds=0.05,
+    )
+    ticks = {"count": 0}
+
+    async def scenario() -> None:
+        async def ticker() -> None:
+            while True:
+                ticks["count"] += 1
+                await asyncio.sleep(0.001)
+
+        tick_task = asyncio.create_task(ticker())
+        try:
+            with pytest.raises(service.ServiceUnavailableError):
+                await cache_impl.snapshot()
+        finally:
+            tick_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await tick_task
+
+    _run(scenario())
+    assert ticks["count"] > 1, "the event loop must stay free during the wait"
+
+
+def test_cancelling_a_waiting_request_propagates_and_frees_the_refresh_lock() -> None:
+    """Cancellation is not swallowed and leaves no held lock behind."""
+    store = FakeStore(
+        lease="busy", publish_after=10_000, pending=_snapshot(FIXED_WALL_CLOCK)
+    )
+    seen: list[httpx.Request] = []
+    cache_impl = _shared_cache(
+        store=store,
+        clock=Clock(),
+        handler=_ok_handler(_document(), seen),
+        monotonic=time.monotonic,
+        wait_poll_seconds=0.005,
+        wait_max_seconds=5.0,
+    )
+
+    async def scenario() -> None:
+        task = asyncio.create_task(cache_impl.snapshot())
+        await asyncio.sleep(0.02)  # let it enter the waiting loop
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # The refresh lock was released by the cancellation, so a later request
+        # with a free lease still works on the same instance.
+        store.lease = "acquired"
+
+    _run(scenario())
     assert seen == []
+    assert store.acquired == 0
+    assert store.released == 0
+
+    # The same cache instance is still usable afterwards.
+    store.lease = "acquired"
+    snapshot, stale = _run(cache_impl.snapshot())
+    assert stale is False
+    assert snapshot.rates["USD"] == Decimal("90.1234")
+    assert len(seen) == 1
 
 
 def test_an_unavailable_cache_never_blocks_the_refresh() -> None:

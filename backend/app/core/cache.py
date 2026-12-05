@@ -77,8 +77,13 @@ MAX_POOL_CONNECTIONS: Final = 20
 # straight from PostgreSQL and not stored.
 MAX_ENTRY_BYTES: Final = 512 * 1024
 
-# Upstream refresh lease of the currency snapshot (see `currency_rates`).
-SNAPSHOT_LEASE_SECONDS: Final = 5
+# Upstream refresh lease of the currency snapshot (see `currency_rates`). It must
+# outlive the provider request (`REQUEST_DEADLINE_SECONDS`, 15 s) plus the
+# publication of the snapshot, otherwise the holder loses ownership mid-fetch and
+# a second worker starts a duplicate upstream request. It must also exceed the
+# bounded waiter deadline (`SHARED_REFRESH_MAX_WAIT_SECONDS`, 20 s) so a waiter
+# never sees the lease of an active refresh expire underneath it.
+SNAPSHOT_LEASE_SECONDS: Final = 30
 
 # Repeated identical failures are logged at most this often.
 FAILURE_LOG_INTERVAL_SECONDS: Final = 30.0

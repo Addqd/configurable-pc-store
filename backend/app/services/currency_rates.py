@@ -43,6 +43,15 @@ MAX_RESPONSE_BYTES: Final = 256 * 1024
 CACHE_TTL_SECONDS: Final = 3600.0
 FAILURE_COOLDOWN_SECONDS: Final = 60.0
 
+# Bounded, asynchronous wait for a refresh another worker is already running.
+# The provider request is capped at `REQUEST_DEADLINE_SECONDS` (15 s), so a waiter
+# that polls for longer than that is guaranteed to see either the published
+# snapshot or a holder that failed. The deadline stays below
+# `cache.SNAPSHOT_LEASE_SECONDS` so the lease of an active refresh never expires
+# while someone is still waiting for it.
+SHARED_REFRESH_POLL_SECONDS: Final = 0.25
+SHARED_REFRESH_MAX_WAIT_SECONDS: Final = 20.0
+
 PROVIDER_UNAVAILABLE_MESSAGE: Final = "exchange rates are temporarily unavailable"
 
 # The XML declaration is ASCII in every encoding this module accepts.
@@ -412,11 +421,15 @@ class ExchangeRateCache:
         monotonic: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         store: SharedSnapshotStore | None = None,
+        wait_poll_seconds: float = SHARED_REFRESH_POLL_SECONDS,
+        wait_max_seconds: float = SHARED_REFRESH_MAX_WAIT_SECONDS,
     ) -> None:
         self._fetcher: Fetcher = fetcher if fetcher is not None else fetch_quote
         self._monotonic = monotonic
         self._wall_clock = wall_clock
         self._store = store
+        self._wait_poll_seconds = wait_poll_seconds
+        self._wait_max_seconds = wait_max_seconds
         self._snapshot: RateSnapshot | None = None
         self._failure_at: float | None = None
         self._lock: asyncio.Lock | None = None
@@ -477,9 +490,9 @@ class ExchangeRateCache:
     async def _refresh_from_provider(self) -> tuple[RateSnapshot, bool]:
         """Fetch, publish locally and (when available) share through Redis.
 
-        The upstream call is made by exactly one process per refresh window: the
-        Redis lease is advisory, and a process that cannot take it does not add a
-        provider request of its own.
+        The upstream call is made by exactly one process per refresh window: a
+        process that cannot take the lease waits for the holder's snapshot instead
+        of sending a second identical request upstream.
         """
         lease = (
             await self._store.acquire()
@@ -487,15 +500,7 @@ class ExchangeRateCache:
             else cache.LeaseResult(status="unavailable")
         )
         if lease.status == "busy":
-            # Another worker is refreshing right now: reuse its result instead of
-            # sending a second identical request upstream.
-            shared = await self._shared()
-            if shared is not None:
-                snapshot, stale = shared
-                if not stale:
-                    self._failure_at = None
-                    return snapshot, False
-            return self._fallback()
+            return await self._await_shared_refresh()
         try:
             try:
                 quote = await self._fetcher()
@@ -521,6 +526,44 @@ class ExchangeRateCache:
         finally:
             if self._store is not None:
                 await self._store.release(lease)
+
+    async def _await_shared_refresh(self) -> tuple[RateSnapshot, bool]:
+        """Wait, cooperatively and for a bounded time, for the lease holder.
+
+        Another worker owns the refresh lease, so polling Redis is the only correct
+        action: sending our own provider request would duplicate theirs. A fresh
+        snapshot that appears is adopted; an expired one is served through the
+        existing stale fallback; if nothing usable arrives before the monotonic
+        deadline the caller gets the established controlled failure.
+
+        `asyncio.sleep()` suspends this task and lets the event loop run, so a slow
+        refresh never blocks other requests, and an outer cancellation propagates
+        (`CancelledError` is a `BaseException` and is not caught here).
+        """
+        shared = await self._shared()
+        if shared is not None:
+            snapshot, stale = shared
+            if not stale:
+                self._failure_at = None
+                return snapshot, False
+            # Preserved behaviour: an expired snapshot is still a usable answer,
+            # so a peer's refresh in progress must not turn it into a failure.
+            return self._fallback()
+
+        deadline = self._monotonic() + self._wait_max_seconds
+        while True:
+            await asyncio.sleep(self._wait_poll_seconds)
+            shared = await self._shared()
+            if shared is not None:
+                snapshot, stale = shared
+                if not stale:
+                    self._failure_at = None
+                    return snapshot, False
+                return self._fallback()
+            if self._monotonic() >= deadline:
+                # Nothing appeared within the bounded window: keep the existing
+                # contract (stale snapshot if we have one, otherwise 503).
+                return self._fallback()
 
     async def snapshot(self) -> tuple[RateSnapshot, bool]:
         """Return the snapshot in use and whether it is a stale fallback."""
