@@ -27,7 +27,7 @@ from app.schemas.auth import (
     UserOut,
 )
 from app.services import auth_service as auth_svc
-from app.services import event_service
+from app.services import cache_invalidation, event_service
 from app.services.errors import ForbiddenError
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -204,6 +204,7 @@ def update_profile(
     # `updated_at` moves only for a value that really differs (#13): a repeated
     # PATCH with the same data is not an account change.
     changed = False
+    display_name_changed = False
     if "display_name" in fields:
         if not body.display_name or not body.display_name.strip():
             raise HTTPException(status_code=422, detail="Display name cannot be empty")
@@ -211,6 +212,7 @@ def update_profile(
         if cleaned != current_user.display_name:
             current_user.display_name = cleaned
             changed = True
+            display_name_changed = True
     if "avatar_url" in fields and body.avatar_url != current_user.avatar_url:
         current_user.avatar_url = body.avatar_url
         changed = True
@@ -247,6 +249,11 @@ def update_profile(
             status_code=409, detail="Email or username already in use"
         ) from None
     db.refresh(current_user)
+    if display_name_changed:
+        # The public review list renders this display name, so the pages that can
+        # show it are invalidated after this transaction commits. Nothing about
+        # this account is cached itself: `/profile` reads it from PostgreSQL.
+        cache_invalidation.user_identity_changed(db, current_user.id)
     return _user_out(current_user)
 
 

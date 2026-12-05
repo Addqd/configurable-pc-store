@@ -13,9 +13,11 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
+from pydantic import TypeAdapter
 from sqlalchemy import case, func, literal, or_, select, text
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core import cache
 from app.models import Category, Favorite, Manufacturer, Product, ProductType, Review
 from app.schemas.catalog import (
     CategoryOut,
@@ -29,10 +31,32 @@ from app.schemas.catalog import (
     ProductTypeOut,
     SearchSuggestionOut,
 )
-from app.services import spec_service
+from app.services import cache_policy, spec_service
 from app.services.product_image_service import normalize_media_url
 
 PLACEHOLDER_URL = "/api/v1/assets/product-placeholder.jpg"
+
+# One adapter per cached response model. Pydantic produces and re-validates the
+# JSON, so `Decimal` prices, dates, timestamps and nested DTOs are preserved
+# exactly and a payload that does not validate is treated as a miss.
+_PAGINATED_ADAPTER: TypeAdapter[PaginatedProductsOut] = TypeAdapter(
+    PaginatedProductsOut
+)
+_PRODUCT_DETAIL_ADAPTER: TypeAdapter[ProductDetailOut] = TypeAdapter(ProductDetailOut)
+_SUMMARY_LIST_ADAPTER: TypeAdapter[list[ProductSummaryOut]] = TypeAdapter(
+    list[ProductSummaryOut]
+)
+_SUGGESTION_LIST_ADAPTER: TypeAdapter[list[SearchSuggestionOut]] = TypeAdapter(
+    list[SearchSuggestionOut]
+)
+_CATEGORY_LIST_ADAPTER: TypeAdapter[list[CategoryOut]] = TypeAdapter(list[CategoryOut])
+_TYPE_LIST_ADAPTER: TypeAdapter[list[ProductTypeOut]] = TypeAdapter(
+    list[ProductTypeOut]
+)
+_MANUFACTURER_LIST_ADAPTER: TypeAdapter[list[ManufacturerOut]] = TypeAdapter(
+    list[ManufacturerOut]
+)
+_FILTER_OPTIONS_ADAPTER: TypeAdapter[FilterOptionsOut] = TypeAdapter(FilterOptionsOut)
 
 
 def _is_valid_image_url(url: str | None) -> bool:
@@ -109,7 +133,7 @@ def short_characteristics(
     rows = list(products)
     if not rows:
         return {}
-    definitions = spec_service.load_definitions(
+    definitions = spec_service.cached_definitions(
         db, [product.product_type.category.id for product in rows]
     )
     values = spec_service.load_values(db, [product.id for product in rows])
@@ -354,7 +378,7 @@ def _paginated_products(
         ).all()
     )
     ratings = _ratings(db, [p.id for p in products])
-    definitions = spec_service.load_definitions(
+    definitions = spec_service.cached_definitions(
         db, [p.product_type.category.id for p in products]
     )
     values = spec_service.load_values(db, [p.id for p in products])
@@ -387,18 +411,37 @@ def list_products(
     sort: str = "newest",
     q: str | None = None,
 ) -> PaginatedProductsOut:
-    return _paginated_products(
-        db,
-        _base_stmt(),
-        page,
-        page_size,
-        categories,
-        types,
-        manufacturers,
-        colors,
-        sale_only,
-        sort,
-        q,
+    """One public catalog page, cache-aside with every effective parameter."""
+    policy = cache_policy.CATALOG_PRODUCTS
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.catalog_list_parameters(
+            page=page,
+            page_size=page_size,
+            categories=categories,
+            types=types,
+            manufacturers=manufacturers,
+            colors=colors,
+            sale_only=sale_only,
+            sort=sort,
+            q=q,
+        ),
+        ttl=policy.ttl,
+        adapter=_PAGINATED_ADAPTER,
+        eligible=cache_policy.catalog_list_eligible(page=page, q=q),
+        loader=lambda: _paginated_products(
+            db,
+            _base_stmt(),
+            page,
+            page_size,
+            categories,
+            types,
+            manufacturers,
+            colors,
+            sale_only,
+            sort,
+            q,
+        ),
     )
 
 
@@ -437,6 +480,22 @@ def list_favorite_products(
 
 
 def get_product_by_slug(db: Session, slug: str) -> ProductDetailOut | None:
+    """One active product page, cache-aside by slug.
+
+    `None` (the 404 case) is never published, so an inactive or unknown product
+    cannot be resurrected from the cache.
+    """
+    policy = cache_policy.PRODUCT_DETAIL
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.slug_parameters(slug),
+        ttl=policy.ttl,
+        adapter=_PRODUCT_DETAIL_ADAPTER,
+        loader=lambda: _product_detail_by_slug(db, slug),
+    )
+
+
+def _product_detail_by_slug(db: Session, slug: str) -> ProductDetailOut | None:
     product = db.scalar(
         _base_stmt()
         .options(
@@ -452,7 +511,7 @@ def get_product_by_slug(db: Session, slug: str) -> ProductDetailOut | None:
     return _detail(
         product,
         _ratings(db, [product.id]).get(product.id, (0.0, 0)),
-        spec_service.definitions_for_category(db, category_id),
+        spec_service.cached_definitions_for_category(db, category_id),
         spec_service.values_for_product(db, product.id),
     )
 
@@ -511,6 +570,23 @@ def get_products_for_build_editor(
 def get_similar_products(
     db: Session, product_id: int, limit: int = SIMILAR_LIMIT
 ) -> list[ProductSummaryOut] | None:
+    """Similar products, cache-aside by product id; `None` is never cached."""
+    policy = cache_policy.CATALOG_SIMILAR
+    return cache.cached(
+        scope=policy.scope,
+        parameters={
+            **cache_policy.product_parameters(product_id),
+            "limit": limit,
+        },
+        ttl=policy.ttl,
+        adapter=_SUMMARY_LIST_ADAPTER,
+        loader=lambda: _similar_products(db, product_id, limit),
+    )
+
+
+def _similar_products(
+    db: Session, product_id: int, limit: int
+) -> list[ProductSummaryOut] | None:
     """Other products of the current product's type, then of its category.
 
     Ranking is fully deterministic and computed by the database in one query:
@@ -553,7 +629,7 @@ def get_similar_products(
         ).all()
     )
     ratings = _ratings(db, [p.id for p in products])
-    definitions = spec_service.load_definitions(
+    definitions = spec_service.cached_definitions(
         db, [p.product_type.category.id for p in products]
     )
     values = spec_service.load_values(db, [p.id for p in products])
@@ -597,6 +673,21 @@ def search_products(
 def search_suggestions(
     db: Session, q: str, limit: int = 8
 ) -> list[SearchSuggestionOut]:
+    """Search suggestions, cache-aside for short, plausibly repeated queries."""
+    policy = cache_policy.CATALOG_SUGGESTIONS
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.suggestion_parameters(q=q, limit=limit),
+        ttl=policy.ttl,
+        adapter=_SUGGESTION_LIST_ADAPTER,
+        eligible=cache_policy.suggestion_eligible(q=q),
+        loader=lambda: _search_suggestions(db, q, limit),
+    )
+
+
+def _search_suggestions(
+    db: Session, q: str, limit: int = 8
+) -> list[SearchSuggestionOut]:
     if not q.strip():
         return []
     predicate, relevance = _search_expressions(q.strip())
@@ -624,6 +715,17 @@ def search_suggestions(
 
 
 def get_categories(db: Session) -> list[CategoryOut]:
+    policy = cache_policy.CATALOG_DICTIONARIES
+    return cache.cached(
+        scope=policy.scope,
+        parameters={"dictionary": "categories"},
+        ttl=policy.ttl,
+        adapter=_CATEGORY_LIST_ADAPTER,
+        loader=lambda: _categories(db),
+    )
+
+
+def _categories(db: Session) -> list[CategoryOut]:
     return [
         _serialize_category(c)
         for c in db.scalars(
@@ -633,6 +735,22 @@ def get_categories(db: Session) -> list[CategoryOut]:
 
 
 def get_types_by_category(
+    db: Session, category_slug: str | None = None
+) -> list[ProductTypeOut]:
+    policy = cache_policy.CATALOG_DICTIONARIES
+    return cache.cached(
+        scope=policy.scope,
+        parameters={
+            "dictionary": "types",
+            "category_slug": category_slug,
+        },
+        ttl=policy.ttl,
+        adapter=_TYPE_LIST_ADAPTER,
+        loader=lambda: _types_by_category(db, category_slug),
+    )
+
+
+def _types_by_category(
     db: Session, category_slug: str | None = None
 ) -> list[ProductTypeOut]:
     stmt = (
@@ -646,6 +764,17 @@ def get_types_by_category(
 
 
 def get_manufacturers(db: Session) -> list[ManufacturerOut]:
+    policy = cache_policy.CATALOG_DICTIONARIES
+    return cache.cached(
+        scope=policy.scope,
+        parameters={"dictionary": "manufacturers"},
+        ttl=policy.ttl,
+        adapter=_MANUFACTURER_LIST_ADAPTER,
+        loader=lambda: _manufacturers(db),
+    )
+
+
+def _manufacturers(db: Session) -> list[ManufacturerOut]:
     return [
         _serialize_manufacturer(m)
         for m in db.scalars(select(Manufacturer).order_by(Manufacturer.name)).all()
@@ -705,6 +834,24 @@ def _scoped_filter_options(
 
 
 def get_filter_options(
+    db: Session, categories=None, types=None, manufacturers=None, colors=None
+) -> FilterOptionsOut:
+    policy = cache_policy.CATALOG_FILTERS
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.filter_options_parameters(
+            categories=categories,
+            types=types,
+            manufacturers=manufacturers,
+            colors=colors,
+        ),
+        ttl=policy.ttl,
+        adapter=_FILTER_OPTIONS_ADAPTER,
+        loader=lambda: _filter_options(db, categories, types, manufacturers, colors),
+    )
+
+
+def _filter_options(
     db: Session, categories=None, types=None, manufacturers=None, colors=None
 ) -> FilterOptionsOut:
     filtered = _apply_filters(_base_stmt(), categories, types, manufacturers, colors)

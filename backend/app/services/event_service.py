@@ -35,6 +35,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models import SiteEvent, User
+from app.services import cache_invalidation
 from app.services.sql_utils import like_pattern
 
 log = logging.getLogger(__name__)
@@ -219,7 +220,13 @@ def record_event(
     try:
         # SAVEPOINT: an audit failure must never abort the business transaction.
         with db.begin_nested():
-            return _insert_event(db, values)
+            written = _insert_event(db, values)
+            if written:
+                # Registered inside the SAVEPOINT and merged into the business
+                # transaction when it is released, so the admin filter vocabulary
+                # is only refreshed after the real commit.
+                cache_invalidation.audit_event_recorded(db)
+            return written
     except SQLAlchemyError:
         log.warning("site event %s was not recorded", event_type, exc_info=True)
         return False
@@ -260,6 +267,11 @@ def record_failure(
     session = Session(bind=_isolated_engine(db), expire_on_commit=False)
     try:
         written = _insert_event(session, values)
+        if written:
+            # This entry commits independently of the rejected business
+            # transaction, so its invalidation is registered on this session and
+            # published by its own commit.
+            cache_invalidation.audit_event_recorded(session)
         session.commit()
         return written
     except SQLAlchemyError:

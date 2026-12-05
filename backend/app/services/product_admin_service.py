@@ -40,8 +40,13 @@ from app.schemas.catalog import (
     ManufacturerOut,
     ProductTypeOut,
 )
+from app.services import (
+    cache_invalidation,
+    event_service,
+    product_image_service,
+    spec_service,
+)
 from app.services import catalog as catalog_service
-from app.services import event_service, product_image_service, spec_service
 from app.services.errors import ConflictError, InvalidInputError, NotFoundError
 from app.services.product_image_service import normalize_media_url
 from app.services.sql_utils import like_pattern
@@ -495,6 +500,11 @@ def create_product(
         )
         raise ConflictError("SKU or slug already exists") from None
     spec_service.replace_values(db, product.id, definitions, values)
+    # Post-commit invalidation: catalog pages, filters, suggestions,
+    # recommendations, this product's detail and the characteristic dictionary
+    # rows the write may have inserted.
+    cache_invalidation.catalog_changed(db)
+    cache_invalidation.product_options_changed(db)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -663,6 +673,8 @@ def _commit_product_update(
             reason="SKU or slug conflict",
         )
         raise ConflictError("SKU or slug already exists") from None
+    cache_invalidation.catalog_changed(db)
+    cache_invalidation.product_options_changed(db)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -692,6 +704,7 @@ def deactivate_product(
     product.is_active = False
     # Deactivation is a real Product change, so the optimistic version moves.
     touch_product(db, product)
+    cache_invalidation.catalog_changed(db)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,

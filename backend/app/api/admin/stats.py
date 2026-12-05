@@ -1,11 +1,23 @@
-"""`/api/v1/admin/stats` — dashboard, product table, timeline and comparison."""
+"""`/api/v1/admin/stats` — dashboard, product table, timeline and comparison.
+
+Every handler below requires the administrator dependency, and FastAPI resolves
+dependencies **before** the handler body runs. The role and the account status are
+therefore always read from PostgreSQL first; a cache lookup can never authorize a
+caller, and an anonymous or non-administrator request never reaches Redis.
+
+Only the response DTOs are cached — never ORM objects, which stay mutable and
+session-bound. Every effective date range, filter, sort and pagination value is part
+of the cache key.
+"""
 
 from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
+from pydantic import TypeAdapter
 
 from app.api.deps import AdminUserDep, DBSessionDep
+from app.core import cache
 from app.schemas.admin_stats import (
     AdminComparisonTimelineOut,
     AdminOverviewOut,
@@ -14,8 +26,20 @@ from app.schemas.admin_stats import (
     AdminProductStatsSort,
 )
 from app.services import analytics_service as svc
+from app.services import cache_policy
 
 router = APIRouter(prefix="/stats", tags=["admin: stats"])
+
+_OVERVIEW_ADAPTER: TypeAdapter[AdminOverviewOut] = TypeAdapter(AdminOverviewOut)
+_PRODUCT_STATS_ADAPTER: TypeAdapter[AdminPaginatedProductStatsOut] = TypeAdapter(
+    AdminPaginatedProductStatsOut
+)
+_TIMELINE_ADAPTER: TypeAdapter[AdminComparisonTimelineOut] = TypeAdapter(
+    AdminComparisonTimelineOut
+)
+_PRODUCT_DETAIL_ADAPTER: TypeAdapter[AdminProductStatsDetailOut] = TypeAdapter(
+    AdminProductStatsDetailOut
+)
 
 
 @router.get("/overview", response_model=AdminOverviewOut)
@@ -25,7 +49,16 @@ def get_overview(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> AdminOverviewOut:
-    return svc.overview(db, date_from=date_from, date_to=date_to)
+    policy = cache_policy.ADMIN_STATS
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.stats_parameters(
+            view="overview", date_from=date_from, date_to=date_to
+        ),
+        ttl=policy.ttl,
+        adapter=_OVERVIEW_ADAPTER,
+        loader=lambda: svc.overview(db, date_from=date_from, date_to=date_to),
+    )
 
 
 @router.get("/products", response_model=AdminPaginatedProductStatsOut)
@@ -46,19 +79,46 @@ def get_product_stats(
         Literal["all", "active", "inactive"], Query(alias="status")
     ] = "all",
 ) -> AdminPaginatedProductStatsOut:
-    return svc.product_stats(
-        db,
-        page=page,
-        page_size=page_size,
-        q=q,
-        category=category,
-        manufacturer=manufacturer,
-        min_rating=min_rating,
-        max_rating=max_rating,
-        date_from=date_from,
-        date_to=date_to,
-        sort=sort,
-        active=status_filter,
+    policy = cache_policy.ADMIN_STATS
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.stats_parameters(
+            view="products",
+            page=page,
+            page_size=page_size,
+            q=cache_policy.normalize_search_term(q),
+            category=category,
+            manufacturer=manufacturer,
+            min_rating=min_rating,
+            max_rating=max_rating,
+            date_from=date_from,
+            date_to=date_to,
+            sort=sort,
+            status=status_filter,
+        ),
+        ttl=policy.ttl,
+        adapter=_PRODUCT_STATS_ADAPTER,
+        eligible=cache_policy.page_eligible(page)
+        and (
+            q is None
+            or cache_policy.search_eligible(
+                q, limit=cache_policy.MAX_SEARCH_QUERY_LENGTH
+            )
+        ),
+        loader=lambda: svc.product_stats(
+            db,
+            page=page,
+            page_size=page_size,
+            q=q,
+            category=category,
+            manufacturer=manufacturer,
+            min_rating=min_rating,
+            max_rating=max_rating,
+            date_from=date_from,
+            date_to=date_to,
+            sort=sort,
+            active=status_filter,
+        ),
     )
 
 
@@ -70,8 +130,22 @@ def get_comparison_timeline(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> AdminComparisonTimelineOut:
-    return svc.comparison_timeline(
-        db, product_ids, date_from=date_from, date_to=date_to
+    policy = cache_policy.ADMIN_STATS
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.stats_parameters(
+            view="timeline",
+            # The requested series order is part of the response, so it is part
+            # of the key instead of being normalised away.
+            product_ids=[int(product_id) for product_id in product_ids],
+            date_from=date_from,
+            date_to=date_to,
+        ),
+        ttl=policy.ttl,
+        adapter=_TIMELINE_ADAPTER,
+        loader=lambda: svc.comparison_timeline(
+            db, product_ids, date_from=date_from, date_to=date_to
+        ),
     )
 
 
@@ -83,6 +157,18 @@ def get_product_stats_detail(
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> AdminProductStatsDetailOut:
-    return svc.product_stats_detail(
-        db, product_id, date_from=date_from, date_to=date_to
+    policy = cache_policy.ADMIN_STATS
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.stats_parameters(
+            view="product_detail",
+            product_id=int(product_id),
+            date_from=date_from,
+            date_to=date_to,
+        ),
+        ttl=policy.ttl,
+        adapter=_PRODUCT_DETAIL_ADAPTER,
+        loader=lambda: svc.product_stats_detail(
+            db, product_id, date_from=date_from, date_to=date_to
+        ),
     )

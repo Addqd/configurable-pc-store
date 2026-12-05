@@ -372,6 +372,14 @@ class _RecordingSession:
     def commit(self) -> None:
         self.calls.append("commit")
 
+    # The cache-invalidation hooks read the transaction stack of the session they
+    # are given; a stand-in must answer them, and answering records no SQL call.
+    def get_transaction(self) -> None:
+        return None
+
+    def get_nested_transaction(self) -> None:
+        return None
+
 
 def test_success_event_never_commits_its_own_transaction():
     """F1: a success entry is written through the caller's transaction only."""

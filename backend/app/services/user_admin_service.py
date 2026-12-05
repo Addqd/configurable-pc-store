@@ -17,7 +17,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Favorite, Order, Review, SavedBuild, User
-from app.services import auth_service, event_service
+from app.services import auth_service, cache_invalidation, event_service
 from app.services.errors import ForbiddenError, InvalidInputError, NotFoundError
 from app.services.sql_utils import like_pattern
 
@@ -307,11 +307,18 @@ def delete_user(
         )
     target_id = target.id
     snapshot = {"username": target.username, "role": target.role}
+    # The cascade removes reviews and favorites, so the affected products are
+    # collected before the rows that identify them disappear.
+    reviewed = cache_invalidation.review_product_ids(db, target_id)
+    favorited = cache_invalidation.favorite_product_ids(db, target_id)
     # Database cascades remove sessions, cart, orders, builds, reviews and
     # favorites. `site_events` and `sales_line_facts` have no FK on purpose and
     # therefore keep the audit trail and the historical sales facts.
     db.delete(target)
     db.flush()
+    cache_invalidation.user_deleted(
+        db, target_id, reviewed_products=reviewed, favorited_products=favorited
+    )
     event_service.record_event(
         db,
         category=event_service.CATEGORY_ADMIN,

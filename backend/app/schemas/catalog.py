@@ -76,6 +76,14 @@ class ProductImageOut(BaseModel):
     sort_order: int
 
 
+class ProductImagesOut(BaseModel):
+    """Gallery metadata of one product (ordering and cover, never binaries)."""
+
+    product_id: int
+    cover_image_url: str
+    images: list[ProductImageOut] = []
+
+
 class ProductDetailOut(BaseModel):
     id: int
     sku: str | None = None

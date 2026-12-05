@@ -60,6 +60,22 @@ class PaginatedReviewsOut(BaseModel):
     average_rating: float
 
 
+# ── Private profile counters ────────────────────────────────────────────────
+
+
+class ProfileStatsOut(BaseModel):
+    """The three derived counters of one account.
+
+    Deliberately carries no identity field: `GET /profile` merges these numbers
+    into freshly authorized account data, so no e-mail, username or other
+    personal value can ever be served from the cache.
+    """
+
+    order_count: int
+    review_count: int
+    favorite_count: int
+
+
 # ── The signed-in account's own reviews ──────────────────────────────────────
 
 

@@ -22,6 +22,52 @@ from app.db.session import get_db_session
 from app.db.session import settings as app_db_settings
 from app.main import app
 from app.models import Category, Manufacturer, Product, ProductType, User
+from tests.cache_fakes import FakeRedis
+
+
+@pytest.fixture(autouse=True)
+def cache_isolation(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Every test runs with the cache layer disabled unless it installs a double.
+
+    Without this, a test that exercises a cached read group would talk to the
+    development Redis: SQL statement counts would depend on whatever a previous
+    run left behind, and the suite would write into a real cache. A test that
+    wants caching asks for the `fake_redis` fixture instead.
+    """
+    from app.core import cache
+
+    monkeypatch.setattr(cache, "get_client", lambda: None)
+    monkeypatch.setattr(cache, "get_async_client", lambda: None)
+    cache.metrics.reset()
+    cache._last_failure_log.clear()
+    yield
+    cache.metrics.reset()
+    cache._last_failure_log.clear()
+
+
+@pytest.fixture()
+def fake_redis(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeRedis]:
+    """Install an in-memory Redis as the cache backend for one DB-free test."""
+    from app.core import cache
+
+    fake = FakeRedis()
+    monkeypatch.setattr(cache, "get_client", lambda: fake)
+    cache.metrics.reset()
+    cache._last_failure_log.clear()
+    try:
+        yield fake
+    finally:
+        cache.metrics.reset()
+        cache._last_failure_log.clear()
+
+
+@pytest.fixture()
+def disabled_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the "no Redis configured" deployment explicit for one test."""
+    from app.core import cache
+
+    monkeypatch.setattr(cache, "get_client", lambda: None)
+    cache.metrics.reset()
 
 
 @pytest.fixture(scope="session")

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 from collections.abc import Awaitable, Callable, Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from typing import Any
@@ -18,6 +18,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core import cache
 from app.main import app
 from app.services import currency_rates as service
 
@@ -865,3 +866,278 @@ def test_openapi_documents_the_public_contract(monkeypatch: pytest.MonkeyPatch) 
         "USD",
         "EUR",
     }
+
+
+# ------------------------------------------------------- shared Redis snapshot
+#
+# Area 11 of the cache implementation: several worker processes share one
+# validated snapshot. The tests below use `FakeStore`, so the process-local
+# protections (freshness, stale fallback, cooldown, single upstream request) are
+# proven without a Redis server and without reaching the provider.
+
+
+class FakeStore:
+    """Stand-in for `SharedSnapshotStore` with controllable lease behaviour."""
+
+    def __init__(self, *, lease: str = "acquired") -> None:
+        self.saved: list[service.RateSnapshot] = []
+        self.lease = lease
+        self.acquired = 0
+        self.released = 0
+        self.shared: service.RateSnapshot | None = None
+        self.shared_stale = False
+
+    async def load(self) -> tuple[service.RateSnapshot, bool] | None:
+        if self.shared is None:
+            return None
+        return self.shared, self.shared_stale
+
+    async def save(self, snapshot: service.RateSnapshot) -> None:
+        self.saved.append(snapshot)
+        self.shared = snapshot
+        self.shared_stale = False
+
+    async def acquire(self) -> cache.LeaseResult:
+        if self.lease == "acquired":
+            self.acquired += 1
+            return cache.LeaseResult(status="acquired", token="token")
+        if self.lease == "busy":
+            return cache.LeaseResult(status="busy")
+        return cache.LeaseResult(status="unavailable")
+
+    async def release(self, attempt: cache.LeaseResult) -> None:
+        if attempt.status == "acquired":
+            self.released += 1
+
+
+def _snapshot(fetched_at: datetime, usd: str = "90") -> service.RateSnapshot:
+    return service.RateSnapshot(
+        rates={"RUB": Decimal(1), "USD": Decimal(usd), "EUR": Decimal(100)},
+        rate_date=date(2026, 11, 26),
+        fetched_at=fetched_at,
+        monotonic_at=0.0,
+    )
+
+
+def _shared_cache(
+    *,
+    store: FakeStore,
+    clock: Clock,
+    wall_clock: Callable[[], datetime] | None = None,
+    handler: Callable[[httpx.Request], httpx.Response] | None = None,
+) -> service.ExchangeRateCache:
+    resolved = handler if handler is not None else _ok_handler(_document())
+    return service.ExchangeRateCache(
+        fetcher=partial(service.fetch_quote, transport=_transport(resolved)),
+        monotonic=clock,
+        wall_clock=wall_clock or (lambda: FIXED_WALL_CLOCK),
+        store=store,  # type: ignore[arg-type]
+    )
+
+
+def test_shared_snapshot_round_trip_preserves_exact_values() -> None:
+    snapshot = _snapshot(FIXED_WALL_CLOCK, usd="90.1234")
+    encoded = service.encode_shared_snapshot(snapshot)
+    # Only absolute instants cross the process boundary.
+    assert "monotonic" not in encoded
+    assert encoded.count("fetched_at") == 1
+
+    decoded = service.decode_shared_snapshot(encoded)
+    assert decoded is not None
+    rates, rate_date, fetched_at = decoded
+    assert rates["USD"] == Decimal("90.1234")
+    assert rate_date == date(2026, 11, 26)
+    assert fetched_at == FIXED_WALL_CLOCK
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "not json",
+        "[]",
+        '{"rates": {}, "rate_date": "2026-11-26", "fetched_at": "2026-11-26T10:00:00Z"}',
+        '{"rates": {"RUB": "1", "USD": "-1", "EUR": "1"}, "rate_date": "2026-11-26", "fetched_at": "2026-11-26T10:00:00Z"}',
+        '{"rates": {"RUB": "1", "USD": "abc", "EUR": "1"}, "rate_date": "2026-11-26", "fetched_at": "2026-11-26T10:00:00Z"}',
+        '{"rates": {"RUB": "1", "USD": "90", "EUR": "100"}, "rate_date": "26.11.2026", "fetched_at": "2026-11-26T10:00:00Z"}',
+        '{"rates": {"RUB": "1", "USD": "90", "EUR": "100"}, "rate_date": "2026-11-26", "fetched_at": "2026-11-26T10:00:00"}',
+    ],
+)
+def test_shared_snapshot_document_is_rejected_when_invalid(payload: str) -> None:
+    assert service.decode_shared_snapshot(payload) is None
+
+
+def test_fresh_shared_snapshot_is_used_without_asking_the_provider() -> None:
+    clock = Clock()
+    store = FakeStore()
+    store.shared = _snapshot(FIXED_WALL_CLOCK, usd="91")
+    seen: list[httpx.Request] = []
+    cache_impl = _shared_cache(
+        store=store, clock=clock, handler=_ok_handler(_document(), seen)
+    )
+
+    snapshot, stale = _run(cache_impl.snapshot())
+
+    assert seen == []
+    assert stale is False
+    assert snapshot.rates["USD"] == Decimal(91)
+    assert store.saved == []
+
+
+def test_stale_shared_snapshot_is_refreshed_and_shared_again() -> None:
+    clock = Clock()
+    store = FakeStore()
+    stale_at = FIXED_WALL_CLOCK - timedelta(seconds=service.CACHE_TTL_SECONDS + 1)
+    store.shared = _snapshot(stale_at, usd="80")
+    store.shared_stale = True
+    seen: list[httpx.Request] = []
+    cache_impl = _shared_cache(
+        store=store, clock=clock, handler=_ok_handler(_document(), seen)
+    )
+
+    snapshot, stale = _run(cache_impl.snapshot())
+
+    assert len(seen) == 1
+    assert stale is False
+    assert snapshot.rates["USD"] == Decimal("90.1234")
+    assert len(store.saved) == 1
+    assert store.acquired == 1
+    assert store.released == 1
+
+
+def test_a_busy_refresh_lease_prevents_a_second_provider_request() -> None:
+    clock = Clock()
+    store = FakeStore(lease="busy")
+    store.shared = _snapshot(FIXED_WALL_CLOCK, usd="92")
+    seen: list[httpx.Request] = []
+    cache_impl = _shared_cache(
+        store=store, clock=clock, handler=_ok_handler(_document(), seen)
+    )
+
+    snapshot, stale = _run(cache_impl.snapshot())
+
+    assert seen == []
+    assert stale is False
+    assert snapshot.rates["USD"] == Decimal(92)
+
+
+def test_a_busy_lease_without_a_snapshot_is_a_controlled_503() -> None:
+    clock = Clock()
+    store = FakeStore(lease="busy")
+    seen: list[httpx.Request] = []
+    cache_impl = _shared_cache(
+        store=store, clock=clock, handler=_ok_handler(_document(), seen)
+    )
+
+    with pytest.raises(service.ServiceUnavailableError):
+        _run(cache_impl.snapshot())
+    assert seen == []
+
+
+def test_an_unavailable_cache_never_blocks_the_refresh() -> None:
+    clock = Clock()
+    store = FakeStore(lease="unavailable")
+    seen: list[httpx.Request] = []
+    cache_impl = _shared_cache(
+        store=store, clock=clock, handler=_ok_handler(_document(), seen)
+    )
+
+    snapshot, stale = _run(cache_impl.snapshot())
+
+    assert len(seen) == 1
+    assert stale is False
+    assert snapshot.rates["USD"] == Decimal("90.1234")
+    # No lease was taken, so nothing has to be released.
+    assert store.acquired == 0
+    assert store.released == 0
+
+
+def test_provider_failure_falls_back_to_a_stale_shared_snapshot() -> None:
+    clock = Clock()
+    store = FakeStore()
+    stale_at = FIXED_WALL_CLOCK - timedelta(seconds=service.CACHE_TTL_SECONDS + 1)
+    store.shared = _snapshot(stale_at, usd="85")
+    store.shared_stale = True
+    cache_impl = _shared_cache(
+        store=store, clock=clock, handler=lambda request: httpx.Response(500)
+    )
+
+    snapshot, stale = _run(cache_impl.snapshot())
+
+    assert stale is True
+    assert snapshot.rates["USD"] == Decimal(85)
+    # The cooldown starts, exactly as in the single-process behaviour.
+    seen: list[httpx.Request] = []
+    cache_impl._fetcher = partial(
+        service.fetch_quote, transport=_transport(_ok_handler(_document(), seen))
+    )
+    snapshot, stale = _run(cache_impl.snapshot())
+    assert seen == []
+    assert stale is True
+
+
+def test_provider_failure_without_any_snapshot_is_http_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = Clock()
+    store = FakeStore()
+    cache_impl = _shared_cache(
+        store=store, clock=clock, handler=lambda request: httpx.Response(500)
+    )
+    monkeypatch.setattr(service, "_cache", cache_impl)
+    with TestClient(app) as client:
+        response = client.get(RATES_PATH)
+    assert response.status_code == 503
+
+
+def test_shared_store_is_a_noop_without_redis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core import cache as cache_module
+
+    monkeypatch.setattr(cache_module, "get_async_client", lambda: None)
+    store = service.SharedSnapshotStore()
+
+    async def scenario() -> None:
+        assert await store.load() is None
+        assert await store.acquire() == cache_module.LeaseResult(status="unavailable")
+        await store.save(_snapshot(FIXED_WALL_CLOCK))
+        await store.release(cache_module.LeaseResult(status="unavailable"))
+
+    _run(scenario())
+
+
+def test_redis_failure_does_not_change_the_api_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With Redis broken the endpoint keeps answering from the provider."""
+    from app.core import cache as cache_module
+
+    class _BrokenRedis:
+        async def get(self, key: str) -> None:
+            raise cache_module.RedisError("down")
+
+        async def set(self, *args: object, **kwargs: object) -> None:
+            raise cache_module.RedisError("down")
+
+        async def eval(self, *args: object, **kwargs: object) -> None:
+            raise cache_module.RedisError("down")
+
+    monkeypatch.setattr(cache_module, "get_async_client", lambda: _BrokenRedis())
+    _cache_with(raw=_document(), monkeypatch=monkeypatch)
+    monkeypatch.setattr(
+        service,
+        "_cache",
+        service.ExchangeRateCache(
+            fetcher=partial(
+                service.fetch_quote, transport=_transport(_ok_handler(_document()))
+            ),
+            monotonic=Clock(),
+            wall_clock=lambda: FIXED_WALL_CLOCK,
+            store=service.SharedSnapshotStore(),
+        ),
+    )
+    with TestClient(app) as client:
+        response = client.get(RATES_PATH)
+    assert response.status_code == 200
+    assert response.json()["rates"]["USD"] == "90.1234"
+    assert response.json()["stale"] is False

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import hash_password, refresh_token_digest, verify_password
 from app.models import AuthSession, User
-from app.services import event_service
+from app.services import cache_invalidation, event_service
 from app.services.errors import ForbiddenError
 
 
@@ -200,6 +200,11 @@ def delete_user(db: Session, user: User) -> None:
     # The owner account can never be removed through ordinary account deletion.
     if user.role == "owner":
         raise ForbiddenError("The owner account cannot be deleted")
+    user_id = user.id
+    # Read the affected products *before* the cascade removes the review and
+    # favorite rows that identify them.
+    reviewed = cache_invalidation.review_product_ids(db, user_id)
+    favorited = cache_invalidation.favorite_product_ids(db, user_id)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_ACCOUNT,
@@ -211,3 +216,6 @@ def delete_user(db: Session, user: User) -> None:
     )
     db.delete(user)
     db.flush()
+    cache_invalidation.user_deleted(
+        db, user_id, reviewed_products=reviewed, favorited_products=favorited
+    )

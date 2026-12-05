@@ -1,4 +1,6 @@
 import math
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request, status
@@ -16,9 +18,31 @@ from app.api.currency import router as currency_router
 from app.api.health import router as health_router
 from app.api.media import router as media_router
 from app.api.social import router as social_router
+from app.core import cache
+
+# Imported for its side effect: it registers the session-level hooks that publish
+# cache invalidations only after the enclosing transaction really committed.
+from app.services import cache_invalidation  # noqa: F401  (registers session hooks)
 from app.services.errors import ServiceError
 
-app = FastAPI(title="PC Builder & Store API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Prepare and release the shared Redis clients.
+
+    A cache outage is never a startup failure: the layer is non-authoritative and
+    every cached read group falls back to PostgreSQL. Both clients are closed
+    again, including the asyncio one used by the currency-rate service.
+    """
+    cache.initialize()
+    try:
+        yield
+    finally:
+        await cache.aclose_async_client()
+        cache.shutdown()
+
+
+app = FastAPI(title="PC Builder & Store API", lifespan=lifespan)
 
 app.include_router(health_router)
 app.include_router(assets_router)

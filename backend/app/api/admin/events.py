@@ -5,8 +5,11 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Query
+from pydantic import TypeAdapter
+from sqlalchemy.orm import Session
 
 from app.api.deps import AdminUserDep, DBSessionDep
+from app.core import cache
 from app.models import SiteEvent
 from app.schemas.admin_events import (
     AdminEventCategory,
@@ -16,9 +19,14 @@ from app.schemas.admin_events import (
     AdminEventSort,
     AdminPaginatedEventsOut,
 )
+from app.services import cache_policy
 from app.services import event_service as svc
 
 router = APIRouter(prefix="/events", tags=["admin: events"])
+
+_EVENT_FILTERS_ADAPTER: TypeAdapter[AdminEventFilterOptionsOut] = TypeAdapter(
+    AdminEventFilterOptionsOut
+)
 
 
 def _event_out(event: SiteEvent, usernames: Mapping[int, str]) -> AdminEventOut:
@@ -51,6 +59,18 @@ def _event_out(event: SiteEvent, usernames: Mapping[int, str]) -> AdminEventOut:
 def get_filter_options(
     db: DBSessionDep, admin: AdminUserDep
 ) -> AdminEventFilterOptionsOut:
+    """Distinct audit vocabulary; invalidated by both audit write paths."""
+    policy = cache_policy.ADMIN_EVENT_FILTERS
+    return cache.cached(
+        scope=policy.scope,
+        parameters={"vocabulary": "events"},
+        ttl=policy.ttl,
+        adapter=_EVENT_FILTERS_ADAPTER,
+        loader=lambda: _filter_options(db),
+    )
+
+
+def _filter_options(db: Session) -> AdminEventFilterOptionsOut:
     categories, event_types, outcomes = svc.filter_options(db)
     return AdminEventFilterOptionsOut(
         categories=categories, event_types=event_types, outcomes=outcomes
