@@ -52,15 +52,13 @@ export function HomePage() {
             />
           </div>
 
-          {/* Product Sections: each section owns its request and its own state. */}
-          {/* Only the prebuilt section switches to the 3:2 viewport: those assets are
-              1920×1280, and a 96×64 box keeps the picture at its original height. */}
+          {/* Product Sections: each section owns its request and its own state, and
+              every card shares the same storefront thumbnail geometry. */}
           <ProductSection
             titleKey="home.categories.prebuilt"
             icon={HiMiniCube}
             products={(prebuilts.data?.items ?? []).map(productFromSummary)}
             catalogUrl="/catalog?category=prebuilt"
-            imageVariant="landscape"
             isLoading={prebuilts.isLoading}
             isError={prebuilts.isError}
             onRetry={() => void prebuilts.refetch()}

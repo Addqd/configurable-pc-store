@@ -96,35 +96,58 @@ describe('home page product sections', () => {
     expect(empty).toHaveLength(4)
   })
 
-  it('gives only the prebuilt section the 3:2 landscape thumbnail', async () => {
+  /** Sections are identified by their own catalogue link, never by translated text. */
+  const sectionOf = (href: string) => {
+    const link = [...document.querySelectorAll('a')].find(node => node.getAttribute('href') === href)
+    return link?.closest('section') as HTMLElement
+  }
+  const imageBoxOf = (href: string) => {
+    const img = sectionOf(href).querySelector('img') as HTMLImageElement
+    return img.parentElement as HTMLElement
+  }
+  const hasClass = (node: HTMLElement, name: string) => node.className.split(/\s+/).includes(name)
+  const CATEGORY_LINKS = [
+    '/catalog?category=prebuilt',
+    '/catalog?category=gpu',
+    '/catalog?category=cpu',
+    '/catalog?category=mobo',
+  ]
+
+  it('gives every homepage section the same 96×64 storefront thumbnail', async () => {
     stubFetch((category) => json(page([product(1, `${category} product`)])))
     setup()
     await screen.findByText('prebuilt product')
 
-    // Sections are identified by their own catalogue link, never by translated text.
-    const sectionOf = (href: string) => {
-      const link = [...document.querySelectorAll('a')].find(node => node.getAttribute('href') === href)
-      return link?.closest('section') as HTMLElement
-    }
-    const boxOf = (href: string) => {
-      const img = sectionOf(href).querySelector('img') as HTMLImageElement
-      return img.parentElement as HTMLElement
-    }
-    const hasClass = (node: HTMLElement, name: string) => node.className.split(/\s+/).includes(name)
-
-    const prebuilt = boxOf('/catalog?category=prebuilt')
-    expect(hasClass(prebuilt, 'h-16')).toBe(true)
-    expect(hasClass(prebuilt, 'w-24')).toBe(true)
-
-    for (const href of ['/catalog?category=gpu', '/catalog?category=cpu', '/catalog?category=mobo']) {
-      const box = boxOf(href)
+    const boxes = CATEGORY_LINKS.map(imageBoxOf)
+    for (const box of boxes) {
+      // Width and height are stated by the card itself; no section chooses a ratio.
       expect(hasClass(box, 'h-16')).toBe(true)
-      expect(hasClass(box, 'w-16')).toBe(true)
-      expect(hasClass(box, 'w-24')).toBe(false)
+      expect(hasClass(box, 'w-24')).toBe(true)
+      // The previous 64×64 storefront box is no longer used anywhere.
+      expect(hasClass(box, 'w-16')).toBe(false)
+    }
+    // One identical geometry for all four categories.
+    expect(new Set(boxes.map(box => box.className)).size).toBe(1)
+  })
+
+  it('uses the same 96×64 thumbnail placeholder in every pending section', async () => {
+    stubFetch(() => new Promise<Response>(() => {}))
+    setup()
+
+    const skeletons = await screen.findAllByTestId('product-section-skeleton')
+    expect(skeletons).toHaveLength(4)
+    for (const skeleton of skeletons) {
+      const placeholders = [...skeleton.querySelectorAll('[data-slot="skeleton"]')]
+        .filter(node => hasClass(node as HTMLElement, 'h-16'))
+      expect(placeholders.length).toBeGreaterThan(0)
+      for (const placeholder of placeholders) {
+        expect(hasClass(placeholder as HTMLElement, 'w-24')).toBe(true)
+        expect(hasClass(placeholder as HTMLElement, 'w-16')).toBe(false)
+      }
     }
   })
 
-  it('gives only the pending prebuilt section the 96×64 skeleton placeholder', async () => {
+  it('keeps a section pending while its own request is open', async () => {
     const prebuilts = deferred<Response>()
     stubFetch((category) => {
       if (category === 'prebuilt') return prebuilts.promise
@@ -132,15 +155,14 @@ describe('home page product sections', () => {
     })
     setup()
 
-    // The three settled sections leave exactly one placeholder on screen.
     await screen.findByText('gpu product')
     await screen.findByText('cpu product')
     await screen.findByText('mobo product')
     const skeletons = screen.getAllByTestId('product-section-skeleton')
     expect(skeletons).toHaveLength(1)
     const placeholder = skeletons[0].querySelector('[data-slot="skeleton"]') as HTMLElement
-    expect(placeholder.className).toContain('h-16')
-    expect(placeholder.className).toContain('w-24')
+    expect(hasClass(placeholder, 'h-16')).toBe(true)
+    expect(hasClass(placeholder, 'w-24')).toBe(true)
 
     prebuilts.resolve(json(page([product(2, 'prebuilt product')])))
     expect(await screen.findByText('prebuilt product')).toBeTruthy()

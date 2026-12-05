@@ -185,17 +185,16 @@ describe('skeleton primitives', () => {
     grid.unmount()
   })
 
-  it('gives the prebuilt section its 96×64 loading viewport only where asked', () => {
-    const square = render(<ProductSectionSkeleton cards={1} />)
-    const squareBox = square.container.querySelector('[data-slot="skeleton"]') as HTMLElement
-    expect(squareBox.className).toContain('w-16')
-    square.unmount()
-
-    const landscape = render(<ProductSectionSkeleton cards={1} imageVariant="landscape" />)
-    const landscapeBox = landscape.container.querySelector('[data-slot="skeleton"]') as HTMLElement
-    expect(landscapeBox.className).toContain('h-16')
-    expect(landscapeBox.className).toContain('w-24')
-    landscape.unmount()
+  it('gives every homepage card the same fixed 96×64 loading viewport', () => {
+    const section = render(<ProductSectionSkeleton cards={2} />)
+    const boxes = [...section.container.querySelectorAll('[data-slot="skeleton"]')]
+      .filter(node => /(^|\s)h-16(\s|$)/.test(node.getAttribute('class') ?? ''))
+    expect(boxes).toHaveLength(2)
+    for (const box of boxes) {
+      expect((box.getAttribute('class') ?? '').split(/\s+/)).toContain('h-16')
+      expect((box.getAttribute('class') ?? '').split(/\s+/)).toContain('w-24')
+    }
+    section.unmount()
   })
 })
 

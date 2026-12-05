@@ -1,6 +1,5 @@
 import { Skeleton } from '../ui/skeleton'
 import { SkeletonRegion } from './SkeletonRegion'
-import { productCardImageBox, type ProductCardImageVariant } from '../productCardImage'
 import { CATALOG_CARD_XL } from '../catalogCardGeometry'
 import { PAGE_SIZE } from '../../data/catalogModel'
 
@@ -15,11 +14,12 @@ import { PAGE_SIZE } from '../../data/catalogModel'
  */
 
 /** `/` — one card of the home "prebuilt/gpu/cpu/mobo" sections. */
-function ProductCardSkeleton({ imageVariant = 'square' }: { imageVariant?: ProductCardImageVariant }) {
+function ProductCardSkeleton() {
   return (
     <div className="rounded-lg border border-border bg-surface">
       <div className="flex items-center gap-3 p-3">
-        <Skeleton className={`${productCardImageBox[imageVariant]} shrink-0`} />
+        {/* Same fixed 96×64 storefront thumbnail every loaded card uses. */}
+        <Skeleton className="h-16 w-24 shrink-0" />
         <div className="min-w-0 flex-1">
           <Skeleton className="h-5 w-4/5" />
           <Skeleton className="mt-0.5 h-4 w-3/5" />
@@ -33,13 +33,13 @@ function ProductCardSkeleton({ imageVariant = 'square' }: { imageVariant?: Produ
 }
 
 /** `/` — the product grid of one home section. */
-export function ProductSectionSkeleton({ cards = 6, imageVariant = 'square' }: { cards?: number; imageVariant?: ProductCardImageVariant }) {
+export function ProductSectionSkeleton({ cards = 6 }: { cards?: number }) {
   return (
     <SkeletonRegion
       className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
       testId="product-section-skeleton"
     >
-      {Array.from({ length: cards }, (_, index) => <ProductCardSkeleton key={index} imageVariant={imageVariant} />)}
+      {Array.from({ length: cards }, (_, index) => <ProductCardSkeleton key={index} />)}
     </SkeletonRegion>
   )
 }
