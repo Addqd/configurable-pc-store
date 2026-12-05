@@ -21,7 +21,7 @@ from app.models import (
     SavedBuildItem,
     User,
 )
-from app.services import event_service
+from app.services import cache_invalidation, event_service
 from app.services.catalog import _images, short_display_lines
 from app.services.compatibility import SLOT_CATEGORIES, check_selections
 from app.services.errors import ConflictError
@@ -677,6 +677,9 @@ def buy_product_demo(
     )
     db.flush()
     db.refresh(order, ["items"])
+    # Analytics and the purchaser's own order counter only; order processing is
+    # never served from the cache.
+    cache_invalidation.order_created(db, user.id)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_ORDER,
@@ -851,6 +854,7 @@ def checkout_demo(
     db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
     db.flush()
     db.refresh(order)
+    cache_invalidation.order_created(db, user.id)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_ORDER,

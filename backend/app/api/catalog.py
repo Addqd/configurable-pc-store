@@ -1,22 +1,29 @@
 """Read-only catalog routes preserving the frontend's query parameter contract."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import TypeAdapter
 from sqlalchemy.orm import Session
 
+from app.core import cache
 from app.db.session import get_db_session
+from app.models import Product
 from app.schemas.catalog import (
     CategoryOut,
     FilterOptionsOut,
     ManufacturerOut,
     PaginatedProductsOut,
     ProductDetailOut,
+    ProductImagesOut,
     ProductSummaryOut,
     ProductTypeOut,
     SearchSuggestionOut,
 )
+from app.services import cache_policy
 from app.services import catalog as svc
 
 router = APIRouter(prefix="/api/v1", tags=["catalog"])
+
+_PRODUCT_IMAGES_ADAPTER: TypeAdapter[ProductImagesOut] = TypeAdapter(ProductImagesOut)
 
 # Group presets are navigation filters, not synthetic product categories.
 CATEGORY_GROUPS = {
@@ -141,17 +148,25 @@ def get_product_images(
     product_id: int,
     db: Session = Depends(get_db_session, scope="function"),
 ) -> dict:
-    from app.models import Product
+    """Gallery metadata in display order; image binaries are never cached."""
+    policy = cache_policy.PRODUCT_IMAGES
+    images = cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.product_parameters(product_id),
+        ttl=policy.ttl,
+        adapter=_PRODUCT_IMAGES_ADAPTER,
+        loader=lambda: _product_images(db, product_id),
+    )
+    return images.model_dump()
 
+
+def _product_images(db: Session, product_id: int) -> ProductImagesOut:
     product = db.get(Product, product_id)
     if product is None or not product.is_active:
+        # A 404 is raised before anything is published, so it is never cached.
         raise HTTPException(status_code=404, detail="Product not found")
     images, cover = svc._images(product)
-    return {
-        "product_id": product_id,
-        "cover_image_url": cover,
-        "images": [x.model_dump() for x in images],
-    }
+    return ProductImagesOut(product_id=product_id, cover_image_url=cover, images=images)
 
 
 @router.get("/categories", response_model=list[CategoryOut])

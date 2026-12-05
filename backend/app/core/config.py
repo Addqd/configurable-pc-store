@@ -34,6 +34,10 @@ class AppSettings(BaseSettings):
     cookie_secure: bool = False  # Set True when using HTTPS.
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
+    # Non-authoritative server-side cache. Redis is never the source of truth:
+    # every cached read group falls back to PostgreSQL when Redis is unavailable.
+    redis_url: str = "redis://127.0.0.1:6379/0"
+
     # Controlled, project-local directory for administratively uploaded images.
     # Never point this outside the workspace; the media route resolves every
     # request path against this root and rejects anything that escapes it.

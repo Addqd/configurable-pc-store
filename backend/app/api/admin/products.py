@@ -15,9 +15,10 @@ from fastapi import (
     status,
 )
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app.api.deps import AdminUserDep, DBSessionDep
+from app.core import cache
 from app.schemas.admin_products import (
     AdminImageOrderRequest,
     AdminPaginatedProductsOut,
@@ -32,10 +33,18 @@ from app.schemas.admin_products import (
     ProductSort,
     ProductStatusFilter,
 )
+from app.services import cache_policy
 from app.services import product_admin_service as products_svc
 from app.services import product_image_service as images_svc
 
 router = APIRouter(tags=["admin: products"])
+
+_FORM_OPTIONS_ADAPTER: TypeAdapter[ProductFormOptionsOut] = TypeAdapter(
+    ProductFormOptionsOut
+)
+_DEFINITIONS_ADAPTER: TypeAdapter[CharacteristicDefinitionsOut] = TypeAdapter(
+    CharacteristicDefinitionsOut
+)
 
 # Carries the `AdminProductDetailOut.updated_at` string the client last read. An
 # ISO-8601 value keeps the microsecond precision the column stores; an HTTP-date is
@@ -188,7 +197,19 @@ def update_product_full(
 
 @router.get("/product-options", response_model=ProductFormOptionsOut)
 def get_product_options(db: DBSessionDep, admin: AdminUserDep) -> ProductFormOptionsOut:
-    return products_svc.form_options(db)
+    """Editor form data (categories with their types, manufacturers).
+
+    The administrator dependency has already been authorized against PostgreSQL
+    when this body runs; only the response DTO is cached.
+    """
+    policy = cache_policy.ADMIN_PRODUCT_OPTIONS
+    return cache.cached(
+        scope=policy.scope,
+        parameters={"form": "product_options"},
+        ttl=policy.ttl,
+        adapter=_FORM_OPTIONS_ADAPTER,
+        loader=lambda: products_svc.form_options(db),
+    )
 
 
 @router.get(
@@ -199,7 +220,14 @@ def get_characteristic_definitions(
     category_id: int, db: DBSessionDep, admin: AdminUserDep
 ) -> CharacteristicDefinitionsOut:
     """Category-scoped field definitions for the dynamic product editor."""
-    return products_svc.characteristic_definitions(db, category_id)
+    policy = cache_policy.ADMIN_DEFINITIONS
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.definitions_parameters(category_id),
+        ttl=policy.ttl,
+        adapter=_DEFINITIONS_ADAPTER,
+        loader=lambda: products_svc.characteristic_definitions(db, category_id),
+    )
 
 
 @router.get("/products/{product_id}", response_model=AdminProductDetailOut)

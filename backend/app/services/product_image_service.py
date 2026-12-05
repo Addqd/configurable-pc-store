@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from app.core.security import get_settings
 from app.models import OrderItem, Product, ProductImage, User
 from app.schemas.admin_products import MAX_IMAGE_COUNT, AdminProductImageOut
-from app.services import event_service
+from app.services import cache_invalidation, event_service
 from app.services.errors import (
     ConflictError,
     InvalidInputError,
@@ -479,6 +479,8 @@ def save_upload(
     db.refresh(product, ["images"])
     if touch:
         _touch_product(db, product)
+    # Gallery metadata, cover order, catalog previews and the product page.
+    cache_invalidation.product_images_changed(db)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -516,6 +518,7 @@ def delete_image(
         queue_managed_file_deletion(db, url)
     if touch:
         _touch_product(db, product)
+    cache_invalidation.product_images_changed(db)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -561,6 +564,7 @@ def reorder_images(
     db.refresh(product, ["images"])
     if touch:
         _touch_product(db, product)
+    cache_invalidation.product_images_changed(db)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,

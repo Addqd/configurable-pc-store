@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from pydantic import TypeAdapter
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.core import cache
 from app.models import (
     Favorite,
     Order,
@@ -18,8 +20,15 @@ from app.models import (
     User,
 )
 from app.schemas.catalog import FilterOptionsOut, PaginatedProductsOut
+from app.schemas.social import ProfileStatsOut
+from app.services import cache_invalidation, cache_policy, event_service
 from app.services import catalog as catalog_service
-from app.services import event_service
+
+_PAGINATED_ADAPTER: TypeAdapter[PaginatedProductsOut] = TypeAdapter(
+    PaginatedProductsOut
+)
+_FILTER_OPTIONS_ADAPTER: TypeAdapter[FilterOptionsOut] = TypeAdapter(FilterOptionsOut)
+_PROFILE_STATS_ADAPTER: TypeAdapter[ProfileStatsOut] = TypeAdapter(ProfileStatsOut)
 
 
 def touch_review(db: Session, review: Review) -> None:
@@ -57,6 +66,7 @@ def add_favorite(db: Session, user: User, product_id: int) -> Favorite:
     product = db.get(Product, product_id)
     if not product or not product.is_active:
         raise ValueError("Product not found")
+    already_present = db.get(Favorite, (user.id, product_id)) is not None
     db.execute(
         insert(Favorite)
         .values(user_id=user.id, product_id=product_id)
@@ -65,6 +75,10 @@ def add_favorite(db: Session, user: User, product_id: int) -> Favorite:
     favorite = db.get(Favorite, (user.id, product_id))
     if favorite is None:
         raise RuntimeError("Unable to add favorite")
+    if not already_present:
+        # Adding a favorite the account already has is not a change: no cache
+        # churn for a repeated click or a retried request.
+        cache_invalidation.favorites_changed(db, user.id)
     return favorite
 
 
@@ -73,6 +87,7 @@ def remove_favorite(db: Session, user: User, product_id: int) -> None:
     if existing is not None:
         db.delete(existing)
         db.flush()
+        cache_invalidation.favorites_changed(db, user.id)
 
 
 def toggle_favorite(db: Session, user: User, product_id: int) -> Favorite:
@@ -83,6 +98,17 @@ def toggle_favorite(db: Session, user: User, product_id: int) -> Favorite:
 
 def is_favorite(db: Session, user: User, product_id: int) -> bool:
     return db.get(Favorite, (user.id, product_id)) is not None
+
+
+def _catalog_generation() -> str | None:
+    """The public catalog generation a private product-derived result depends on.
+
+    Read *before* the loader so a payload computed before a concurrent commit can
+    only be published under the previous generation. `None` means the generation
+    is unavailable (for example Redis is down); the caller then bypasses the cache
+    instead of reusing an entry it cannot tie to the current catalog.
+    """
+    return cache.current_generation(cache_policy.CATALOG_PRODUCTS.scope)
 
 
 def get_favorite_products(
@@ -101,20 +127,51 @@ def get_favorite_products(
     """The caller's favorites as complete catalog products.
 
     The account is taken from the authenticated user object only; there is no
-    parameter a client could use to read another account's favorites.
+    parameter a client could use to read another account's favorites. The cached
+    key carries that id, so two accounts can never share an entry.
+
+    The key is also bound to the public catalog generation: a favorite page renders
+    current product prices, characteristics, ratings and activity, so a product
+    change must not leave a previous page reachable. Reading the generation before
+    the loader guarantees a payload loaded before a concurrent commit can only
+    ever be stored under the *old* generation, which the commit makes unreachable.
     """
-    return catalog_service.list_favorite_products(
-        db,
-        user.id,
-        page,
-        page_size,
-        categories,
-        types,
-        manufacturers,
-        colors,
-        sale_only,
-        sort,
-        q,
+    policy = cache_policy.USER_FAVORITES
+    catalog_generation = _catalog_generation()
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.with_catalog_dependency(
+            cache_policy.catalog_list_parameters(
+                page=page,
+                page_size=page_size,
+                categories=categories,
+                types=types,
+                manufacturers=manufacturers,
+                colors=colors,
+                sale_only=sale_only,
+                sort=sort,
+                q=q,
+            ),
+            catalog_generation,
+        ),
+        ttl=policy.ttl,
+        user_id=user.id,
+        adapter=_PAGINATED_ADAPTER,
+        eligible=cache_policy.catalog_list_eligible(page=page, q=q)
+        and catalog_generation is not None,
+        loader=lambda: catalog_service.list_favorite_products(
+            db,
+            user.id,
+            page,
+            page_size,
+            categories,
+            types,
+            manufacturers,
+            colors,
+            sale_only,
+            sort,
+            q,
+        ),
     )
 
 
@@ -126,9 +183,32 @@ def get_favorite_filter_options(
     manufacturers: list[str] | None = None,
     colors: list[str] | None = None,
 ) -> FilterOptionsOut:
-    """Filter metadata scoped to the caller's available favorites."""
-    return catalog_service.get_favorite_filter_options(
-        db, user.id, categories, types, manufacturers, colors
+    """Filter metadata scoped to the caller's available favorites.
+
+    The categories, types, colors and manufacturers offered are computed from the
+    account's favorited product rows, so the key carries the public catalog
+    generation exactly like the favorites page itself.
+    """
+    policy = cache_policy.USER_FAVORITES_FILTERS
+    catalog_generation = _catalog_generation()
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.with_catalog_dependency(
+            cache_policy.filter_options_parameters(
+                categories=categories,
+                types=types,
+                manufacturers=manufacturers,
+                colors=colors,
+            ),
+            catalog_generation,
+        ),
+        ttl=policy.ttl,
+        user_id=user.id,
+        adapter=_FILTER_OPTIONS_ADAPTER,
+        eligible=catalog_generation is not None,
+        loader=lambda: catalog_service.get_favorite_filter_options(
+            db, user.id, categories, types, manufacturers, colors
+        ),
     )
 
 
@@ -268,6 +348,7 @@ def create_review(
     db.add(review)
     db.flush()  # PostgreSQL purchase trigger and uniqueness are enforced here.
     db.refresh(review)
+    cache_invalidation.reviews_changed(db, author_id=user.id)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_REVIEW,
@@ -309,6 +390,7 @@ def update_review(
     else:
         db.flush()
     if changed:
+        cache_invalidation.reviews_changed(db, author_id=actor.id if actor else None)
         event_service.record_event(
             db,
             category=event_service.CATEGORY_REVIEW,
@@ -325,8 +407,10 @@ def update_review(
 def delete_review(db: Session, review: Review, actor: User | None = None) -> None:
     snapshot = {"product_id": review.product_id, "rating": review.rating}
     review_id = review.id
+    author_id = review.user_id
     db.delete(review)
     db.flush()
+    cache_invalidation.reviews_changed(db, author_id=author_id)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_REVIEW,
@@ -339,16 +423,42 @@ def delete_review(db: Session, review: Review, actor: User | None = None) -> Non
 
 
 def get_profile_stats(db: Session, user: User) -> dict:
-    return {
-        "order_count": db.scalar(
+    """The three counters of one account, cache-aside and strictly owner-scoped.
+
+    Only derived numbers are cached. The profile's e-mail, username and other
+    identity fields are always read from PostgreSQL by the route and merged in,
+    so no personal data can ever be served from the cache.
+
+    `favorite_count` only counts active products, so the entry is bound to the
+    public catalog generation: deactivating a favorited product refreshes it.
+    """
+    policy = cache_policy.USER_PROFILE_STATS
+    catalog_generation = _catalog_generation()
+    stats = cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.with_catalog_dependency(
+            {"counters": "profile"}, catalog_generation
+        ),
+        ttl=policy.ttl,
+        user_id=user.id,
+        adapter=_PROFILE_STATS_ADAPTER,
+        eligible=catalog_generation is not None,
+        loader=lambda: _profile_stats(db, user),
+    )
+    return stats.model_dump()
+
+
+def _profile_stats(db: Session, user: User) -> ProfileStatsOut:
+    return ProfileStatsOut(
+        order_count=db.scalar(
             select(func.count(Order.id)).where(Order.user_id == user.id)
         )
         or 0,
-        "review_count": db.scalar(
+        review_count=db.scalar(
             select(func.count(Review.id)).where(Review.user_id == user.id)
         )
         or 0,
-        "favorite_count": db.scalar(
+        favorite_count=db.scalar(
             select(func.count())
             .select_from(Favorite)
             .join(Product, Product.id == Favorite.product_id)
@@ -357,4 +467,4 @@ def get_profile_stats(db: Session, user: User) -> dict:
             .where(Favorite.user_id == user.id, Product.is_active.is_(True))
         )
         or 0,
-    }
+    )

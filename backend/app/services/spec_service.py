@@ -32,13 +32,15 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 
+from pydantic import TypeAdapter
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.core import cache
 from app.models import Category, Characteristic, CharacteristicOption
 from app.models import ProductCharacteristic as ProductCharacteristicRow
-from app.services import numeric_spec
+from app.services import cache_policy, numeric_spec
 from app.services.errors import InvalidInputError
 
 # Upper bound for one dictionary value; mirrors `characteristic_options.value`.
@@ -283,6 +285,60 @@ def options_by_value(
         characteristic_id: {option.value: option for option in rows}
         for characteristic_id, rows in options.items()
     }
+
+
+# ── Read-only caching boundary ─────────────────────────────────────────────
+
+# `load_definitions()` and `load_options()` stay uncached: the write path
+# (`validate_values`, `replace_values`, `ensure_option`) must always see the rows
+# of its own transaction, including the dictionary values it is about to insert.
+# Only these explicit read-only wrappers reach Redis, and only GET handlers use
+# them, so an uncommitted definition or option can never leak into the cache and
+# a write can never be validated against a snapshot taken before it started.
+
+_DEFINITIONS_ADAPTER: Final = TypeAdapter(dict[int, list[CharacteristicDefinition]])
+_OPTIONS_ADAPTER: Final = TypeAdapter(dict[int, list[DictionaryOption]])
+
+
+def cached_definitions(
+    db: Session, category_ids: Iterable[int]
+) -> dict[int, list[CharacteristicDefinition]]:
+    """Read-only `load_definitions()` shared through the cache layer."""
+    wanted = sorted({int(value) for value in category_ids})
+    if not wanted:
+        return {}
+    policy = cache_policy.SPEC_DEFINITIONS
+    return cache.cached(
+        scope=policy.scope,
+        parameters={"category_ids": wanted},
+        ttl=policy.ttl,
+        adapter=_DEFINITIONS_ADAPTER,
+        loader=lambda: load_definitions(db, wanted),
+    )
+
+
+def cached_definitions_for_category(
+    db: Session, category_id: int
+) -> list[CharacteristicDefinition]:
+    """Read-only `definitions_for_category()` shared through the cache layer."""
+    return cached_definitions(db, [category_id]).get(int(category_id), [])
+
+
+def cached_options(
+    db: Session, characteristic_ids: Iterable[int]
+) -> dict[int, list[DictionaryOption]]:
+    """Read-only `load_options()` shared through the cache layer."""
+    wanted = sorted({int(value) for value in characteristic_ids})
+    if not wanted:
+        return {}
+    policy = cache_policy.SPEC_OPTIONS
+    return cache.cached(
+        scope=policy.scope,
+        parameters={"characteristic_ids": wanted},
+        ttl=policy.ttl,
+        adapter=_OPTIONS_ADAPTER,
+        loader=lambda: load_options(db, wanted),
+    )
 
 
 # ── Loading a product's stored values ───────────────────────────────────────

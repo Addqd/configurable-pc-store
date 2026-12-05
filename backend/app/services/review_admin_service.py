@@ -20,7 +20,7 @@ from app.schemas.admin_reviews import (
     AdminReviewOut,
     AdminReviewUpdate,
 )
-from app.services import event_service, social_service
+from app.services import cache_invalidation, event_service, social_service
 from app.services.errors import ConflictError, InvalidInputError, NotFoundError
 from app.services.sql_utils import like_pattern
 
@@ -189,6 +189,7 @@ def create_review(
     )
     db.add(review)
     db.flush()
+    cache_invalidation.reviews_changed(db, author_id=review.user_id)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_REVIEW,
@@ -255,6 +256,8 @@ def update_review(
 
     # A real moderation change advances the shared version monotonically (#6).
     social_service.touch_review(db, review)
+    # Publication, reply and display-date changes all alter the public listing.
+    cache_invalidation.reviews_changed(db, author_id=review.user_id)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_REVIEW,
@@ -282,6 +285,7 @@ def delete_review(db: Session, actor: User, review_id: int) -> None:
     }
     db.delete(review)
     db.flush()
+    cache_invalidation.reviews_changed(db, author_id=review.user_id)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_REVIEW,

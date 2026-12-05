@@ -3,11 +3,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import TypeAdapter
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.catalog import _list as _csv_slugs
 from app.api.deps import get_current_user
+from app.core import cache
 from app.db.session import get_db_session
 from app.models import Product, Review, User
 from app.schemas.catalog import FilterOptionsOut, PaginatedProductsOut
@@ -22,10 +24,15 @@ from app.schemas.social import (
     ReviewOut,
     ReviewUpdate,
 )
+from app.services import cache_policy
 from app.services import catalog as catalog_service
 from app.services import social_service as svc
 
 router = APIRouter(prefix="/api/v1", tags=["social"])
+
+_PAGINATED_REVIEWS_ADAPTER: TypeAdapter[PaginatedReviewsOut] = TypeAdapter(
+    PaginatedReviewsOut
+)
 
 # Same sorting vocabulary as the public catalog: a favorites page and a catalog page
 # must never mean different things by the same `sort` value.
@@ -195,8 +202,27 @@ def get_product_reviews(
     ),
     db: Session = Depends(get_db_session, scope="function"),
 ) -> PaginatedReviewsOut:
+    # The product's current existence is checked against PostgreSQL first: an
+    # unknown or deactivated product must stay a 404 and must never be answered
+    # from a cached page.
     if db.get(Product, product_id) is None:
         raise HTTPException(status_code=404, detail="Product not found")
+    policy = cache_policy.REVIEWS_PUBLIC
+    return cache.cached(
+        scope=policy.scope,
+        parameters=cache_policy.reviews_parameters(
+            product_id=product_id, page=page, page_size=page_size, sort=sort
+        ),
+        ttl=policy.ttl,
+        adapter=_PAGINATED_REVIEWS_ADAPTER,
+        loader=lambda: _published_reviews(db, product_id, page, page_size, sort),
+    )
+
+
+def _published_reviews(
+    db: Session, product_id: int, page: int, page_size: int, sort: str
+) -> PaginatedReviewsOut:
+    """One page of published reviews as the public contract serializes it."""
     result = svc.get_product_reviews(db, product_id, page, page_size, sort)
     return PaginatedReviewsOut(
         items=[_review(r) for r in result["reviews"]],

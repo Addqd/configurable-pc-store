@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import json
 import logging
 import re
 import time
@@ -17,14 +18,19 @@ import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal
-from typing import Final
+from decimal import Decimal, InvalidOperation
+from typing import Final, Literal
 
 import httpx
 
+from app.core import cache
+from app.services import cache_policy
 from app.services.errors import ServiceUnavailableError
 
 log = logging.getLogger(__name__)
+
+#: Transport state of one shared-snapshot read (see `cache.SnapshotStatus`).
+type SharedSnapshotStatus = Literal["available", "missing", "unavailable"]
 
 # Fixed official endpoint. The optional `date_req` parameter is deliberately not
 # sent: without it the provider answers with its latest registered daily document.
@@ -39,6 +45,15 @@ MAX_RESPONSE_BYTES: Final = 256 * 1024
 
 CACHE_TTL_SECONDS: Final = 3600.0
 FAILURE_COOLDOWN_SECONDS: Final = 60.0
+
+# Bounded, asynchronous wait for a refresh another worker is already running.
+# The provider request is capped at `REQUEST_DEADLINE_SECONDS` (15 s), so a waiter
+# that polls for longer than that is guaranteed to see either the published
+# snapshot or a holder that failed. The deadline stays below
+# `cache.SNAPSHOT_LEASE_SECONDS` so the lease of an active refresh never expires
+# while someone is still waiting for it.
+SHARED_REFRESH_POLL_SECONDS: Final = 0.25
+SHARED_REFRESH_MAX_WAIT_SECONDS: Final = 20.0
 
 PROVIDER_UNAVAILABLE_MESSAGE: Final = "exchange rates are temporarily unavailable"
 
@@ -268,6 +283,158 @@ async def fetch_quote(
 
 Fetcher = Callable[[], Awaitable[CurrencyQuote]]
 
+# ── Shared snapshot across worker processes ────────────────────────────────
+
+#: Snapshot age above which a cached document is no longer considered fresh.
+#: It mirrors `CACHE_TTL_SECONDS`, which stays the process-local rule.
+SHARED_FRESH_SECONDS: Final = CACHE_TTL_SECONDS
+#: A tolerated clock difference when judging a snapshot's age.
+MAX_CLOCK_SKEW_SECONDS: Final = 300.0
+_SHARED_CODES: Final = (BASE_CURRENCY, *REQUIRED_CURRENCIES)
+
+
+def encode_shared_snapshot(snapshot: RateSnapshot) -> str:
+    """Serializable form of a validated snapshot.
+
+    Only absolute UTC instants are stored. `RateSnapshot.monotonic_at` is a
+    process-local freshness marker and is deliberately never written to Redis:
+    a monotonic value from one process is meaningless in another.
+    """
+    return json.dumps(
+        {
+            "rates": {
+                code: format(snapshot.rates[code], "f") for code in _SHARED_CODES
+            },
+            "rate_date": snapshot.rate_date.isoformat(),
+            "fetched_at": snapshot.fetched_at.astimezone(UTC).isoformat(),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def decode_shared_snapshot(
+    raw: str,
+) -> tuple[dict[str, Decimal], date, datetime] | None:
+    """Validate a shared document; an unexpected shape is rejected as a whole."""
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    rates_payload = payload.get("rates")
+    if not isinstance(rates_payload, dict):
+        return None
+    rates: dict[str, Decimal] = {}
+    for code in _SHARED_CODES:
+        text = rates_payload.get(code)
+        if not isinstance(text, str) or not _VALUE_PATTERN.match(text):
+            return None
+        try:
+            value = Decimal(text)
+        except InvalidOperation:  # pragma: no cover - the pattern already validates
+            return None
+        if not value.is_finite() or value <= 0:
+            return None
+        rates[code] = value
+    rate_date_text = payload.get("rate_date")
+    fetched_at_text = payload.get("fetched_at")
+    if not isinstance(rate_date_text, str) or not isinstance(fetched_at_text, str):
+        return None
+    try:
+        rate_date = date.fromisoformat(rate_date_text)
+        fetched_at = datetime.fromisoformat(fetched_at_text)
+    except ValueError:
+        return None
+    if fetched_at.tzinfo is None:
+        return None
+    return rates, rate_date, fetched_at.astimezone(UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class SharedSnapshotRead:
+    """Result of one shared-snapshot read, with the transport state kept explicit.
+
+    `status` mirrors `cache.SnapshotRead`: a reachable Redis without a usable
+    document is `missing`, while a failed/absent connection is `unavailable`. A
+    corrupt or implausible document is a *data* condition and is reported as
+    `missing` — Redis answered, there is simply nothing usable to adopt yet.
+    """
+
+    status: SharedSnapshotStatus = "unavailable"
+    snapshot: RateSnapshot | None = None
+    stale: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SharedSnapshotStore:
+    """Shares the validated snapshot between worker processes through Redis.
+
+    The store is advisory: every method degrades to "unavailable" when Redis is
+    down, and the caller then behaves exactly like a single-process install (own
+    fetch, own stale fallback, own cooldown). No provider request is ever skipped
+    because of a Redis failure.
+    """
+
+    name: str = cache_policy.CURRENCY_SNAPSHOT_NAME
+    retention_seconds: int = cache_policy.CURRENCY_SNAPSHOT_RETENTION_SECONDS
+
+    async def read(self) -> SharedSnapshotRead:
+        """The shared snapshot, or why there is nothing to adopt right now."""
+        read = await cache.async_read_snapshot_status(self.name)
+        if read.payload is None:
+            return SharedSnapshotRead(status=read.status)
+        decoded = decode_shared_snapshot(read.payload)
+        if decoded is None:
+            log.warning("shared exchange-rate snapshot was rejected as invalid")
+            return SharedSnapshotRead(status="missing")
+        rates, rate_date, fetched_at = decoded
+        age = (datetime.now(UTC) - fetched_at).total_seconds()
+        if age < -MAX_CLOCK_SKEW_SECONDS:
+            # A snapshot from the future is not trusted: it could stay "fresh"
+            # far longer than its real lifetime.
+            log.warning("shared exchange-rate snapshot has an implausible timestamp")
+            return SharedSnapshotRead(status="missing")
+        return SharedSnapshotRead(
+            status="available",
+            snapshot=RateSnapshot(
+                rates=rates,
+                rate_date=rate_date,
+                fetched_at=fetched_at,
+                # Filled in by the caller with its own monotonic marker.
+                monotonic_at=0.0,
+            ),
+            stale=age >= SHARED_FRESH_SECONDS,
+        )
+
+    async def load(self) -> tuple[RateSnapshot, bool] | None:
+        """The shared snapshot and whether it is already past its fresh window."""
+        read = await self.read()
+        if read.snapshot is None:
+            return None
+        return read.snapshot, read.stale
+
+    async def save_if_owner(self, snapshot: RateSnapshot, token: str) -> bool:
+        """Share the snapshot only while ``token`` still owns the refresh lease.
+
+        Publication is guarded atomically in Redis, so a worker whose lease expired
+        during its provider request cannot overwrite the newer owner's document.
+        """
+        return await cache.async_write_snapshot_if_owner(
+            self.name,
+            encode_shared_snapshot(snapshot),
+            self.retention_seconds,
+            token,
+        )
+
+    async def acquire(self) -> cache.LeaseResult:
+        return await cache.async_acquire_lease(self.name)
+
+    async def release(self, attempt: cache.LeaseResult) -> None:
+        if attempt.status == "acquired" and attempt.token:
+            await cache.async_release_lease(self.name, attempt.token)
+
 
 class ExchangeRateCache:
     """Process-local rate snapshot with stale-on-failure semantics.
@@ -275,6 +442,10 @@ class ExchangeRateCache:
     The snapshot is fresh for one hour. After that the next request refreshes it;
     a failed refresh keeps the previous snapshot (reported as stale) and starts a
     one-minute cooldown, so an outage cannot produce one upstream request per view.
+
+    `store` optionally shares the validated snapshot with other worker processes
+    through Redis. Without it the class behaves exactly as before — one process,
+    its own fetch, its own stale fallback and its own cooldown.
     """
 
     def __init__(
@@ -283,10 +454,16 @@ class ExchangeRateCache:
         fetcher: Fetcher | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        store: SharedSnapshotStore | None = None,
+        wait_poll_seconds: float = SHARED_REFRESH_POLL_SECONDS,
+        wait_max_seconds: float = SHARED_REFRESH_MAX_WAIT_SECONDS,
     ) -> None:
         self._fetcher: Fetcher = fetcher if fetcher is not None else fetch_quote
         self._monotonic = monotonic
         self._wall_clock = wall_clock
+        self._store = store
+        self._wait_poll_seconds = wait_poll_seconds
+        self._wait_max_seconds = wait_max_seconds
         self._snapshot: RateSnapshot | None = None
         self._failure_at: float | None = None
         self._lock: asyncio.Lock | None = None
@@ -317,21 +494,103 @@ class ExchangeRateCache:
             raise ServiceUnavailableError(PROVIDER_UNAVAILABLE_MESSAGE)
         return snapshot, True
 
-    async def snapshot(self) -> tuple[RateSnapshot, bool]:
-        """Return the snapshot in use and whether it is a stale fallback."""
-        fresh = self._fresh_snapshot()
-        if fresh is not None:
-            return fresh, False
-        async with self._refresh_lock():
-            fresh = self._fresh_snapshot()  # Another waiter may have just refreshed.
-            if fresh is not None:
-                return fresh, False
-            failure_at = self._failure_at
-            if (
-                failure_at is not None
-                and self._monotonic() - failure_at < FAILURE_COOLDOWN_SECONDS
-            ):
-                return self._fallback()
+    def _adopt(self, snapshot: RateSnapshot) -> RateSnapshot:
+        """Take a shared snapshot into this process with a local freshness marker.
+
+        Only the absolute instants cross the process boundary; the monotonic
+        marker is recomputed here so the one-hour rule keeps working locally
+        while a snapshot that is already stale stays stale.
+        """
+        age = (self._wall_clock() - snapshot.fetched_at).total_seconds()
+        adopted = RateSnapshot(
+            rates=snapshot.rates,
+            rate_date=snapshot.rate_date,
+            fetched_at=snapshot.fetched_at,
+            monotonic_at=self._monotonic() - max(age, 0.0),
+        )
+        self._snapshot = adopted
+        return adopted
+
+    async def _shared_read(self) -> SharedSnapshotRead:
+        """One shared read, keeping the availability state explicit."""
+        if self._store is None:
+            return SharedSnapshotRead(status="unavailable")
+        return await self._store.read()
+
+    async def _shared(self) -> tuple[RateSnapshot, bool] | None:
+        """The shared snapshot, or `None` when Redis has nothing usable."""
+        read = await self._shared_read()
+        if read.snapshot is None:
+            return None
+        return self._adopt(read.snapshot), read.stale
+
+    async def _acquire_lease(self) -> cache.LeaseResult:
+        if self._store is None:
+            return cache.LeaseResult(status="unavailable")
+        return await self._store.acquire()
+
+    async def _refresh_from_provider(self) -> tuple[RateSnapshot, bool]:
+        """Own the refresh, wait for the current owner, or fail open.
+
+        One bounded loop drives the whole coordination, and every iteration starts by
+        (re)attempting the lease. That is what lets a waiter notice the moment a
+        holder releases its lease without publishing anything: polling only the
+        shared document would sit out the whole deadline and then answer stale data
+        or 503 although ownership was free. While the lease is `busy` the shared
+        document is read once per iteration — a fresh one is adopted and an expired
+        one keeps the existing stale fallback — then the waiter sleeps before trying
+        to acquire again. A failed snapshot read is not permission to fetch, so it
+        never bypasses a held lease; only a lease operation that itself reports
+        `unavailable` (Redis unreachable) switches to the single-process refresh.
+        One monotonic deadline bounds the entire wait.
+        """
+        deadline = self._monotonic() + self._wait_max_seconds
+        while self._monotonic() < deadline:
+            lease = await self._acquire_lease()
+            if lease.status in ("acquired", "unavailable"):
+                # An owned lease is a coordinated refresh; an unreachable Redis is
+                # the only situation that permits a fail-open provider request.
+                return await self._fetch_and_publish(lease)
+            # The lease is held elsewhere: adopt a document the holder published.
+            read = await self._shared_read()
+            if read.snapshot is not None:
+                return self._adopt_shared(read)
+            remaining = deadline - self._monotonic()
+            if remaining <= 0:
+                break
+            # Re-attempting the lease next iteration is the point: the holder may
+            # release it (for example after a failed provider request) and this
+            # worker can then refresh the rates instead of waiting out the deadline.
+            await asyncio.sleep(min(self._wait_poll_seconds, remaining))
+        # Bounded window exhausted: keep the existing contract (the local stale
+        # snapshot if this process has one, otherwise the controlled 503). Never
+        # fetch while another worker owns the refresh.
+        return self._fallback()
+
+    async def _fetch_and_publish(
+        self, lease: cache.LeaseResult
+    ) -> tuple[RateSnapshot, bool]:
+        """Fetch from the provider, publish locally and share only when owned.
+
+        With an owned lease the shared document is re-checked first: another worker
+        may have published between the read that started this refresh and the
+        acquisition, and that document is newer than anything fetched here. The
+        successful result is always kept locally; shared publication goes through
+        the token-checked atomic write, so an expired owner can never overwrite the
+        current owner's document. Only a lease this call actually acquired is ever
+        released.
+        """
+        try:
+            if lease.status == "acquired":
+                read = await self._shared_read()
+                if read.snapshot is not None:
+                    if not read.stale:
+                        # Published while this worker was acquiring the lease.
+                        self._failure_at = None
+                        return self._adopt(read.snapshot), False
+                    # Keep the expired document as the local fallback candidate, but
+                    # do not let it prevent a legitimate refresh by the owner.
+                    self._adopt(read.snapshot)
             try:
                 quote = await self._fetcher()
             except Exception as exc:  # Every provider failure must fall back.
@@ -349,10 +608,51 @@ class ExchangeRateCache:
             # One immutable assignment publishes a fully validated snapshot.
             self._snapshot = snapshot
             self._failure_at = None
+            if self._store is not None and lease.status == "acquired" and lease.token:
+                # Best effort: a rejected or failed guarded write never discards the
+                # locally validated rates.
+                await self._store.save_if_owner(snapshot, lease.token)
             return snapshot, False
+        finally:
+            if self._store is not None:
+                await self._store.release(lease)
+
+    def _adopt_shared(self, read: SharedSnapshotRead) -> tuple[RateSnapshot, bool]:
+        """Adopt a shared snapshot: fresh is returned, expired is a stale answer."""
+        assert read.snapshot is not None  # narrowed by the caller
+        adopted = self._adopt(read.snapshot)
+        if not read.stale:
+            self._failure_at = None
+            return adopted, False
+        # Preserved behaviour: an expired snapshot is still a usable answer, so a
+        # peer's refresh in progress must not turn it into a failure.
+        return self._fallback()
+
+    async def snapshot(self) -> tuple[RateSnapshot, bool]:
+        """Return the snapshot in use and whether it is a stale fallback."""
+        fresh = self._fresh_snapshot()
+        if fresh is not None:
+            return fresh, False
+        async with self._refresh_lock():
+            fresh = self._fresh_snapshot()  # Another waiter may have just refreshed.
+            if fresh is not None:
+                return fresh, False
+            shared = await self._shared()
+            if shared is not None:
+                snapshot, stale = shared
+                if not stale:
+                    self._failure_at = None
+                    return snapshot, False
+            failure_at = self._failure_at
+            if (
+                failure_at is not None
+                and self._monotonic() - failure_at < FAILURE_COOLDOWN_SECONDS
+            ):
+                return self._fallback()
+            return await self._refresh_from_provider()
 
 
-_cache = ExchangeRateCache()
+_cache = ExchangeRateCache(store=SharedSnapshotStore())
 
 
 async def get_rates() -> tuple[RateSnapshot, bool]:

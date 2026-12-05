@@ -40,8 +40,13 @@ from app.schemas.catalog import (
     ManufacturerOut,
     ProductTypeOut,
 )
+from app.services import (
+    cache_invalidation,
+    event_service,
+    product_image_service,
+    spec_service,
+)
 from app.services import catalog as catalog_service
-from app.services import event_service, product_image_service, spec_service
 from app.services.errors import ConflictError, InvalidInputError, NotFoundError
 from app.services.product_image_service import normalize_media_url
 from app.services.sql_utils import like_pattern
@@ -495,6 +500,11 @@ def create_product(
         )
         raise ConflictError("SKU or slug already exists") from None
     spec_service.replace_values(db, product.id, definitions, values)
+    # Post-commit invalidation: catalog pages, filters, suggestions,
+    # recommendations, this product's detail and the characteristic dictionary
+    # rows the write may have inserted.
+    cache_invalidation.catalog_changed(db)
+    cache_invalidation.product_options_changed(db)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -663,6 +673,11 @@ def _commit_product_update(
             reason="SKU or slug conflict",
         )
         raise ConflictError("SKU or slug already exists") from None
+    # A product edit can change `is_active` (see `_apply_product_fields`), and the
+    # gallery endpoint caches its 404 decision inside the loader, so the gallery
+    # generation moves whenever activity changes. Ordinary edits leave it alone.
+    cache_invalidation.catalog_changed(db, product_images="is_active" in changed)
+    cache_invalidation.product_options_changed(db)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -690,8 +705,12 @@ def deactivate_product(
         # Idempotent soft delete: no business change, therefore no duplicate event.
         return
     product.is_active = False
-    # Deactivation is a real Product change, so the optimistic version moves.
+    # Deactivation is a real Product change, so the optimistic version moves. The
+    # gallery generation moves with it: the activity check lives inside the gallery
+    # loader, which a cache HIT would otherwise skip, so an inactive product would
+    # keep answering 200 instead of 404.
     touch_product(db, product)
+    cache_invalidation.catalog_changed(db, product_images=True)
     event_service.record_event(
         db,
         category=event_service.CATEGORY_CATALOG,
@@ -855,12 +874,21 @@ def form_options(db: Session) -> ProductFormOptionsOut:
 def characteristic_definitions(
     db: Session, category_id: int
 ) -> CharacteristicDefinitionsOut:
-    """Category-scoped definitions and their dictionary, for the admin editor."""
+    """Category-scoped definitions and their dictionary, for the admin editor.
+
+    Reachable only from the read-only admin GET
+    (`GET /api/v1/admin/categories/{category_id}/characteristics`), so it may use the
+    read-only characteristic caches: the definitions and the dictionary are shared
+    between categories and change only when a product write inserts a new option,
+    which `product_options_changed()` invalidates after the commit. The write path
+    (`validate_values`, `replace_values`, `ensure_option`) keeps using the uncached
+    loaders, so it always sees the rows of its own transaction.
+    """
     category = db.get(Category, category_id)
     if category is None:
         raise InvalidInputError("Unknown category")
-    definitions = spec_service.definitions_for_category(db, category.id)
-    dictionary = spec_service.load_options(
+    definitions = spec_service.cached_definitions_for_category(db, category.id)
+    dictionary = spec_service.cached_options(
         db, [definition.id for definition in definitions]
     )
     return CharacteristicDefinitionsOut(
