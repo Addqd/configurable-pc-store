@@ -254,6 +254,55 @@ describe('ProductReviews store replies', () => {
     expect(screen.queryByRole('button', { name: 'Развернуть' })).toBeNull()
   })
 
+  it('leaves a three-line review and its reply readable and controls only a fourth line', () => {
+    // The reported defect: a body that is exactly three rendered lines must not be
+    // clipped, blurred or given a button; a fourth line must earn one.
+    const realGetComputedStyle = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element: Element, pseudo?: string | null) => {
+      const style = realGetComputedStyle(element, pseudo ?? undefined)
+      return new Proxy(style, {
+        get(target, property) {
+          if (property === 'lineHeight') return '20px'
+          if (property === 'fontSize') return '14px'
+          const value = Reflect.get(target, property)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      }) as CSSStyleDeclaration
+    })
+    let paragraphHeight = 60
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const height = this.tagName === 'P' ? paragraphHeight : 0
+      return { x: 0, y: 0, top: 0, left: 0, right: 600, bottom: height, width: 600, height, toJSON: () => ({}) } as DOMRect
+    })
+
+    try {
+      const { rerender } = render(
+        <ProductReviews {...base} reviews={[{ ...repliedReview(1, 'Ответ магазина в три строки'), text: 'Отзыв в три строки' }]} />,
+      )
+
+      expect(screen.queryByRole('button', { name: 'Развернуть' })).toBeNull()
+      // No decorative blur over either body.
+      expect(document.querySelectorAll('article span[aria-hidden="true"]')).toHaveLength(0)
+      // Nothing is clipped: both bodies keep their natural three-line height.
+      const clips = Array.from(document.querySelectorAll('article p')).map(
+        node => (node.parentElement as HTMLElement).style.maxHeight,
+      )
+      expect(clips.every(value => value === '')).toBe(true)
+
+      paragraphHeight = 80
+      rerender(
+        <ProductReviews {...base} reviews={[{ ...repliedReview(1, 'Ответ магазина в четыре строки'), text: 'Отзыв в четыре строки' }]} />,
+      )
+
+      const buttons = screen.getAllByRole('button', { name: 'Развернуть' })
+      expect(buttons).toHaveLength(2)
+      expect(buttons.every(button => button.getAttribute('aria-expanded') === 'false')).toBe(true)
+      expect(document.querySelectorAll('article span[aria-hidden="true"]')).toHaveLength(2)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
   it('uses the English labels for the reply and the two controls', async () => {
     await act(async () => { await i18n.changeLanguage('en') })
 

@@ -3,8 +3,8 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type CSSProperti
 /**
  * Lines that are fully readable while collapsed.
  *
- * The text is truncated as soon as a line beyond these exists, so a third
- * line is the signal for the control — and that third line is the one faded out.
+ * The next line — the first one that is not fully readable — is the one faded
+ * out, and it is what the control reveals.
  */
 const DEFAULT_PREVIEW_LINES = 2
 
@@ -14,11 +14,12 @@ const DEFAULT_COLLAPSED_LINES = 3
 /**
  * Line count above which the control appears.
  *
- * A review needs a third line to earn a control. A caller that collapses later
+ * A review needs a fourth line to earn a control: the three-line preview stays
+ * fully readable without a blur or a button. A caller that collapses later
  * (the product description keeps four readable lines and shows five) raises this
  * threshold so that a text which fits its preview is never truncated at all.
  */
-const DEFAULT_EXPAND_THRESHOLD_LINES = DEFAULT_PREVIEW_LINES
+const DEFAULT_EXPAND_THRESHOLD_LINES = 3
 
 /**
  * Rounding tolerance for the overflow comparison, in px.
@@ -56,8 +57,8 @@ export interface ExpandableTextProps {
   /** Total line boxes kept visible while collapsed (default 3, the review body). */
   collapsedLines?: number
   /**
-   * Rendered line count above which the text collapses at all (default 2, so a
-   * third line triggers the control). The measurement is the real wrapped height,
+   * Rendered line count above which the text collapses at all (default 3, so a
+   * fourth line triggers the control). The measurement is the real wrapped height,
    * never a count of newline characters, so blank lines are laid out honestly.
    */
   expandThresholdLines?: number
@@ -67,7 +68,7 @@ export interface ExpandableTextProps {
  * Long text that collapses to a fixed number of line boxes and expands on demand.
  *
  * Defaults reproduce the review body exactly: three visible line boxes of which
- * the third is faded, and a control as soon as a third line exists. A caller may
+ * the third is faded, and a control as soon as a fourth line exists. A caller may
  * move the window (the product description keeps four readable lines and shows
  * five) without changing anything for the reviews.
  *
