@@ -65,7 +65,8 @@ function contentOf(card: HTMLElement): HTMLElement {
 }
 
 const hasClass = (node: Element | null | undefined, name: string) =>
-  (node?.className ?? '').split(/\s+/).includes(name)
+  // `getAttribute` is used so SVG children (whose `className` is not a string) read the same way.
+  (node?.getAttribute('class') ?? '').split(/\s+/).includes(name)
 
 const nameOf = (card: HTMLElement) =>
   [...card.querySelectorAll('p')].find((node) => hasClass(node, 'line-clamp-2')) as HTMLElement | undefined
@@ -243,6 +244,102 @@ describe('CatalogProductCard — catalogue layout', () => {
     const card = product({ characteristics: [characteristic('socket', 'AM5'), characteristic('cores', '6 ядер')] })
     const { container } = renderCard(<CatalogProductCard product={card} />)
     expect(container.querySelector('[class*="mask-r-from"]')).toBeNull()
+  })
+})
+
+describe('CatalogProductCard — six-column scaling', () => {
+  /** Every catalogue-only `xl:` measurement, keyed by the element that owns it. */
+  const scaled = (productFixture: Product, variant?: 'catalog' | 'carousel') => {
+    const { container } = renderCard(<CatalogProductCard product={productFixture} variant={variant} />)
+    const article = container.querySelector('article') as HTMLElement
+    const content = contentOf(article)
+    const group = groupOf(content)
+    const price = [...content.querySelectorAll('p')].find(node => hasClass(node, 'text-sm') && hasClass(node, 'font-bold')) as HTMLElement
+    const button = content.querySelector('button') as HTMLElement
+    return {
+      image: article.children[1].querySelector('img') as HTMLElement,
+      content,
+      category: [...content.querySelectorAll('p')].find(node => hasClass(node, 'truncate') && hasClass(node, 'text-text-muted')) as HTMLElement,
+      group,
+      title: group.children[0] as HTMLElement,
+      characteristics: group.children[1] as HTMLElement,
+      rating: group.children[2] as HTMLElement,
+      price,
+      button,
+      icon: button.querySelector('svg') as unknown as HTMLElement,
+    }
+  }
+
+  const card = () => product({ name: 'AMD Ryzen 5 7600X', characteristics: [characteristic('socket', 'AM5'), characteristic('cores', '6 ядер')] })
+
+  it('scales every fixed measurement of the catalogue card by k ≈ 1.178 at xl', () => {
+    const nodes = scaled(card())
+
+    // k = 204.6667 / 173.7143 (six columns instead of seven at the 1288px shell).
+    for (const [node, classNames] of [
+      [nodes.content, ['xl:p-[11.78px]']],            // 10px padding
+      [nodes.image, ['xl:p-[9.43px]']],               // 8px image padding
+      [nodes.category, ['xl:mb-[2.36px]', 'xl:text-[12.96px]']], // 2px / 11px
+      [nodes.group, ['xl:min-h-[117.82px]']],         // 100px reserved block
+      [nodes.title, ['xl:mb-[4.71px]', 'xl:text-[14.14px]']],    // 4px / 12px
+      [nodes.characteristics, ['xl:mb-[4.71px]', 'xl:min-h-[37.7px]', 'xl:text-[12.96px]', 'xl:leading-[18.85px]']],
+      [nodes.rating, ['xl:min-h-[23.56px]', 'xl:gap-[4.71px]', 'xl:text-[12.96px]']],
+      [nodes.price, ['xl:mt-[4.71px]', 'xl:mb-[7.07px]', 'xl:text-[16.49px]']],   // 4px / 6px / 14px
+      [nodes.button, ['xl:h-[37.7px]']],              // 32px action
+      [nodes.icon, ['xl:h-[18.85px]', 'xl:w-[18.85px]']], // 16px icon
+    ] as Array<[HTMLElement, string[]]>) {
+      for (const className of classNames) {
+        expect(hasClass(node, className)).toBe(true)
+      }
+    }
+  })
+
+  it('keeps the untouched base measurements so smaller breakpoints do not move', () => {
+    const nodes = scaled(card())
+
+    expect(hasClass(nodes.content, 'p-2.5')).toBe(true)
+    expect(hasClass(nodes.image, 'p-2')).toBe(true)
+    expect(hasClass(nodes.group, 'min-h-[6.25rem]')).toBe(true)
+    expect(hasClass(nodes.title, 'text-xs')).toBe(true)
+    expect(hasClass(nodes.characteristics, 'min-h-[2rem]')).toBe(true)
+    expect(hasClass(nodes.rating, 'min-h-5')).toBe(true)
+    expect(hasClass(nodes.price, 'text-sm')).toBe(true)
+    expect(hasClass(nodes.button, 'h-8')).toBe(true)
+    expect(hasClass(nodes.icon, 'h-4')).toBe(true)
+  })
+
+  it('never scales the carousel variant', () => {
+    const nodes = scaled(card(), 'carousel')
+    const article = nodes.content.closest('article') as HTMLElement
+    const xlClasses = [...article.querySelectorAll('*')].flatMap(node => [...node.classList].filter(name => name.startsWith('xl:')))
+
+    expect(xlClasses).toEqual([])
+    // The carousel's own measurements are unchanged.
+    expect(hasClass(nodes.content, 'p-3')).toBe(true)
+    expect(hasClass(nodes.group, 'min-h-[2.75rem]')).toBe(true)
+    expect(hasClass(nodes.button, 'h-8')).toBe(true)
+    expect(hasClass(nodes.button, 'w-8')).toBe(true)
+  })
+
+  it('keeps the catalogue order and the price outside the characteristics block while scaled', () => {
+    const nodes = scaled(card())
+    const order = [...nodes.content.children]
+
+    expect(order).toHaveLength(4) // category, distribution column, price, cart
+    expect(order.indexOf(nodes.group)).toBe(1)
+    expect(order.indexOf(nodes.price)).toBe(2)
+    expect(order.indexOf(nodes.button)).toBe(3)
+    // The two characteristics keep their place between the name and the rating.
+    expect(columnStructure(nodes.group)).toEqual(['title', 'characteristics', 'rating'])
+    expect(nodes.characteristics.contains(nodes.price)).toBe(false)
+    // The stretched details link and the cart stacking stay intact.
+    expect(hasClass(nodes.content.previousElementSibling?.previousElementSibling as HTMLElement, 'z-10')).toBe(true)
+    expect(hasClass(nodes.button, 'z-20')).toBe(true)
+    expect(nodes.title.getAttribute('title')).toBe('AMD Ryzen 5 7600X')
+    expect(hasClass(nodes.price, 'whitespace-nowrap')).toBe(true)
+    for (const line of nodes.characteristics.querySelectorAll('p')) {
+      expect(hasClass(line, 'truncate')).toBe(true)
+    }
   })
 })
 

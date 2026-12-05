@@ -10,6 +10,31 @@ import { Link } from 'react-router'
 import { Skeleton } from './ui/skeleton'
 import { useImageLoadState } from './ui/useImageLoadState'
 
+/**
+ * Catalogue-only geometry at `xl`, where the grid is six columns wide.
+ *
+ * Six columns make a card 204.6667px wide instead of 173.7143px at the 1288px
+ * usable content width of the 1320px shell, i.e. k = 204.6667 / 173.7143 ≈
+ * 1.17818 wider. Every fixed internal measurement is multiplied by that factor so
+ * the card keeps its proportions: 10px → 11.78px padding, 8px → 9.43px image
+ * padding, 12px → 14.14px title, 11px → 12.96px metadata, 14px → 16.49px price,
+ * 100px → 117.82px reserved text block, 32px → 37.7px action, 16px → 18.85px
+ * icon, 4px → 4.71px and 6px → 7.07px gaps. Below `xl` the untouched base classes
+ * keep the previous geometry, and the carousel variant never receives them at all.
+ */
+const CATALOG_XL = {
+  padding: 'xl:p-[11.78px]',
+  imagePadding: 'xl:p-[9.43px]',
+  category: 'xl:mb-[2.36px] xl:text-[12.96px]',
+  reservedBlock: 'xl:min-h-[117.82px]',
+  title: 'xl:mb-[4.71px] xl:text-[14.14px]',
+  characteristics: 'xl:mb-[4.71px] xl:min-h-[37.7px] xl:text-[12.96px] xl:leading-[18.85px]',
+  rating: 'xl:min-h-[23.56px] xl:gap-[4.71px] xl:text-[12.96px]',
+  price: 'xl:mt-[4.71px] xl:mb-[7.07px] xl:text-[16.49px]',
+  cartButton: 'xl:h-[37.7px]',
+  cartIcon: 'xl:h-[18.85px] xl:w-[18.85px]',
+} as const
+
 export function CatalogProductCard({ product, variant = 'catalog' }: { product: Product; variant?: 'catalog' | 'carousel' }) {
   const { t, i18n } = useTranslation()
   const formatPrice = useFormatPrice()
@@ -41,10 +66,10 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
       <Link to={`/products/${product.slug}`} className="absolute inset-0 z-10 rounded-lg" aria-label={t('product.details_label', { name: product.name })} />
       <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-surface-3">
         {imageState === 'loading' && <Skeleton className="absolute inset-0 rounded-none" />}
-        <img ref={imgRef} src={product.image} alt={product.name} loading="lazy" onLoad={onLoad} onError={onError} className="h-full w-full object-contain p-2" />
+        <img ref={imgRef} src={product.image} alt={product.name} loading="lazy" onLoad={onLoad} onError={onError} className={`h-full w-full object-contain p-2${compact ? '' : ` ${CATALOG_XL.imagePadding}`}`} />
       </div>
-      <div className={compact ? 'flex flex-1 flex-col p-3' : 'flex flex-1 flex-col p-2.5'}>
-        {!compact && <p className="mb-0.5 truncate text-[11px] text-text-muted" title={catalogDisplay(product.category)}>{catalogDisplay(product.category)}</p>}
+      <div className={compact ? 'flex flex-1 flex-col p-3' : `flex flex-1 flex-col p-2.5 ${CATALOG_XL.padding}`}>
+        {!compact && <p className={`mb-0.5 truncate text-[11px] text-text-muted ${CATALOG_XL.category}`} title={catalogDisplay(product.category)}>{catalogDisplay(product.category)}</p>}
         {/* One flex column holds the name, the characteristics and (in the catalogue)
             the rating, and distributes the remaining space between them: a one-line
             name leaves more of that space, a two-line name leaves less, and the last
@@ -55,10 +80,10 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
             nothing. The compact card keeps the rating outside its reserved name block. */}
         <div className={compact
           ? 'mb-1.5 flex min-h-[2.75rem] flex-col justify-between gap-1'
-          : 'flex min-h-[6.25rem] flex-1 flex-col justify-between'}>
+          : `flex min-h-[6.25rem] flex-1 flex-col justify-between ${CATALOG_XL.reservedBlock}`}>
           <p className={compact
             ? 'text-sm font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'
-            : 'mb-1 text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary'} title={product.name}>{product.name}</p>
+            : `mb-1 text-xs font-semibold leading-snug text-text-primary line-clamp-2 transition-colors group-hover:text-primary ${CATALOG_XL.title}`} title={product.name}>{product.name}</p>
           {compact
             ? lines.length > 0 && <p className="overflow-hidden whitespace-nowrap text-[11px] leading-4 text-text-muted mask-r-from-85%" title={compactLine}>
               {lines.map((spec, i) => (
@@ -68,10 +93,10 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
                 </Fragment>
               ))}
             </p>
-            : <div className="mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted">
+            : <div className={`mb-1 min-h-[2rem] text-[11px] leading-4 text-text-muted ${CATALOG_XL.characteristics}`}>
               {lines.map((spec,i) => <p key={`${i}-${spec}`} className="truncate" title={spec}>{spec}</p>)}
             </div>}
-          {!compact && ratingRow('flex min-h-5 items-center gap-1 text-[11px]')}
+          {!compact && ratingRow(`flex min-h-5 items-center gap-1 text-[11px] ${CATALOG_XL.rating}`)}
         </div>
         {compact && ratingRow('mt-auto flex min-h-5 items-center gap-1 text-[11px]')}
         {compact ? (
@@ -83,9 +108,9 @@ export function CatalogProductCard({ product, variant = 'catalog' }: { product: 
           </div>
         ) : (
           <>
-            <p className="mt-1 mb-1.5 whitespace-nowrap text-sm font-bold text-text-primary">{formatPrice(product.price)}</p>
-            <button type="button" onClick={handleAdd} disabled={add.isPending} className="relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon" aria-label={t('product.add_to_cart_named', { name: product.name })}>
-              <FiShoppingCart aria-hidden="true" className="h-4 w-4" />
+            <p className={`mt-1 mb-1.5 whitespace-nowrap text-sm font-bold text-text-primary ${CATALOG_XL.price}`}>{formatPrice(product.price)}</p>
+            <button type="button" onClick={handleAdd} disabled={add.isPending} className={`relative z-20 flex h-8 w-full items-center justify-center rounded-md bg-primary-light text-primary transition-colors hover:bg-primary hover:text-white dark:hover:text-[#08090C] pc-hover-icon ${CATALOG_XL.cartButton}`} aria-label={t('product.add_to_cart_named', { name: product.name })}>
+              <FiShoppingCart aria-hidden="true" className={`h-4 w-4 ${CATALOG_XL.cartIcon}`} />
             </button>
           </>
         )}
