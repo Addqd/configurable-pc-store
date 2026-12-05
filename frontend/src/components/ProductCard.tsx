@@ -7,15 +7,23 @@ import { Link } from 'react-router'
 import type { ReactNode } from 'react'
 import { Skeleton } from './ui/skeleton'
 import { useImageLoadState } from './ui/useImageLoadState'
+import { productCardImageBox, type ProductCardImageVariant } from './productCardImage'
 
 interface ProductCardProps {
   product: Product
+  /**
+   * Thumbnail box of the card. Components keep the square 64×64 box; the prebuilt
+   * PCs, whose assets are 3:2, get a 96×64 box so the picture keeps its aspect
+   * ratio at the original height instead of shrinking inside a square.
+   */
+  imageVariant?: ProductCardImageVariant
 }
 
-export function ProductCard({ product }: ProductCardProps) {
+export function ProductCard({ product, imageVariant = 'square' }: ProductCardProps) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
   const { addProduct, add } = useServerCart()
+  const imageBox = productCardImageBox[imageVariant]
   // Home cards should stay compact even though Product Details uses individual specs.
   const specs = product.shortSpecs ?? product.specs
   const summaryLines = specs.length > 2
@@ -34,7 +42,7 @@ export function ProductCard({ product }: ProductCardProps) {
           to={`/products/${product.slug}`}
           className="group flex min-w-0 flex-1 items-center gap-3"
         >
-          <span className="relative block h-16 w-16 shrink-0 overflow-hidden rounded-md bg-surface-3">
+          <span className={`relative block shrink-0 overflow-hidden rounded-md bg-surface-3 ${imageBox}`}>
             {imageState === 'loading' && <Skeleton className="absolute inset-0 rounded-none" />}
             <img
               ref={imgRef}
@@ -42,7 +50,7 @@ export function ProductCard({ product }: ProductCardProps) {
               alt={product.name}
               onLoad={onLoad}
               onError={onError}
-              className="h-16 w-16 shrink-0 rounded-md bg-surface-3 object-contain"
+              className={`${imageBox} shrink-0 rounded-md bg-surface-3 object-contain`}
             />
           </span>
           <div className="min-w-0 flex-1">

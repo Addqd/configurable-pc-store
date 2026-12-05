@@ -1,6 +1,7 @@
 import type { Product } from '../data/product'
 import { useTranslation } from 'react-i18next'
 import { ProductCard } from './ProductCard'
+import type { ProductCardImageVariant } from './productCardImage'
 import { HiMiniArrowRight } from 'react-icons/hi2'
 import { Link } from 'react-router'
 import type { IconType } from 'react-icons'
@@ -15,9 +16,11 @@ interface ProductSectionProps {
   isLoading?: boolean
   isError?: boolean
   onRetry?: () => void
+  /** Forwarded to the cards and to the skeleton; defaults to the square thumb. */
+  imageVariant?: ProductCardImageVariant
 }
 
-export function ProductSection({ titleKey, icon: Icon, products, catalogUrl, isLoading = false, isError = false, onRetry }: ProductSectionProps) {
+export function ProductSection({ titleKey, icon: Icon, products, catalogUrl, isLoading = false, isError = false, onRetry, imageVariant = 'square' }: ProductSectionProps) {
   const { t } = useTranslation()
   const cards = products.slice(0, 6)
   // Never render an empty grid for a request that has not produced its answer yet.
@@ -33,11 +36,11 @@ export function ProductSection({ titleKey, icon: Icon, products, catalogUrl, isL
           {onRetry && <button type="button" onClick={onRetry} className="rounded-md border border-border bg-surface-3 px-3 py-1 text-sm font-medium text-text-primary hover:border-border-hover">{t('common.retry')}</button>}
         </div>
       : state === 'loading'
-        ? <ProductSectionSkeleton />
+        ? <ProductSectionSkeleton imageVariant={imageVariant} />
         : state === 'empty'
           ? <div role="status" className="rounded-lg border border-border bg-surface px-4 py-6 text-center text-sm text-text-muted">{t('catalog.filter.no_products')}</div>
           : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-              {cards.map(product => <ProductCard key={product.id} product={product} />)}
+              {cards.map(product => <ProductCard key={product.id} product={product} imageVariant={imageVariant} />)}
             </div>}
   </section>
 }

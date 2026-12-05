@@ -315,6 +315,39 @@ describe('catalog filter drawer and URL synchronization', () => {
   })
 })
 
+describe('catalog grid geometry', () => {
+  const items = () => Array.from(screen.getByTestId('catalog-grid').children)
+  const classesOf = (node: Element) => (node.getAttribute('class') ?? '').split(/\s+/)
+
+  it('gives every card the six-column width at xl and keeps the smaller breakpoints', async () => {
+    setup()
+    await screen.findByTestId('catalog-grid')
+
+    for (const item of items()) {
+      const classes = classesOf(item)
+      // Six columns = five 12px gaps = 3.75rem of the row width.
+      expect(classes).toContain('xl:w-[calc((100%-3.75rem)/6)]')
+      // The previous seven-column track must be gone.
+      expect(classes).not.toContain('xl:w-[calc((100%-4.5rem)/7)]')
+      // Two, three, four and five columns below xl are untouched.
+      expect(classes).toContain('w-[calc((100%-0.75rem)/2)]')
+      expect(classes).toContain('sm:w-[calc((100%-1.5rem)/3)]')
+      expect(classes).toContain('md:w-[calc((100%-2.25rem)/4)]')
+      expect(classes).toContain('lg:w-[calc((100%-3rem)/5)]')
+    }
+  })
+
+  it('keeps the page size at 49 and one page of cards', async () => {
+    setup()
+    await screen.findByTestId('catalog-grid')
+
+    expect(items()).toHaveLength(49)
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('page_size=49'))).toBe(true)
+    // With six columns that is eight full rows and one centred card.
+    expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(49)
+  })
+})
+
 describe('catalog filter metadata states', () => {
   const drawerCheckbox = (dialog: HTMLElement) => within(dialog).getByRole('checkbox', { name: 'Видеокарты' }) as HTMLInputElement
 

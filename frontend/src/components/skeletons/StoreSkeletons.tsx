@@ -1,5 +1,6 @@
 import { Skeleton } from '../ui/skeleton'
 import { SkeletonRegion } from './SkeletonRegion'
+import { productCardImageBox, type ProductCardImageVariant } from '../productCardImage'
 
 /**
  * Storefront skeletons.
@@ -12,11 +13,11 @@ import { SkeletonRegion } from './SkeletonRegion'
  */
 
 /** `/` — one card of the home "prebuilt/gpu/cpu/mobo" sections. */
-function ProductCardSkeleton() {
+function ProductCardSkeleton({ imageVariant = 'square' }: { imageVariant?: ProductCardImageVariant }) {
   return (
     <div className="rounded-lg border border-border bg-surface">
       <div className="flex items-center gap-3 p-3">
-        <Skeleton className="h-16 w-16 shrink-0" />
+        <Skeleton className={`${productCardImageBox[imageVariant]} shrink-0`} />
         <div className="min-w-0 flex-1">
           <Skeleton className="h-5 w-4/5" />
           <Skeleton className="mt-0.5 h-4 w-3/5" />
@@ -30,13 +31,13 @@ function ProductCardSkeleton() {
 }
 
 /** `/` — the product grid of one home section. */
-export function ProductSectionSkeleton({ cards = 6 }: { cards?: number }) {
+export function ProductSectionSkeleton({ cards = 6, imageVariant = 'square' }: { cards?: number; imageVariant?: ProductCardImageVariant }) {
   return (
     <SkeletonRegion
       className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
       testId="product-section-skeleton"
     >
-      {Array.from({ length: cards }, (_, index) => <ProductCardSkeleton key={index} />)}
+      {Array.from({ length: cards }, (_, index) => <ProductCardSkeleton key={index} imageVariant={imageVariant} />)}
     </SkeletonRegion>
   )
 }
@@ -46,19 +47,23 @@ function CatalogCardSkeleton() {
   return (
     <div className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface">
       <Skeleton className="aspect-[4/3] w-full rounded-none" />
-      <div className="flex flex-1 flex-col p-2.5">
-        <Skeleton className="mb-0.5 h-4 w-1/3" />
-        <div className="mb-1 min-h-[2.5rem] space-y-1">
-          <Skeleton className="h-3 w-full" />
-          <Skeleton className="h-3 w-4/5" />
+      <div className="flex flex-1 flex-col p-2.5 xl:p-[11.78px]">
+        <Skeleton className="mb-0.5 h-4 w-1/3 xl:mb-[2.36px]" />
+        {/* The same reserved distribution block the loaded card has, so the rows
+            below it keep their coordinates while the page is still loading. */}
+        <div className="flex min-h-[6.25rem] flex-1 flex-col justify-between xl:min-h-[117.82px]">
+          <div className="mb-1 space-y-1 xl:mb-[4.71px] xl:space-y-[4.71px]">
+            <Skeleton className="h-3 w-full xl:h-[14.14px]" />
+            <Skeleton className="h-3 w-4/5 xl:h-[14.14px]" />
+          </div>
+          <div className="mb-1 min-h-[2rem] space-y-1 xl:mb-[4.71px] xl:min-h-[37.7px] xl:space-y-[4.71px]">
+            <Skeleton className="h-2.5 w-3/4 xl:h-[12.96px]" />
+            <Skeleton className="h-2.5 w-2/3 xl:h-[12.96px]" />
+          </div>
+          <Skeleton className="h-4 w-16 xl:h-[23.56px]" />
         </div>
-        <div className="mb-1 min-h-[2rem] space-y-1">
-          <Skeleton className="h-2.5 w-3/4" />
-          <Skeleton className="h-2.5 w-2/3" />
-        </div>
-        <Skeleton className="mt-auto h-5 w-16" />
-        <Skeleton className="mt-1 mb-1.5 h-5 w-20" />
-        <Skeleton className="h-8 w-full" />
+        <Skeleton className="mt-1 mb-1.5 h-5 w-20 xl:mt-[4.71px] xl:mb-[7.07px] xl:h-[16.49px]" />
+        <Skeleton className="h-8 w-full xl:h-[37.7px]" />
       </div>
     </div>
   )
@@ -74,7 +79,7 @@ export function CatalogGridSkeleton({ count = 49 }: { count?: number }) {
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
-          className="w-[calc((100%-0.75rem)/2)] min-w-0 sm:w-[calc((100%-1.5rem)/3)] md:w-[calc((100%-2.25rem)/4)] lg:w-[calc((100%-3rem)/5)] xl:w-[calc((100%-4.5rem)/7)]"
+          className="w-[calc((100%-0.75rem)/2)] min-w-0 sm:w-[calc((100%-1.5rem)/3)] md:w-[calc((100%-2.25rem)/4)] lg:w-[calc((100%-3rem)/5)] xl:w-[calc((100%-3.75rem)/6)]"
         >
           <CatalogCardSkeleton />
         </div>
@@ -177,12 +182,14 @@ export function ProductPageSkeleton() {
 
       <div className="mt-6 rounded-2xl border border-border bg-surface p-5 sm:p-6">
         <Skeleton className="mb-3 h-7 w-40" />
-        <div className="space-y-0.5">
-          <Skeleton className="h-[22px] w-full" />
-          <Skeleton className="h-[22px] w-full" />
-          <Skeleton className="h-[22px] w-full" />
-          <Skeleton className="h-[22px] w-full" />
-          <Skeleton className="h-[22px] w-2/3" />
+        {/* Description preview: five lines of 16px Inter at the relaxed line
+            height (1.625 → 26px), i.e. the ≈130px a five-line body occupies. */}
+        <div>
+          <Skeleton className="h-[26px] w-full" />
+          <Skeleton className="h-[26px] w-full" />
+          <Skeleton className="h-[26px] w-full" />
+          <Skeleton className="h-[26px] w-full" />
+          <Skeleton className="h-[26px] w-2/3" />
         </div>
       </div>
 

@@ -81,6 +81,57 @@ describe('ProductCard', () => {
   })
 })
 
+describe('ProductCard image variant', () => {
+  const product = mockProducts[0]
+  const hasClass = (node: Element | null | undefined, name: string) =>
+    (node?.className ?? '').split(/\s+/).includes(name)
+
+  /** The picture box: the wrapper span that owns the skeleton and the `<img>`. */
+  const boxOf = () => {
+    const img = screen.getByAltText(product.name)
+    return { img, wrap: img.parentElement as HTMLElement }
+  }
+
+  it('keeps the 64×64 square box by default', () => {
+    render(<MemoryRouter><ProductCard product={product} /></MemoryRouter>)
+    const { img, wrap } = boxOf()
+
+    for (const node of [wrap, img]) {
+      expect(hasClass(node, 'h-16')).toBe(true)
+      expect(hasClass(node, 'w-16')).toBe(true)
+      expect(hasClass(node, 'w-24')).toBe(false)
+    }
+    // The picture keeps its aspect ratio instead of being stretched or cropped.
+    expect(hasClass(img, 'object-contain')).toBe(true)
+  })
+
+  it('uses the 96×64 landscape box when asked, keeping the height and the fit', () => {
+    render(<MemoryRouter><ProductCard product={product} imageVariant="landscape" /></MemoryRouter>)
+    const { img, wrap } = boxOf()
+
+    for (const node of [wrap, img]) {
+      expect(hasClass(node, 'h-16')).toBe(true)
+      expect(hasClass(node, 'w-24')).toBe(true)
+      expect(hasClass(node, 'w-16')).toBe(false)
+    }
+    expect(hasClass(img, 'object-contain')).toBe(true)
+    // The wrapper still clips and owns the loading placeholder.
+    expect(hasClass(wrap, 'overflow-hidden')).toBe(true)
+    expect(wrap.querySelector('[data-slot="skeleton"]')).toBeTruthy()
+  })
+
+  it('keeps the title, the price and the cart action with the landscape box', () => {
+    render(<MemoryRouter><ProductCard product={product} imageVariant="landscape" /></MemoryRouter>)
+    const specs = product.shortSpecs ?? product.specs
+
+    expect(screen.getByText(product.name)).toBeTruthy()
+    expect(screen.getByText(specs.slice(0, 2).join(' • '))).toBeTruthy()
+    expect(screen.getByText(/[\d\s]+ ₽/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Добавить в корзину' })).toBeTruthy()
+    expect(screen.getByRole('link').getAttribute('href')).toBe(`/products/${product.slug}`)
+  })
+})
+
 describe('catalog and favorites cards', () => {
   const product = mockProducts[0]
 

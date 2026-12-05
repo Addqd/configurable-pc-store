@@ -64,6 +64,20 @@ const setup = (text = 'Длинный текст отзыва', expandLabel = '�
   return result
 }
 
+/** The product-description window: 4 readable lines, 5 visible, 5 as the threshold. */
+const setupDescription = (text = 'Описание товара') => render(
+  <ExpandableText
+    text={text}
+    className="text-base"
+    expandLabel="Развернуть"
+    collapseLabel="Свернуть"
+    controlClassName="mt-4 flex justify-center"
+    previewLines={4}
+    collapsedLines={5}
+    expandThresholdLines={5}
+  />,
+)
+
 /** The element that carries the three-line clip. */
 const clipOf = (paragraph: HTMLElement) => paragraph.parentElement as HTMLElement
 const paragraph = () => document.querySelector('p') as HTMLElement
@@ -238,5 +252,98 @@ describe('ExpandableText', () => {
     const { unmount } = setup()
     unmount()
     expect(disconnect).toHaveBeenCalled()
+  })
+})
+
+describe('ExpandableText — configurable preview window', () => {
+  it('keeps the review geometry when no window is configured', () => {
+    // The default is what the review bodies rely on: 2 readable lines, 3 visible.
+    textHeight = THREE_LINES
+    setup()
+
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${LINE_HEIGHT * 3}px`)
+    expect(overlay()!.style.top).toBe(`${LINE_HEIGHT * 2}px`)
+    expect(overlay()!.style.height).toBe(`${LINE_HEIGHT}px`)
+  })
+
+  it.each([
+    ['a single line', LINE_HEIGHT],
+    ['four lines', LINE_HEIGHT * 4],
+    ['exactly five lines', LINE_HEIGHT * 5],
+  ])('shows %s in full, with no control and no blur', (_label, height) => {
+    textHeight = height
+    setupDescription()
+
+    expect(control()).toBeNull()
+    expect(overlay()).toBeNull()
+    expect(clipOf(paragraph()).style.maxHeight).toBe('')
+    expect(clipOf(paragraph()).style.overflow).toBe('')
+  })
+
+  it('collapses a six-line text to five visible lines and expands it again', () => {
+    textHeight = LINE_HEIGHT * 6
+    setupDescription()
+
+    const button = control() as HTMLButtonElement
+    expect(button).toBeTruthy()
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    // Five visible line boxes, of which the fifth is the faded one.
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${LINE_HEIGHT * 5}px`)
+    expect(overlay()!.style.top).toBe(`${LINE_HEIGHT * 4}px`)
+    expect(overlay()!.style.height).toBe(`${LINE_HEIGHT}px`)
+    // The control sits in the caller's wrapper, not on the measured paragraph.
+    expect(button.parentElement!.className).toBe('mt-4 flex justify-center')
+
+    fireEvent.click(button)
+    expect((control() as HTMLButtonElement).getAttribute('aria-expanded')).toBe('true')
+    expect(clipOf(paragraph()).style.maxHeight).toBe('')
+    expect(overlay()).toBeNull()
+
+    fireEvent.click(control()!)
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${LINE_HEIGHT * 5}px`)
+    expect(overlay()).toBeTruthy()
+  })
+
+  it('re-measures a width change against the configured threshold', () => {
+    textHeight = LINE_HEIGHT * 5
+    setupDescription()
+    expect(control()).toBeNull()
+
+    // One more rendered line crosses the threshold.
+    textHeight = LINE_HEIGHT * 6
+    act(() => { resizeCallbacks.forEach(report => report()) })
+    expect(control()).toBeTruthy()
+    expect(clipOf(paragraph()).style.maxHeight).toBe(`${LINE_HEIGHT * 5}px`)
+
+    textHeight = LINE_HEIGHT * 5
+    act(() => { resizeCallbacks.forEach(report => report()) })
+    expect(control()).toBeNull()
+    expect(clipOf(paragraph()).style.maxHeight).toBe('')
+  })
+
+  it('does not change the review window when a description instance is on screen', () => {
+    textHeight = THREE_LINES
+    render(
+      <>
+        <ExpandableText text="Отзыв" className="text-sm" expandLabel="Развернуть" collapseLabel="Свернуть" />
+        <ExpandableText
+          text="Описание"
+          className="text-base"
+          expandLabel="Развернуть"
+          collapseLabel="Свернуть"
+          previewLines={4}
+          collapsedLines={5}
+          expandThresholdLines={5}
+        />
+      </>,
+    )
+
+    // A three-line review still collapses while a five-line description does not.
+    const buttons = screen.getAllByRole('button')
+    expect(buttons).toHaveLength(1)
+    const reviewParagraph = screen.getByText('Отзыв')
+    expect((reviewParagraph.parentElement as HTMLElement).style.maxHeight).toBe(`${LINE_HEIGHT * 3}px`)
+    const descriptionParagraph = screen.getByText('Описание')
+    expect((descriptionParagraph.parentElement as HTMLElement).style.maxHeight).toBe('')
   })
 })
