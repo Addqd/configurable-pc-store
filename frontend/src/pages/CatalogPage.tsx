@@ -54,6 +54,11 @@ export function CatalogPage() {
   }, { query: { enabled: filtersOpen && !!draftParams } })
   const totalPages = products.data?.total_pages ?? 1
   const currentPage = Math.min(requestedPage, totalPages)
+  // A URL that asks for a page the server does not have is not an empty catalogue:
+  // the response simply has no rows for that page number. The canonical page is
+  // requested through the repaired URL below, so this state renders the loading
+  // grid instead of a misleading «nothing found» result.
+  const pageOutOfRange = products.data !== undefined && requestedPage > currentPage
   const pageProducts = products.data?.items.map(productFromSummary) ?? []
   const pagination=getPageNumbers(currentPage,totalPages)
   const filterOptions = filteredOptions.data ?? allOptions.data
@@ -70,6 +75,10 @@ export function CatalogPage() {
 
   // Header/hamburger links may change the catalogue URL while the drawer is open.
   // The URL key above closes it and rehydrates the draft from the new destination.
+  // An out-of-range `page` is repaired with `replace` from the current params, so
+  // the search term, filters and sorting survive and no extra history entry is
+  // created. The guard compares the raw value with the canonical page, so the
+  // repaired URL cannot trigger a second replacement.
   useEffect(()=>{
     const raw=searchParams.get('page')
     if(products.data && raw && raw!==String(currentPage)){
@@ -113,7 +122,7 @@ export function CatalogPage() {
         {allOptions.isError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-sm text-text-muted"><span>{notApplied.length ? t('catalog.filter.partial_error', { filters: notApplied.join(', ') }) : t('catalog.filter.load_error')}</span><button type="button" onClick={() => void allOptions.refetch()} className="rounded-md border border-border bg-surface-3 px-3 py-1 text-sm font-medium text-text-primary hover:border-border-hover">{t('common.retry')}</button></div>}
         {/* Only a failure without usable data is a local error: a failed background refetch
             keeps the retained page rendered, exactly like the fullscreen classification above. */}
-        {products.isError && products.data === undefined ? <div role="alert" className="py-20 text-center text-text-muted"><p>{t('common.load_error')}</p><button type="button" onClick={() => void products.refetch()} className="mt-3 rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-text-primary hover:border-border-hover">{t('common.retry')}</button></div> : products.isLoading ? <CatalogGridSkeleton /> : pageProducts.length ? <>
+        {products.isError && products.data === undefined ? <div role="alert" className="py-20 text-center text-text-muted"><p>{t('common.load_error')}</p><button type="button" onClick={() => void products.refetch()} className="mt-3 rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-text-primary hover:border-border-hover">{t('common.retry')}</button></div> : products.isLoading || pageOutOfRange ? <CatalogGridSkeleton /> : pageProducts.length ? <>
           <div className="flex flex-wrap justify-center gap-3" data-testid="catalog-grid">
             {/* At `xl` the grid is six columns: five 12px gaps is 60px, i.e. 3.75rem
                 of the row width that the cards share. Smaller breakpoints keep their

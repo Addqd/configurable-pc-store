@@ -4,6 +4,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { createTestQueryClient, render } from '../test-utils'
 import { FavoritesPage } from './FavoritesPage'
+import { PAGE_SIZE } from '../data/catalogModel'
 import { isPrivateQueryKey } from '../api/queryClient'
 import { useAccountStore } from '../stores/accountStore'
 import { useCartStore } from '../stores/cartStore'
@@ -75,14 +76,14 @@ interface FavoritesMockOptions {
   failFilters?: boolean
 }
 
-function mockFavoritesFetch({ total = 51, items = 49, failProducts = false, productErrorStatus = 500, failFilters = false }: FavoritesMockOptions = {}) {
+function mockFavoritesFetch({ total = 51, items = PAGE_SIZE, failProducts = false, productErrorStatus = 500, failFilters = false }: FavoritesMockOptions = {}) {
   let fail = failProducts
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname === '/api/v1/favorites/products') {
       if (fail) return json({ detail: 'boom' }, productErrorStatus)
       const page = Number(url.searchParams.get('page') || 1)
-      const pageSize = Number(url.searchParams.get('page_size') || 49)
+      const pageSize = Number(url.searchParams.get('page_size') || PAGE_SIZE)
       const pageTotal = Math.max(0, Math.min(pageSize, total - (page - 1) * pageSize))
       return json({
         items: Array.from({ length: Math.min(items, pageTotal) }, (_, index) => summary(page * 100 + index)),
@@ -144,19 +145,45 @@ describe('favorites page — signed in', () => {
     // Tektur is scoped to the new heading through its own class.
     expect(heading.className).toContain('pc-favorites-title')
     const grid = await screen.findByTestId('favorites-grid')
-    expect(within(grid).getAllByRole('article')).toHaveLength(49)
+    // 51 favorites at the shared 30-item page size → a full first page of 30.
+    expect(within(grid).getAllByRole('article')).toHaveLength(30)
     expect(screen.getByText('Найдено 51 товар')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Фильтры' })).toBeTruthy()
     expect(screen.getByTestId('favorites-pagination')).toBeTruthy()
   })
 
-  it('requests exactly one catalog page of 49 favorites from the private endpoint', async () => {
+  it('requests exactly one shared catalog page of favorites from the private endpoint', async () => {
     signIn()
     const { fetchMock } = mockFavoritesFetch()
     renderPage()
     await screen.findByTestId('favorites-grid')
-    expect(favoritesCalls(fetchMock)[0]).toContain('page_size=49')
+    expect(PAGE_SIZE).toBe(30)
+    expect(favoritesCalls(fetchMock)[0]).toContain('page_size=30')
     expect(favoritesCalls(fetchMock)[0]).toContain('/api/v1/favorites/products')
+    // The public catalogue and the private favorites list share one page size.
+    expect(favoritesCalls(fetchMock)[0]).not.toContain('page_size=49')
+  })
+
+  it('shows the remaining favorites on the second page and none twice', async () => {
+    signIn()
+    const { fetchMock } = mockFavoritesFetch({ total: 51 })
+    renderPage()
+    const firstGrid = await screen.findByTestId('favorites-grid')
+    const firstIds = within(firstGrid).getAllByRole('article').map(card => card.querySelector('a')?.getAttribute('href') ?? '')
+    expect(firstIds).toHaveLength(30)
+
+    const pagination = screen.getByTestId('favorites-pagination')
+    fireEvent.click(within(pagination).getByRole('link', { name: /2/ }))
+
+    await waitFor(() => {
+      const cards = within(screen.getByTestId('favorites-grid')).getAllByRole('article')
+      expect(cards).toHaveLength(21)
+    })
+    const secondIds = within(screen.getByTestId('favorites-grid')).getAllByRole('article')
+      .map(card => card.querySelector('a')?.getAttribute('href') ?? '')
+    expect(secondIds.filter(id => firstIds.includes(id))).toEqual([])
+    expect(new Set([...firstIds, ...secondIds]).size).toBe(51)
+    expect(favoritesCalls(fetchMock).some(url => url.includes('page=2') && url.includes('page_size=30'))).toBe(true)
   })
 
   it('sends URL filters and the page to the favorites endpoint', async () => {
@@ -174,8 +201,9 @@ describe('favorites page — signed in', () => {
     mockFavoritesFetch({ total: 51 })
     const { container } = renderPage('/account/favorites?page=99')
     await screen.findByTestId('favorites-grid')
-    // The grid still shows real favorites of the last valid page.
-    expect(within(screen.getByTestId('favorites-grid')).getAllByRole('article').length).toBeGreaterThan(0)
+    // The grid shows the real last page, never a misleading empty result.
+    expect(within(screen.getByTestId('favorites-grid')).getAllByRole('article')).toHaveLength(21)
+    expect(screen.queryByRole('heading', { name: 'Ничего не найдено' })).toBeNull()
     expect(container.querySelector('[data-testid="favorites-pagination"]')).toBeTruthy()
   })
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { catalogParams, productFromDetail, resolveCatalogQuery } from './catalogAdapter'
-import { DEFAULT_FILTERS, type FilterState } from '../data/catalogModel'
-import type { ProductDetailOut } from './generated/model'
+import { catalogParams, productFromDetail, productFromSummary, resolveCatalogQuery } from './catalogAdapter'
+import { DEFAULT_FILTERS, PAGE_SIZE, type FilterState } from '../data/catalogModel'
+import type { PaginatedProductsOut, ProductDetailOut } from './generated/model'
 
 const filters = (overrides: Partial<FilterState> = {}): FilterState => ({ ...DEFAULT_FILTERS, ...overrides })
 
@@ -55,6 +55,48 @@ describe('catalog query parameters', () => {
 
   it('keeps sale and default sorting behaviour intact', () => {
     expect(catalogParams(filters({ saleOnly: true }), '', 1)).toMatchObject({ sale: true, sort: 'newest', q: undefined })
+  })
+
+  it('requests one shared page size for the catalogue and the favorites page', () => {
+    // Favorites reuses this resolver, so a single assertion covers both routes.
+    expect(PAGE_SIZE).toBe(30)
+    expect(resolveCatalogQuery(filters(), '', 1).params.page_size).toBe(PAGE_SIZE)
+    expect(resolveCatalogQuery(filters(), 'rtx', 2, options).params.page_size).toBe(30)
+    expect(catalogParams(filters({ saleOnly: true }), 'q', 3)?.page_size).toBe(30)
+  })
+})
+
+/** One catalog summary row as the API returns it. */
+const summaryFixture = (
+  overrides: Partial<PaginatedProductsOut['items'][number]> = {},
+): PaginatedProductsOut['items'][number] => ({
+  id: 1, slug: 'product-1', name: 'Товар', price: '1000.00',
+  short_characteristics: [], color: null, graphics_chip_brand: null,
+  on_sale: false, is_active: true, cover_image_url: '/placeholder.png', images: [],
+  average_rating: 4, review_count: 1,
+  category: { id: 1, slug: 'gpu', name: 'Видеокарты', sort_order: 0 },
+  product_type: { id: 1, category_id: 1, slug: 'type', name: 'Видеокарты' },
+  manufacturer: { id: 1, slug: 'maker', name: 'Maker' },
+  ...overrides,
+} as PaginatedProductsOut['items'][number])
+
+describe('catalog summary mapping', () => {
+  it('carries the server category slug next to the display name', () => {
+    const gpu = productFromSummary(summaryFixture())
+    expect(gpu.category).toBe('Видеокарты')
+    expect(gpu.categorySlug).toBe('gpu')
+
+    const prebuilt = productFromSummary(summaryFixture({
+      category: { id: 2, slug: 'prebuilt', name: 'Готовые сборки', sort_order: 1 },
+    }))
+    // The display name stays exactly what the catalogue stores.
+    expect(prebuilt.category).toBe('Готовые сборки')
+    // The slug is the stable fact presentation code classifies on.
+    expect(prebuilt.categorySlug).toBe('prebuilt')
+  })
+
+  it('keeps the slug through the detail mapping', () => {
+    expect(productFromDetail(detailFixture()).categorySlug).toBe('gpu')
   })
 })
 

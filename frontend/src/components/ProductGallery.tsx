@@ -73,17 +73,6 @@ export function ProductGallery({ product }: ProductGalleryProps) {
   // source that decides it, so a touch or coarse pointer never scales the picture.
   const [canZoom, setCanZoom] = useState(false)
 
-  useEffect(() => {
-    // Not every environment can answer the query (jsdom has no `matchMedia`);
-    // without an answer the picture simply stays unscaled.
-    if (typeof window.matchMedia !== 'function') return
-    const query = window.matchMedia('(hover: hover) and (pointer: fine)')
-    const sync = () => setCanZoom(query.matches)
-    sync()
-    query.addEventListener('change', sync)
-    return () => query.removeEventListener('change', sync)
-  }, [])
-
   const resetZoom = useCallback(() => {
     const image = mainImageRef.current
     if (!image) return
@@ -91,13 +80,36 @@ export function ProductGallery({ product }: ProductGalleryProps) {
     image.style.transformOrigin = ZOOM_ORIGIN_REST
   }, [])
 
+  useEffect(() => {
+    // Not every environment can answer the query (jsdom has no `matchMedia`);
+    // without an answer the picture simply stays unscaled.
+    if (typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia('(hover: hover) and (pointer: fine)')
+    const sync = () => {
+      setCanZoom(query.matches)
+      // Losing the capability removes the handlers, so an already enlarged picture
+      // would stay enlarged with no pointer left to shrink it again. Reset it in
+      // the same turn the capability is lost.
+      if (!query.matches) resetZoom()
+    }
+    sync()
+    query.addEventListener('change', sync)
+    return () => query.removeEventListener('change', sync)
+  }, [resetZoom])
+
   // Direct style writes: a pointer move must not schedule a React render. The
   // origin is taken from the untransformed viewport (`currentTarget`), never from
   // the scaled picture, and is clamped so an edge-of-box pointer cannot push the
   // origin outside the image.
+  //
+  // Touch input never hovers: on a hybrid device that also has a mouse, a finger
+  // dragging across the picture must not leave it enlarged. Only an explicit
+  // `touch` pointer type is rejected; a mouse, a hovering pen and synthetic
+  // events without a type all keep tracking.
   const trackPointer = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const image = mainImageRef.current
     if (!image) return
+    if (event.pointerType === 'touch') return
     const rect = event.currentTarget.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
     const x = Math.min(100, Math.max(0, ((event.clientX - rect.left) / rect.width) * 100))
@@ -122,6 +134,9 @@ export function ProductGallery({ product }: ProductGalleryProps) {
         onPointerEnter={canZoom ? trackPointer : undefined}
         onPointerMove={canZoom ? trackPointer : undefined}
         onPointerLeave={canZoom ? resetZoom : undefined}
+        // A cancelled interaction (a system gesture, a lost device, a scroll taking
+        // over) has no leave event; without this the picture would stay enlarged.
+        onPointerCancel={canZoom ? resetZoom : undefined}
       >
         <GalleryImage
           key={current.url}

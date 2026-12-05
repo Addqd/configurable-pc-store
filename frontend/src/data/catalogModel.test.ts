@@ -6,14 +6,54 @@ import {
 } from './catalogModel'
 
 describe('Catalog model — PR #4 corrections', () => {
-  it('retains 51 uniquely identified fixtures and a 49-item page', () => {
+  it('retains 51 uniquely identified fixtures and a 30-item page', () => {
     expect(mockProducts).toHaveLength(51)
     expect(new Set(mockProducts.map(p => p.id)).size).toBe(51)
     expect(new Set(mockProducts.map(p => p.slug)).size).toBe(51)
-    expect(PAGE_SIZE).toBe(49)
+    // Six columns × five full rows: the public catalogue page is 30 products.
+    expect(PAGE_SIZE).toBe(30)
     expect(mockProducts.every(p=>/^\d{4}-\d{2}-\d{2}$/.test(p.addedAt))).toBe(true)
-    expect(filterCatalog(mockProducts,DEFAULT_FILTERS,'').slice(0,PAGE_SIZE)).toHaveLength(49)
-    expect(filterCatalog(mockProducts,DEFAULT_FILTERS,'').slice(PAGE_SIZE)).toHaveLength(2)
+    expect(filterCatalog(mockProducts,DEFAULT_FILTERS,'').slice(0,PAGE_SIZE)).toHaveLength(30)
+    expect(filterCatalog(mockProducts,DEFAULT_FILTERS,'').slice(PAGE_SIZE)).toHaveLength(21)
+  })
+
+  it.each([
+    [0, [0]],
+    [1, [1]],
+    [29, [29]],
+    [30, [30]],
+    [31, [30, 1]],
+    [49, [30, 19]],
+    [50, [30, 20]],
+    [51, [30, 21]],
+    [60, [30, 30]],
+    [61, [30, 30, 1]],
+  ])('splits a %i-item catalogue into %j rows of at most 30', (total, expected) => {
+    const pages = Array.from({ length: Math.ceil(total / PAGE_SIZE) }, (_, index) =>
+      Math.min(PAGE_SIZE, total - index * PAGE_SIZE))
+    expect(total === 0 ? [0] : pages).toEqual(expected)
+  })
+
+  it('clamps the page against the 30-item page size', () => {
+    // 51 products → two pages.
+    expect(clampPage('1', 51)).toBe(1)
+    expect(clampPage('2', 51)).toBe(2)
+    expect(clampPage('3', 51)).toBe(2)
+    expect(clampPage('99', 51)).toBe(2)
+    // 30 products → exactly one full page.
+    expect(clampPage('2', 30)).toBe(1)
+    expect(clampPage('1', 30)).toBe(1)
+    // 31 products → the first page plus one product.
+    expect(clampPage('2', 31)).toBe(2)
+    expect(clampPage('3', 31)).toBe(2)
+    expect(clampPage('1', 61)).toBe(1)
+    expect(clampPage('3', 61)).toBe(3)
+    expect(clampPage('4', 61)).toBe(3)
+    // Non-numeric and absent values never produce a broken page.
+    expect(clampPage(null, 51)).toBe(1)
+    expect(clampPage('abc', 51)).toBe(1)
+    expect(clampPage('0', 51)).toBe(1)
+    expect(clampPage('-2', 51)).toBe(1)
   })
   it('filters components as a group, not as a nonexistent exact category', () => {
     const filters=readFilters(new URLSearchParams('category=components'))

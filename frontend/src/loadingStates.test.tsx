@@ -149,7 +149,7 @@ describe('skeleton primitives', () => {
     section.unmount()
 
     const grid = render(<CatalogGridSkeleton />)
-    expect(grid.container.querySelectorAll('[data-testid="catalog-grid-skeleton"] > div')).toHaveLength(49)
+    expect(grid.container.querySelectorAll('[data-testid="catalog-grid-skeleton"] > div')).toHaveLength(30)
     grid.unmount()
 
     const table = render(

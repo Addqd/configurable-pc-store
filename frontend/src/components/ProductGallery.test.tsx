@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, act, fireEvent, render, screen } from '@testing-library/react'
 import { ProductGallery } from './ProductGallery'
 import placeholder from '../assets/placeholder.jpg'
 import type { EnrichedProduct, GalleryImage } from '../data/productDetails'
@@ -97,16 +97,31 @@ const BOX = { left: 100, top: 50, width: 400, height: 400 }
 
 /** jsdom has no `matchMedia`, so the pointer capability is stated explicitly. */
 function stubPointerCapability(fine: boolean) {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: fine && query === '(hover: hover) and (pointer: fine)',
-    media: query,
+  const listeners: Array<() => void> = []
+  const media = {
+    matches: fine,
+    media: '(hover: hover) and (pointer: fine)',
     onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (_type: string, callback: () => void) => { listeners.push(callback) },
+    removeEventListener: (_type: string, callback: () => void) => {
+      const index = listeners.indexOf(callback)
+      if (index >= 0) listeners.splice(index, 1)
+    },
     addListener: () => {},
     removeListener: () => {},
     dispatchEvent: () => false,
-  }))
+  }
+  vi.stubGlobal('matchMedia', (query: string) => (
+    query === '(hover: hover) and (pointer: fine)'
+      ? media
+      : { ...media, matches: false }
+  ))
+  // The real MediaQueryList fires `change` when the device capability changes.
+  return {
+    loseFinePointer: () => { media.matches = false; listeners.forEach(listener => listener()) },
+    regainFinePointer: () => { media.matches = true; listeners.forEach(listener => listener()) },
+    listenerCount: () => listeners.length,
+  }
 }
 
 /** jsdom lays nothing out, so the untransformed viewport reports a known box. */
@@ -261,5 +276,83 @@ describe('ProductGallery — pointer zoom', () => {
     const thumbImage = firstThumb.querySelector('img') as HTMLImageElement
     expect(thumbImage.style.transform).toBe('')
     expect(mainImage().style.transform).not.toContain('1.7')
+  })
+
+  it('returns the picture to rest as soon as the fine-pointer capability is lost', () => {
+    const capability = stubPointerCapability(true)
+    stubViewportBox()
+    render(<ProductGallery product={product(gallery)} />)
+
+    hover(BOX.left + 300, BOX.top + 120)
+    expect(mainImage().style.transform).toBe('scale(1.7)')
+
+    // The device stops reporting a hovering fine pointer (for example the mouse is
+    // detached, the window moves to touch input). The handlers disappear, so the
+    // enlargement has to be undone in the same turn.
+    act(() => { capability.loseFinePointer() })
+
+    expect(mainImage().style.transform).toBe('scale(1)')
+    expect(mainImage().style.transformOrigin).toBe('50% 50%')
+
+    // With the capability gone the picture is no longer a zoom target at all.
+    move(BOX.left + 10, BOX.top + 10)
+    expect(mainImage().style.transform).toBe('scale(1)')
+  })
+
+  it('tracks the pointer again when the capability comes back', () => {
+    const capability = stubPointerCapability(false)
+    stubViewportBox()
+    render(<ProductGallery product={product(gallery)} />)
+
+    hover(BOX.left + 200, BOX.top + 200)
+    expect(mainImage().style.transform).not.toContain('1.7')
+
+    act(() => { capability.regainFinePointer() })
+    hover(BOX.left + 200, BOX.top + 200)
+
+    expect(mainImage().style.transform).toBe('scale(1.7)')
+    expect(mainImage().style.transformOrigin).toBe('50% 50%')
+  })
+
+  it('ignores touch pointer events on a device that also reports a fine pointer', () => {
+    stubPointerCapability(true)
+    stubViewportBox()
+    render(<ProductGallery product={product(gallery)} />)
+
+    // A finger never hovers: dragging across the picture must not leave it enlarged.
+    fireEvent.pointerOver(viewport(), { clientX: BOX.left + 50, clientY: BOX.top + 50, pointerType: 'touch' })
+    fireEvent.pointerMove(viewport(), { clientX: BOX.left + 50, clientY: BOX.top + 50, pointerType: 'touch' })
+    expect(mainImage().style.transform).not.toContain('1.7')
+
+    // The mouse on the same element still zooms.
+    hover(BOX.left + 50, BOX.top + 50)
+    expect(mainImage().style.transform).toBe('scale(1.7)')
+  })
+
+  it('returns the picture to rest when the pointer interaction is cancelled', () => {
+    stubPointerCapability(true)
+    stubViewportBox()
+    render(<ProductGallery product={product(gallery)} />)
+
+    hover(BOX.left + 380, BOX.top + 20)
+    expect(mainImage().style.transform).toBe('scale(1.7)')
+
+    // A cancelled interaction (system gesture, lost device, scroll takeover) never
+    // sends a leave event.
+    fireEvent.pointerCancel(viewport(), { pointerType: 'mouse' })
+
+    expect(mainImage().style.transform).toBe('scale(1)')
+    expect(mainImage().style.transformOrigin).toBe('50% 50%')
+  })
+
+  it('unsubscribes from the capability query on unmount', () => {
+    const capability = stubPointerCapability(true)
+    stubViewportBox()
+    const { unmount } = render(<ProductGallery product={product(gallery)} />)
+    expect(capability.listenerCount()).toBe(1)
+
+    unmount()
+
+    expect(capability.listenerCount()).toBe(0)
   })
 })
