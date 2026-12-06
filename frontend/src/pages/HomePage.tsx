@@ -27,6 +27,7 @@ export function HomePage() {
               description={t('home.catalog_description')}
               ctaText={t('home.catalog_button')}
               ctaHref="/catalog"
+              artworkVariant="catalog"
             />
           </div>
 
@@ -38,6 +39,7 @@ export function HomePage() {
               description={t('home.builder_description')}
               ctaText={t('home.builder_button')}
               ctaHref="/builder"
+              artworkVariant="constructor"
             />
           </div>
 

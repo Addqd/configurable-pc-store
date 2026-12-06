@@ -14,6 +14,13 @@ interface PromotionalBannerProps {
   description: string
   ctaText: string
   ctaHref: string
+  /**
+   * Which reference composition the decorative artwork follows. The two banners
+   * share one card geometry but their illustrations have different intrinsic
+   * ratios and transparent padding, so their scale and offsets are configured
+   * separately in `PromotionalBanner.css`.
+   */
+  artworkVariant: 'catalog' | 'constructor'
 }
 
 /**
@@ -26,9 +33,12 @@ interface PromotionalBannerProps {
  * paragraph and a `Link`; only the artwork is an image, and it is decorative
  * (empty `alt`) because it repeats nothing the text does not already say.
  *
- * The artwork keeps its intrinsic aspect ratio: the image box is sized by CSS and
- * the picture is fitted with `object-fit: contain`, so it is never stretched,
- * cropped or converted into a card-wide background.
+ * The artwork is a decorative layer outside the document flow: it is absolutely
+ * positioned, anchored to the card's right edge, and sized from the reference
+ * measurements only by its width (with `height: auto`), so the intrinsic aspect
+ * ratio is preserved and the picture is never stretched. `overflow: hidden` on
+ * the card clips whatever falls outside it, and `pointer-events: none` keeps the
+ * illustration from intercepting the CTA.
  */
 export function PromotionalBanner({
   image,
@@ -36,9 +46,10 @@ export function PromotionalBanner({
   description,
   ctaText,
   ctaHref,
+  artworkVariant,
 }: PromotionalBannerProps) {
   return (
-    <article data-testid="promotional-banner" className="pc-promo">
+    <article data-testid="promotional-banner" className={`pc-promo pc-promo--${artworkVariant}`}>
       <div className="pc-promo__content">
         <h2 className="pc-promo__title">{title}</h2>
         <p className="pc-promo__description">{description}</p>

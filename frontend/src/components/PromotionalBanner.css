@@ -1,19 +1,36 @@
 /* ==========================================================================
-   Homepage promotional card (Catalog / PC Configurator)
+   Homepage promotional card (Catalog / PC Constructor)
    --------------------------------------------------------------------------
    Two stacked, horizontally elongated cards inside the 1320 px storefront
-   container. Everything the card looks like is CSS: surface, hairline border,
-   radius, a very light shadow. The transparent PNG is fitted into the right-hand
-   area with `object-fit: contain`, so the artwork keeps its aspect ratio, never
-   touches the card's upper or lower edge and is never cropped or stretched.
+   container. Surface, hairline border, radius and shadow stay the project's
+   theme tokens; only the geometry of this card is reference-specific.
 
-   Geometry follows the approved homepage reference at a 1320 px container: a
-   card of ≈227 px (measured 229 px, reference 227 px), the text block on the left
-   and the illustration in the remaining area with a ≈155–160 px gap after the text.
-   The reference's own artwork is a wider render of the same composition (≈670×212);
-   the delivered asset is 2:1, so at this card height it can only be ≈414 px wide.
-   It is therefore fitted by the card height and centred in its area, which keeps
-   the approved gap, keeps the aspect ratio and avoids one long empty band.
+   Geometry comes from `docs/references/pcbuilder/catalog separated.png` and
+   `constructor separated.png`, measured on the real PNGs (border pixels are
+   #252932, surface #14171D, CTA fill #67C9FF):
+
+     card outer box     1280 × 406 (catalog) / 1280 × 416 (constructor)
+     text left inset    67
+     heading ink        cap height 34
+     description        ≈14.4 px with a 22 px line pitch
+     CTA                200 × 48 (catalog) / 237 × 48 (constructor)
+     artwork, visible   694 × 338 (catalog) / 677 × 364 (constructor)
+     artwork gaps       7 px right, 33/35 px top/bottom (catalog),
+                        7 px right, 13/39 px top/bottom (constructor)
+
+   The two references differ by ~2 % in card height, so the card uses their mean
+   ratio 1280 / 411 (a symmetric ±1.2 % deviation) and one shared geometry. Every
+   internal size is expressed in container units (`cqw`), so heading, copy, CTA
+   and illustration scale together with the card width instead of drifting apart
+   on narrower desktops.
+
+   The illustration is a decorative layer, not a layout column: it is absolutely
+   positioned, anchored to the card's right edge and sized by width only
+   (`height: auto`, `max-width: none`), so the intrinsic aspect ratio is kept and
+   the picture is never squeezed into the remaining box. Its per-banner offsets
+   compensate for the transparent padding of each PNG (catalog: 14 px right /
+   10 px top of a 1774 × 887 canvas; constructor: 43 px right of a 1672 × 941
+   canvas) so the *visible* artwork lands on the reference gaps.
 
    Theme mapping:
    - light: white card, `--color-border` hairline and a light shadow so the card
@@ -22,18 +39,19 @@
             which is the surface the dark reference shows behind the artwork.
    ========================================================================== */
 .pc-promo {
-  display: grid;
-  /* The text keeps its approved width; the artwork gets the remaining area and is
-     centred in it, so the gap after the text and the margin before the card edge
-     stay balanced instead of forming one long empty band. */
-  grid-template-columns: minmax(0, 500px) minmax(0, 1fr);
+  /* Query container for the card's own width: 1cqw follows the card, not the
+     viewport, so the composition keeps its proportions on any desktop width. */
+  container-type: inline-size;
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 0;
-  padding: 10px 28px 10px 56px;
+  /* Reference mean of 406 px and 416 px over the same 1280 px width. */
+  aspect-ratio: 1280 / 411;
   border: 1px solid var(--color-border);
   border-radius: 16px;
   background-color: var(--color-surface);
   box-shadow: 0 1px 3px var(--color-shadow);
+  /* Clips the parts of the illustration that are meant to run past an edge. */
   overflow: hidden;
 }
 
@@ -41,14 +59,20 @@
   background-color: var(--color-surface-3);
 }
 
+/* Foreground layer: text, copy and CTA stay above the illustration. */
 .pc-promo__content {
+  position: relative;
+  z-index: 1;
   min-width: 0;
-  max-width: 500px;
+  max-width: 31cqw;
+  /* 67 / 1280 of the card width, measured to the text's left edge. */
+  margin-left: 5.234%;
 }
 
 .pc-promo__title {
   font-family: "Tektur Variable", var(--font-sans);
-  font-size: clamp(26px, 2.4vw, 40px);
+  /* Cap height 34 / 1280 of the card width (Tektur caps are 0.70 em). */
+  font-size: 3.794cqw;
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.01em;
@@ -56,70 +80,124 @@
 }
 
 .pc-promo__description {
-  margin-top: 12px;
-  max-width: 31em;
+  margin-top: 1.55cqw;
+  /* Wide enough for the reference's first line, narrow enough to keep its break. */
+  max-width: 28.8cqw;
   font-family: "Inter Variable", var(--font-sans);
-  font-size: clamp(13.5px, 1.05vw, 16px);
+  font-size: 1.093cqw;
   font-weight: 400;
-  line-height: 1.45;
+  /* 22 px baseline-to-baseline pitch at the reference scale. */
+  line-height: 1.576;
   color: var(--color-text-secondary);
 }
 
 .pc-promo__cta {
-  margin-top: 20px;
+  margin-top: 2.17cqw;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  padding: 11px 22px;
-  border-radius: 10px;
+  gap: 0.683cqw;
+  padding: 1.195cqw 1.973cqw 1.195cqw 1.669cqw;
+  border-radius: 0.781cqw;
   font-family: "Tektur Variable", var(--font-sans);
-  font-size: clamp(14px, 1vw, 16px);
+  font-size: 1.138cqw;
   font-weight: 600;
   line-height: 1.2;
   /* `pc-primary-button` owns the theme-aware fill and text colour. */
 }
 
 /*
- * The image box is a fixed-height window (the card height minus its 10 px block
- * padding). The picture is contained inside it, so it keeps its ratio, keeps
- * breathing space above and below and never touches the card edges. The `vw` term
- * keeps the card compact on a wide screen, the `min` keeps the artwork usable on
- * a narrow one.
+ * Decorative layer. It covers the card, does not take part in layout and never
+ * receives pointer events, so the CTA stays clickable everywhere.
  */
 .pc-promo__art {
-  height: clamp(175px, 16.5vw, 207px);
-  min-width: 0;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
 }
 
+/*
+ * Width-only sizing: the height follows from the PNG's intrinsic ratio, so the
+ * illustration can never be stretched or squashed. `max-width: none` overrides
+ * Tailwind Preflight's `img { max-width: 100% }`, which would otherwise clamp the
+ * picture to its box.
+ */
 .pc-promo__image {
+  position: absolute;
+  top: var(--art-top);
+  right: var(--art-right);
+  width: var(--art-width);
+  height: auto;
+  max-width: none;
   display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  /* The artwork is centred in the area next to the text, so the empty space is
-     split evenly on both sides of it instead of forming one long void. */
-  object-position: center;
 }
 
-/* Narrow screens keep the approved reading order (text, then artwork) without
-   inventing a second mobile layout. */
+/* Catalog artwork: 694 × 338 visible at a 1280 card, right gap 7, top gap 33.
+   `--art-right` is the *canvas* offset: the PNG keeps 14 of 1774 px transparent on
+   its right (5.4 px at this scale), so the canvas sits that much closer to the edge
+   than the visible artwork does. */
+.pc-promo--catalog {
+  --art-top: 2.279cqw;
+  --art-right: 0.136cqw;
+  --art-width: 53.87cqw;
+}
+
+/* Constructor artwork: 677 × 364 visible at a 1280 card, right gap 7, top gap 13.
+   This PNG carries 43 of 1672 px transparent on its right (18.3 px at this scale),
+   so the canvas has to start past the card edge and is clipped there — only the
+   transparent padding is cut, the visible illustration keeps its 7 px gap. */
+.pc-promo--constructor {
+  --art-top: 1.017cqw;
+  --art-right: -0.839cqw;
+  --art-width: 53.94cqw;
+}
+
+/* Narrow screens keep the approved reading order (text, then artwork) and the
+   card keeps growing with its content instead of a wide-screen ratio. */
 @media (max-width: 899px) {
   .pc-promo {
-    grid-template-columns: minmax(0, 1fr);
+    aspect-ratio: auto;
+    flex-direction: column;
+    align-items: stretch;
     gap: 8px;
     padding: 18px 20px 20px;
   }
 
   .pc-promo__content {
     max-width: none;
+    margin-left: 0;
+  }
+
+  .pc-promo__title {
+    font-size: 26px;
+  }
+
+  .pc-promo__description {
+    margin-top: 12px;
+    max-width: 31em;
+    font-size: 13.5px;
+  }
+
+  .pc-promo__cta {
+    margin-top: 20px;
+    gap: 9px;
+    padding: 11px 22px;
+    border-radius: 10px;
+    font-size: 14px;
   }
 
   .pc-promo__art {
+    position: static;
     height: clamp(150px, 40vw, 200px);
     margin-top: 4px;
   }
 
   .pc-promo__image {
+    position: static;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    object-fit: contain;
     object-position: left center;
   }
 }

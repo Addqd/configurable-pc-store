@@ -13,6 +13,7 @@ const renderBanner = (overrides: Partial<Parameters<typeof PromotionalBanner>[0]
         description="Большой ассортимент компьютерных товаров от комплектующих до аксессуаров"
         ctaText="Открыть каталог"
         ctaHref="/catalog"
+        artworkVariant="catalog"
         {...overrides}
       />
     </MemoryRouter>,
@@ -61,11 +62,20 @@ describe('PromotionalBanner', () => {
       description: 'Собери свой идеальный ПК',
       ctaText: 'Открыть конструктор',
       ctaHref: '/builder',
+      artworkVariant: 'constructor',
     })
     const card = screen.getByTestId('promotional-banner')
     const children = [...card.children].map((child) => child.className)
     // Content first, artwork second — the approved left-to-right composition.
     expect(children).toEqual(['pc-promo__content', 'pc-promo__art'])
     expect(screen.getByRole('link', { name: /Открыть конструктор/ }).getAttribute('href')).toBe('/builder')
+  })
+
+  it('exposes the artwork variant so each banner keeps its own illustration geometry', () => {
+    renderBanner()
+    expect(screen.getByTestId('promotional-banner').className).toContain('pc-promo--catalog')
+    cleanup()
+    renderBanner({ artworkVariant: 'constructor', ctaHref: '/builder', ctaText: 'Открыть конструктор' })
+    expect(screen.getByTestId('promotional-banner').className).toContain('pc-promo--constructor')
   })
 })
