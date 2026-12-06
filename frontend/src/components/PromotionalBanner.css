@@ -1,0 +1,125 @@
+/* ==========================================================================
+   Homepage promotional card (Catalog / PC Configurator)
+   --------------------------------------------------------------------------
+   Two stacked, horizontally elongated cards inside the 1320 px storefront
+   container. Everything the card looks like is CSS: surface, hairline border,
+   radius, a very light shadow. The transparent PNG is fitted into the right-hand
+   area with `object-fit: contain`, so the artwork keeps its aspect ratio, never
+   touches the card's upper or lower edge and is never cropped or stretched.
+
+   Geometry follows the approved homepage reference at a 1320 px container: a
+   card of ≈227 px (measured 229 px, reference 227 px), the text block on the left
+   and the illustration in the remaining area with a ≈155–160 px gap after the text.
+   The reference's own artwork is a wider render of the same composition (≈670×212);
+   the delivered asset is 2:1, so at this card height it can only be ≈414 px wide.
+   It is therefore fitted by the card height and centred in its area, which keeps
+   the approved gap, keeps the aspect ratio and avoids one long empty band.
+
+   Theme mapping:
+   - light: white card, `--color-border` hairline and a light shadow so the card
+            separates from the pale page surface;
+   - dark:  charcoal card (`--color-surface-3`, #14171D) on the near-black page,
+            which is the surface the dark reference shows behind the artwork.
+   ========================================================================== */
+.pc-promo {
+  display: grid;
+  /* The text keeps its approved width; the artwork gets the remaining area and is
+     centred in it, so the gap after the text and the margin before the card edge
+     stay balanced instead of forming one long empty band. */
+  grid-template-columns: minmax(0, 500px) minmax(0, 1fr);
+  align-items: center;
+  gap: 0;
+  padding: 10px 28px 10px 56px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background-color: var(--color-surface);
+  box-shadow: 0 1px 3px var(--color-shadow);
+  overflow: hidden;
+}
+
+.dark .pc-promo {
+  background-color: var(--color-surface-3);
+}
+
+.pc-promo__content {
+  min-width: 0;
+  max-width: 500px;
+}
+
+.pc-promo__title {
+  font-family: "Tektur Variable", var(--font-sans);
+  font-size: clamp(26px, 2.4vw, 40px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--color-text-primary);
+}
+
+.pc-promo__description {
+  margin-top: 12px;
+  max-width: 31em;
+  font-family: "Inter Variable", var(--font-sans);
+  font-size: clamp(13.5px, 1.05vw, 16px);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.pc-promo__cta {
+  margin-top: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 22px;
+  border-radius: 10px;
+  font-family: "Tektur Variable", var(--font-sans);
+  font-size: clamp(14px, 1vw, 16px);
+  font-weight: 600;
+  line-height: 1.2;
+  /* `pc-primary-button` owns the theme-aware fill and text colour. */
+}
+
+/*
+ * The image box is a fixed-height window (the card height minus its 10 px block
+ * padding). The picture is contained inside it, so it keeps its ratio, keeps
+ * breathing space above and below and never touches the card edges. The `vw` term
+ * keeps the card compact on a wide screen, the `min` keeps the artwork usable on
+ * a narrow one.
+ */
+.pc-promo__art {
+  height: clamp(175px, 16.5vw, 207px);
+  min-width: 0;
+}
+
+.pc-promo__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* The artwork is centred in the area next to the text, so the empty space is
+     split evenly on both sides of it instead of forming one long void. */
+  object-position: center;
+}
+
+/* Narrow screens keep the approved reading order (text, then artwork) without
+   inventing a second mobile layout. */
+@media (max-width: 899px) {
+  .pc-promo {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 18px 20px 20px;
+  }
+
+  .pc-promo__content {
+    max-width: none;
+  }
+
+  .pc-promo__art {
+    height: clamp(150px, 40vw, 200px);
+    margin-top: 4px;
+  }
+
+  .pc-promo__image {
+    object-position: left center;
+  }
+}

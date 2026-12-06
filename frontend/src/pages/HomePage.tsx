@@ -5,8 +5,8 @@ import { ProductSection } from '../components/ProductSection'
 import { WhyChooseUs } from '../components/WhyChooseUs'
 import { useListProductsApiV1ProductsGet } from '../api/generated/client'
 import { productFromSummary } from '../api/catalogAdapter'
-import catalogBg from '../assets/home/home-hero-catalog-bg.png'
-import configuratorBg from '../assets/home/home-hero-configurator-bg.png'
+import catalogArtwork from '../assets/home/catalog.png'
+import constructorArtwork from '../assets/home/constructor.png'
 import { HiMiniCube, HiMiniCpuChip, HiMiniCubeTransparent } from 'react-icons/hi2'
 
 export function HomePage() {
@@ -19,36 +19,25 @@ export function HomePage() {
   return (
     <StorefrontLayout mainClassName="pt-20 px-4">
       <div className="max-w-[1320px] mx-auto">
-          {/* Banner 1 - Catalog */}
-          <div className="mt-4 mb-6">
+          {/* Promo card 1 - Catalog */}
+          <div className="mt-4 mb-4">
             <PromotionalBanner
-              backgroundImage={catalogBg}
-              title={
-                <>
-                  {t('home.catalog_cta').split(' ').slice(0, -1).join(' ')}{' '}
-                  <span className="text-primary">{t('home.catalog_cta').split(' ').slice(-1)[0]}</span>
-                </>
-              }
+              image={catalogArtwork}
+              title={t('home.catalog_title')}
               description={t('home.catalog_description')}
               ctaText={t('home.catalog_button')}
               ctaHref="/catalog"
             />
           </div>
 
-          {/* Banner 2 - Configurator */}
-          <div className="mb-8">
+          {/* Promo card 2 - Configurator */}
+          <div className="mb-2">
             <PromotionalBanner
-              backgroundImage={configuratorBg}
-              title={
-                <>
-                  {t('home.builder_cta').split(' ').slice(0, -1).join(' ')}{' '}
-                  <span className="text-primary">{t('home.builder_cta').split(' ').slice(-1)[0]}</span>
-                </>
-              }
+              image={constructorArtwork}
+              title={t('home.builder_title')}
               description={t('home.builder_description')}
               ctaText={t('home.builder_button')}
               ctaHref="/builder"
-              paddingY="min-[1100px]:py-4"
             />
           </div>
 

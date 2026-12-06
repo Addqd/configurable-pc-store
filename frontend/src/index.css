@@ -269,15 +269,6 @@ html:not(.dark) .hover\:bg-primary-hover:hover {
   background-color: rgba(0, 89, 253, 0.8);
 }
 
-/* Немного уменьшаем текст только второго баннера */
-[data-testid="promotional-banner"]:has(a[href="/builder"]) h2 {
-  font-size: clamp(17px, 1.5vw, 26px);
-}
-
-[data-testid="promotional-banner"]:has(a[href="/builder"]) p {
-  font-size: clamp(12px, 0.85vw, 15px);
-}
-
 /* ==========================================================================
    Calendar (react-datepicker)
    --------------------------------------------------------------------------

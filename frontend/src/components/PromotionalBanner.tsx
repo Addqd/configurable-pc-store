@@ -1,100 +1,56 @@
 import { Link } from 'react-router'
 import { HiMiniArrowRight } from 'react-icons/hi2'
-import type { ReactNode } from 'react'
+// Local Fontsource files only: the card owns its display typography (Tektur
+// headings and button, Inter copy) and never changes global storefront type.
+import '@fontsource-variable/tektur/wght.css'
+import '@fontsource-variable/inter/wght.css'
+import './PromotionalBanner.css'
 
 interface PromotionalBannerProps {
-  backgroundImage: string
-  title: ReactNode
+  /** Transparent PNG artwork shown on the right side of the card. */
+  image: string
+  /** Approved card heading. The artwork itself carries no text. */
+  title: string
   description: string
   ctaText: string
   ctaHref: string
-  paddingY?: string
 }
 
+/**
+ * One homepage promotional card: real text, one real navigation link and a
+ * transparent illustration on the right.
+ *
+ * The previous version painted an entire banner PNG as a background and overlaid
+ * translated text on it, so the heading, the copy and the button lived outside the
+ * document's semantic structure. Here the card is an `article` with an `h2`, a
+ * paragraph and a `Link`; only the artwork is an image, and it is decorative
+ * (empty `alt`) because it repeats nothing the text does not already say.
+ *
+ * The artwork keeps its intrinsic aspect ratio: the image box is sized by CSS and
+ * the picture is fitted with `object-fit: contain`, so it is never stretched,
+ * cropped or converted into a card-wide background.
+ */
 export function PromotionalBanner({
-  backgroundImage,
+  image,
   title,
   description,
   ctaText,
   ctaHref,
-  paddingY = '',
 }: PromotionalBannerProps) {
-  const isBuilder = ctaHref === '/builder'
-
   return (
-    <div
-      data-testid="promotional-banner"
-      className="relative w-full overflow-hidden rounded-2xl"
-    >
-      <img
-        src={backgroundImage}
-        alt=""
-        className="block w-full h-auto"
-      />
-
-      <div
-        className="
-          px-5 py-5
-          min-[1100px]:absolute
-          min-[1100px]:inset-0
-          min-[1100px]:flex
-          min-[1100px]:items-center
-          min-[1100px]:p-0
-        "
-      >
-        <div
-          data-testid="banner-content"
-          className={`
-            min-w-0
-            min-[1100px]:w-[43%]
-            min-[1100px]:pl-[clamp(20px,3vw,52px)]
-            min-[1100px]:pr-3
-            ${paddingY}
-          `}
-        >
-          <h2
-            className="
-              font-bold text-[#08090C]
-              text-[clamp(18px,1.6vw,28px)]
-              leading-[1.15]
-              mb-[clamp(6px,0.55vw,10px)]
-            "
-            style={isBuilder ? { marginBottom: 4 } : undefined}
-          >
-            {title}
-          </h2>
-
-          <p
-            className="
-              text-[#475569]
-              text-[clamp(12px,0.9vw,16px)]
-              leading-[1.4]
-              mb-[clamp(6px,0.8vw,16px)]
-            "
-            style={isBuilder ? { marginBottom: 6 } : undefined}
-          >
-            {description}
-          </p>
-
-          <Link
-            to={ctaHref}
-            className="
-              inline-flex items-center gap-2
-              rounded-lg bg-primary text-[#08090C]
-              font-medium
-              text-[clamp(12px,0.85vw,15px)]
-              px-[clamp(14px,1.5vw,28px)]
-              py-[clamp(7px,0.8vw,12px)]
-              transition-colors
-              hover:bg-primary-hover
-            "
-            style={isBuilder ? { paddingTop: 6, paddingBottom: 6 } : undefined}
-          >
-            {ctaText}
-            <HiMiniArrowRight className="w-4 h-4 shrink-0" />
-          </Link>
-        </div>
+    <article data-testid="promotional-banner" className="pc-promo">
+      <div className="pc-promo__content">
+        <h2 className="pc-promo__title">{title}</h2>
+        <p className="pc-promo__description">{description}</p>
+        <Link to={ctaHref} className="pc-promo__cta pc-primary-button">
+          {ctaText}
+          <HiMiniArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+        </Link>
       </div>
-    </div>
+
+      <div className="pc-promo__art">
+        <img src={image} alt="" className="pc-promo__image" />
+      </div>
+    </article>
   )
 }
