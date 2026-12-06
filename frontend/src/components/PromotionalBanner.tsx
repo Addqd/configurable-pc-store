@@ -24,13 +24,15 @@ interface PromotionalBannerProps {
 
 /**
  * Approved desktop illustration geometry, in `cqw` against the banner's own
- * inline-size container (1320 px baseline): catalog 245 px height / 35 px right
- * offset, constructor 250 px height / 54 px right offset, both top 0. The height
- * controls the scale and `w-auto` derives the width from each asset's ratio.
+ * inline-size container (1320 px baseline): catalog 208.25 px height / 29.75 px
+ * right offset, constructor 212.50 px height / 45.90 px right offset, both top 0.
+ * These are the approved baseline (245 / 250 high, right 35 / 54) multiplied by
+ * the single `0.85` scale coefficient. The height controls the scale and
+ * `w-auto` derives the width from each asset's ratio.
  */
 const ARTWORK_GEOMETRY: Record<PromotionalBannerProps['artworkVariant'], string> = {
-  catalog: 'h-[18.5606cqw] right-[2.6515cqw]',
-  constructor: 'h-[18.9394cqw] right-[4.0909cqw]',
+  catalog: 'h-[15.7765cqw] right-[2.2538cqw]',
+  constructor: 'h-[16.0985cqw] right-[3.4773cqw]',
 }
 
 /**
@@ -44,12 +46,14 @@ const ARTWORK_GEOMETRY: Record<PromotionalBannerProps['artworkVariant'], string>
  * (empty `alt`) because it repeats nothing the text does not already say.
  *
  * The artwork is a decorative layer outside the document flow. Its geometry is the
- * owner-approved compact baseline, expressed with the desktop utilities on the card
- * (`relative aspect-[40/7] overflow-hidden [container-type:inline-size]`) and on the
- * picture (`absolute h-[…cqw] w-auto max-w-none right-[…cqw] top-0
- * pointer-events-none`): the height is the controlling dimension, `w-auto` keeps the
- * PNG's intrinsic aspect ratio, and `overflow-hidden` on the card produces the
- * intended bottom clipping instead of growing the banner.
+ * owner-approved compact baseline scaled by `0.85`, expressed with the desktop
+ * utilities on the card (`relative aspect-[8800/1309] overflow-hidden
+ * [container-type:inline-size]`) and on the picture (`absolute h-[…cqw] w-auto
+ * max-w-none right-[…cqw] top-0 pointer-events-none`): the height is the controlling
+ * dimension, `w-auto` keeps the PNG's intrinsic aspect ratio, and `overflow-hidden`
+ * on the card produces the intended bottom clipping instead of growing the banner.
+ * The card keeps its full showcase-aligned width; only its height and internal
+ * geometry shrink, so the wider gap between the copy and the artwork is intentional.
  */
 export function PromotionalBanner({
   image,
@@ -62,14 +66,14 @@ export function PromotionalBanner({
   return (
     <article
       data-testid="promotional-banner"
-      className={`pc-promo pc-promo--${artworkVariant} relative aspect-[40/7] overflow-hidden [container-type:inline-size]`}
+      className={`pc-promo pc-promo--${artworkVariant} relative aspect-[8800/1309] overflow-hidden [container-type:inline-size]`}
     >
       <div className="pc-promo__content">
         <h2 className="pc-promo__title">{title}</h2>
         <p className="pc-promo__description">{description}</p>
         <Link to={ctaHref} className="pc-promo__cta pc-primary-button">
           {ctaText}
-          <HiMiniArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <HiMiniArrowRight className="pc-promo__icon shrink-0" aria-hidden="true" />
         </Link>
       </div>
 

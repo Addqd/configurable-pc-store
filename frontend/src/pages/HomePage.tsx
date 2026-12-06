@@ -20,7 +20,7 @@ export function HomePage() {
     <StorefrontLayout mainClassName="pt-20 px-4">
       <div className="max-w-[1320px] mx-auto">
           {/* Promo card 1 - Catalog */}
-          <div className="mt-4 mb-5">
+          <div className="mt-4 mb-[17px] [container-type:inline-size]">
             <PromotionalBanner
               image={catalogArtwork}
               title={t('home.catalog_title')}
@@ -32,7 +32,7 @@ export function HomePage() {
           </div>
 
           {/* Promo card 2 - Configurator */}
-          <div className="mb-2">
+          <div className="mb-2 [container-type:inline-size]">
             <PromotionalBanner
               image={constructorArtwork}
               title={t('home.builder_title')}
