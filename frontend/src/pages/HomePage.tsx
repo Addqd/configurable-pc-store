@@ -20,7 +20,7 @@ export function HomePage() {
     <StorefrontLayout mainClassName="pt-20 px-4">
       <div className="max-w-[1320px] mx-auto">
           {/* Promo card 1 - Catalog */}
-          <div className="mt-4 mb-4">
+          <div className="mt-4 mb-5">
             <PromotionalBanner
               image={catalogArtwork}
               title={t('home.catalog_title')}

@@ -5,32 +5,33 @@
    container. Surface, hairline border, radius and shadow stay the project's
    theme tokens; only the geometry of this card is reference-specific.
 
-   Geometry comes from `docs/references/pcbuilder/catalog separated.png` and
-   `constructor separated.png`, measured on the real PNGs (border pixels are
-   #252932, surface #14171D, CTA fill #67C9FF):
+   Geometry is the owner-approved compact baseline at a 1320 px banner width
+   (confirmed against `docs/references/pcbuilder/main page ref newest.png` and
+   `main page ref newest dark.png`, where the illustrations start at the card's
+   top edge and are cut by its bottom edge):
 
-     card outer box     1280 × 406 (catalog) / 1280 × 416 (constructor)
-     text left inset    67
-     heading ink        cap height 34
-     description        ≈14.4 px with a 22 px line pitch
-     CTA                200 × 48 (catalog) / 237 × 48 (constructor)
-     artwork, visible   694 × 338 (catalog) / 677 × 364 (constructor)
-     artwork gaps       7 px right, 33/35 px top/bottom (catalog),
-                        7 px right, 13/39 px top/bottom (constructor)
+     banner            1320 × 231  → aspect-ratio 40 / 7, identical for both cards
+     radius            16
+     gap between cards 20
+     content left      54
+     heading           45, description 18, CTA 18
+     heading → copy    11, copy → CTA 18
+     catalog artwork   height 245, width 490, right 35, top 0 (≈14 px clipped)
+     constructor art   height 250, width ≈444, right 54, top 0 (≈19 px clipped)
 
-   The two references differ by ~2 % in card height, so the card uses their mean
-   ratio 1280 / 411 (a symmetric ±1.2 % deviation) and one shared geometry. Every
-   internal size is expressed in container units (`cqw`), so heading, copy, CTA
-   and illustration scale together with the card width instead of drifting apart
-   on narrower desktops.
+   The container itself and the illustrations are declared with the approved
+   desktop Tailwind utilities in `PromotionalBanner.tsx`
+   (`relative aspect-[40/7] overflow-hidden [container-type:inline-size]`,
+   `absolute h-[18.5606cqw] w-auto max-w-none right-[2.6515cqw] top-0
+   pointer-events-none`, and the constructor equivalent). Everything below is
+   what those utilities do not express: theme surface, text geometry and the
+   narrow-screen layout.
 
-   The illustration is a decorative layer, not a layout column: it is absolutely
-   positioned, anchored to the card's right edge and sized by width only
-   (`height: auto`, `max-width: none`), so the intrinsic aspect ratio is kept and
-   the picture is never squeezed into the remaining box. Its per-banner offsets
-   compensate for the transparent padding of each PNG (catalog: 14 px right /
-   10 px top of a 1774 × 887 canvas; constructor: 43 px right of a 1672 × 941
-   canvas) so the *visible* artwork lands on the reference gaps.
+   The card is its own inline-size query container, so every internal size is a
+   `cqw` value that follows the card width instead of the viewport: heading,
+   copy, CTA offsets and illustration heights scale together and the illustration
+   height stays the controlling dimension (`w-auto` derives the width from each
+   PNG's intrinsic ratio, so nothing is stretched).
 
    Theme mapping:
    - light: white card, `--color-border` hairline and a light shadow so the card
@@ -39,20 +40,15 @@
             which is the surface the dark reference shows behind the artwork.
    ========================================================================== */
 .pc-promo {
-  /* Query container for the card's own width: 1cqw follows the card, not the
-     viewport, so the composition keeps its proportions on any desktop width. */
-  container-type: inline-size;
-  position: relative;
+  /* `position`, `aspect-ratio`, `overflow` and `container-type` come from the
+     desktop utilities in the component so there is exactly one source of truth
+     for the approved banner geometry. */
   display: flex;
   align-items: center;
-  /* Reference mean of 406 px and 416 px over the same 1280 px width. */
-  aspect-ratio: 1280 / 411;
   border: 1px solid var(--color-border);
   border-radius: 16px;
   background-color: var(--color-surface);
   box-shadow: 0 1px 3px var(--color-shadow);
-  /* Clips the parts of the illustration that are meant to run past an edge. */
-  overflow: hidden;
 }
 
 .dark .pc-promo {
@@ -64,15 +60,15 @@
   position: relative;
   z-index: 1;
   min-width: 0;
-  max-width: 31cqw;
-  /* 67 / 1280 of the card width, measured to the text's left edge. */
-  margin-left: 5.234%;
+  max-width: 40cqw;
+  /* Approved 54 px at the 1320 baseline. */
+  margin-left: 4.0909cqw;
 }
 
 .pc-promo__title {
   font-family: "Tektur Variable", var(--font-sans);
-  /* Cap height 34 / 1280 of the card width (Tektur caps are 0.70 em). */
-  font-size: 3.794cqw;
+  /* Approved 45 px at the 1320 baseline. */
+  font-size: 3.4091cqw;
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.01em;
@@ -80,26 +76,30 @@
 }
 
 .pc-promo__description {
-  margin-top: 1.55cqw;
-  /* Wide enough for the reference's first line, narrow enough to keep its break. */
-  max-width: 28.8cqw;
+  /* Approved 11 px heading → copy spacing at the 1320 baseline. */
+  margin-top: 0.8333cqw;
+  /* Wide enough for the reference's first line at the approved 18 px size,
+     narrow enough to keep the same two-line break in front of the artwork. */
+  max-width: 34.5cqw;
   font-family: "Inter Variable", var(--font-sans);
-  font-size: 1.093cqw;
+  /* Approved 18 px at the 1320 baseline. */
+  font-size: 1.3636cqw;
   font-weight: 400;
-  /* 22 px baseline-to-baseline pitch at the reference scale. */
   line-height: 1.576;
   color: var(--color-text-secondary);
 }
 
 .pc-promo__cta {
-  margin-top: 2.17cqw;
+  /* Approved 18 px copy → CTA spacing at the 1320 baseline. */
+  margin-top: 1.3636cqw;
   display: inline-flex;
   align-items: center;
   gap: 0.683cqw;
   padding: 1.195cqw 1.973cqw 1.195cqw 1.669cqw;
   border-radius: 0.781cqw;
   font-family: "Tektur Variable", var(--font-sans);
-  font-size: 1.138cqw;
+  /* Approved 18 px at the 1320 baseline. */
+  font-size: 1.3636cqw;
   font-weight: 600;
   line-height: 1.2;
   /* `pc-primary-button` owns the theme-aware fill and text colour. */
@@ -107,7 +107,10 @@
 
 /*
  * Decorative layer. It covers the card, does not take part in layout and never
- * receives pointer events, so the CTA stays clickable everywhere.
+ * receives pointer events, so the CTA stays clickable everywhere. The picture
+ * itself is positioned and sized by the approved desktop utilities
+ * (`absolute h-[…cqw] w-auto max-w-none right-[…cqw] top-0`); here it only has
+ * to stop being an inline image.
  */
 .pc-promo__art {
   position: absolute;
@@ -116,44 +119,13 @@
   pointer-events: none;
 }
 
-/*
- * Width-only sizing: the height follows from the PNG's intrinsic ratio, so the
- * illustration can never be stretched or squashed. `max-width: none` overrides
- * Tailwind Preflight's `img { max-width: 100% }`, which would otherwise clamp the
- * picture to its box.
- */
 .pc-promo__image {
-  position: absolute;
-  top: var(--art-top);
-  right: var(--art-right);
-  width: var(--art-width);
-  height: auto;
-  max-width: none;
   display: block;
 }
 
-/* Catalog artwork: 694 × 338 visible at a 1280 card, right gap 7, top gap 33.
-   `--art-right` is the *canvas* offset: the PNG keeps 14 of 1774 px transparent on
-   its right (5.4 px at this scale), so the canvas sits that much closer to the edge
-   than the visible artwork does. */
-.pc-promo--catalog {
-  --art-top: 2.279cqw;
-  --art-right: 0.136cqw;
-  --art-width: 53.87cqw;
-}
-
-/* Constructor artwork: 677 × 364 visible at a 1280 card, right gap 7, top gap 13.
-   This PNG carries 43 of 1672 px transparent on its right (18.3 px at this scale),
-   so the canvas has to start past the card edge and is clipped there — only the
-   transparent padding is cut, the visible illustration keeps its 7 px gap. */
-.pc-promo--constructor {
-  --art-top: 1.017cqw;
-  --art-right: -0.839cqw;
-  --art-width: 53.94cqw;
-}
-
 /* Narrow screens keep the approved reading order (text, then artwork) and the
-   card keeps growing with its content instead of a wide-screen ratio. */
+   card keeps growing with its content instead of a wide-screen ratio. These
+   rules are unlayered CSS, so they also win over the layered desktop utilities. */
 @media (max-width: 899px) {
   .pc-promo {
     aspect-ratio: auto;
