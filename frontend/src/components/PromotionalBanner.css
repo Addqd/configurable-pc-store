@@ -20,12 +20,19 @@
      heading → copy    9.35, copy → CTA 15.30
      catalog artwork   height 208.25, width 416.50, right 29.75, top 0 (≈11.90 px clipped)
      constructor art   height 212.50, width ≈377.58, right 45.90, top 0 (≈16.15 px clipped)
+     catalog centre    height 181.62, right 532.96, top 7.94 (fully inside the card)
+     constructor ctr   height 180.63, right 533.95, top 8.93 (fully inside the card)
+
+   The two centre values are the final approved placement measured on
+   `docs/references/pcbuilder/banners ref dark.png` (primary) and `banners ref.png`
+   (light, same placement) and normalised by that reference's 1330 px banner width.
 
    The container itself and the illustrations are declared with the approved
    desktop Tailwind utilities in `PromotionalBanner.tsx`
    (`relative aspect-[8800/1309] overflow-hidden [container-type:inline-size]`,
    `absolute h-[15.7765cqw] w-auto max-w-none right-[2.2538cqw] top-0
-   pointer-events-none`, and the constructor equivalent). Everything below is
+   pointer-events-none`, and the constructor equivalent, plus the centre
+   illustration's `top-[…cqw] right-[…cqw] h-[…cqw]`). Everything below is
    what those utilities do not express: theme surface, text geometry and the
    narrow-screen layout.
 
@@ -123,10 +130,17 @@
 
 /*
  * Decorative layer. It covers the card, does not take part in layout and never
- * receives pointer events, so the CTA stays clickable everywhere. The picture
- * itself is positioned and sized by the approved desktop utilities
- * (`absolute h-[…cqw] w-auto max-w-none right-[…cqw] top-0`); here it only has
- * to stop being an inline image.
+ * receives pointer events, so the CTA stays clickable everywhere. Both pictures
+ * are positioned and sized by the approved desktop utilities
+ * (`absolute h-[…cqw] w-auto max-w-none right-[…cqw] top-0` for the illustration
+ * on the right, `absolute top-[…cqw] right-[…cqw] h-[…cqw]` for the centre one);
+ * here they only have to stop being inline images.
+ *
+ * The centre illustration deliberately has no rule of its own: `.pc-promo__image`
+ * below also carries the narrow-screen overrides, which must keep applying to the
+ * right-side illustration only. Absolute positioning already makes the centre
+ * picture a block box, so it needs no `display` here — and that keeps its
+ * desktop-only utility effective, since an unlayered rule would win over it.
  */
 .pc-promo__art {
   position: absolute;

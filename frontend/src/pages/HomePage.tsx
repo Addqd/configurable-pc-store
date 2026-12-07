@@ -6,7 +6,9 @@ import { WhyChooseUs } from '../components/WhyChooseUs'
 import { useListProductsApiV1ProductsGet } from '../api/generated/client'
 import { productFromSummary } from '../api/catalogAdapter'
 import catalogArtwork from '../assets/home/catalog.png'
+import catalogCenterArtwork from '../assets/home/catalog closet.png'
 import constructorArtwork from '../assets/home/constructor.png'
+import constructorCenterArtwork from '../assets/home/configurator display.png'
 import { HiMiniCube, HiMiniCpuChip, HiMiniCubeTransparent } from 'react-icons/hi2'
 
 export function HomePage() {
@@ -23,6 +25,7 @@ export function HomePage() {
           <div className="mt-4 mb-[17px] [container-type:inline-size]">
             <PromotionalBanner
               image={catalogArtwork}
+              centerImage={catalogCenterArtwork}
               title={t('home.catalog_title')}
               description={t('home.catalog_description')}
               ctaText={t('home.catalog_button')}
@@ -35,6 +38,7 @@ export function HomePage() {
           <div className="mb-2 [container-type:inline-size]">
             <PromotionalBanner
               image={constructorArtwork}
+              centerImage={constructorCenterArtwork}
               title={t('home.builder_title')}
               description={t('home.builder_description')}
               ctaText={t('home.builder_button')}

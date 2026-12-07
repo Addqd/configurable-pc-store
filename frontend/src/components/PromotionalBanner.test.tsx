@@ -3,12 +3,15 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { PromotionalBanner } from './PromotionalBanner'
 import catalogArtwork from '../assets/home/catalog.png'
+import catalogCenterArtwork from '../assets/home/catalog closet.png'
+import constructorCenterArtwork from '../assets/home/configurator display.png'
 
 const renderBanner = (overrides: Partial<Parameters<typeof PromotionalBanner>[0]> = {}) =>
   render(
     <MemoryRouter>
       <PromotionalBanner
         image={catalogArtwork}
+        centerImage={catalogCenterArtwork}
         title="Каталог"
         description="Большой ассортимент компьютерных товаров от комплектующих до аксессуаров"
         ctaText="Открыть каталог"
@@ -77,5 +80,49 @@ describe('PromotionalBanner', () => {
     cleanup()
     renderBanner({ artworkVariant: 'constructor', ctaHref: '/builder', ctaText: 'Открыть конструктор' })
     expect(screen.getByTestId('promotional-banner').className).toContain('pc-promo--constructor')
+  })
+
+  it('renders the approved centre illustration as a second decorative layer', () => {
+    renderBanner()
+    const card = screen.getByTestId('promotional-banner')
+    const images = [...card.querySelectorAll('img')]
+    // Two illustrations: the existing one on the right and the new centre one.
+    expect(images).toHaveLength(2)
+    expect(images[0].getAttribute('src')).toBe(catalogArtwork)
+
+    const centre = screen.getByTestId('promotional-banner-center-artwork')
+    expect(centre.getAttribute('src')).toBe(catalogCenterArtwork)
+    // Decorative: it repeats nothing the text does not already say.
+    expect(centre.getAttribute('alt')).toBe('')
+    expect(centre.parentElement?.className).toContain('pc-promo__art')
+    expect(centre.className).toContain('pointer-events-none')
+    expect(centre.className).toContain('w-auto')
+    expect(centre.className).toContain('max-w-none')
+    // The approved catalog geometry, unchanged.
+    expect(centre.className).toContain('top-[0.6015cqw]')
+    expect(centre.className).toContain('right-[40.3759cqw]')
+    expect(centre.className).toContain('h-[13.7594cqw]')
+
+    expect(screen.getByRole('link', { name: /Открыть каталог/ }).getAttribute('href')).toBe('/catalog')
+  })
+
+  it('keeps the constructor centre illustration at its own approved geometry', () => {
+    renderBanner({
+      title: 'Конструктор ПК',
+      description: 'Собери свой идеальный ПК',
+      ctaText: 'Открыть конструктор',
+      ctaHref: '/builder',
+      artworkVariant: 'constructor',
+      centerImage: constructorCenterArtwork,
+    })
+
+    const centre = screen.getByTestId('promotional-banner-center-artwork')
+    expect(centre.getAttribute('src')).toBe(constructorCenterArtwork)
+    expect(centre.getAttribute('alt')).toBe('')
+    expect(centre.className).toContain('top-[0.6767cqw]')
+    expect(centre.className).toContain('right-[40.4511cqw]')
+    expect(centre.className).toContain('h-[13.6842cqw]')
+
+    expect(screen.getByRole('link', { name: /Открыть конструктор/ }).getAttribute('href')).toBe('/builder')
   })
 })
