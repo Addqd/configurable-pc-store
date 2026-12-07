@@ -9,6 +9,7 @@ import { ExpandableText } from './ExpandableText'
 import type { Review } from '../data/productDetails'
 import { ProductReviewsSkeleton } from './skeletons/StoreSkeletons'
 import { REVIEW_BATCH } from '../data/reviewPaging'
+import { initials } from '../lib/initials'
 
 export type ReviewSort = 'newest' | 'oldest' | 'rating'
 
@@ -179,10 +180,6 @@ export function ProductReviews({ reviews, rating, reviewCount, sort, onSortChang
       {openForm && <ReviewForm onSubmit={onAddReview} onClose={() => setOpenForm(false)} initialReview={ownReview ? { author: ownReview.author, rating: ownReview.rating, text: ownReview.text } : accountName ? { author: accountName, rating: 5, text: '' } : undefined} />}
     </section>
   )
-}
-
-function initials(name: string): string {
-  return name.split(' ').filter(Boolean).map((word) => word[0]?.toUpperCase() ?? '').join('').slice(0, 2)
 }
 
 /**

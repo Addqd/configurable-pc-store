@@ -71,10 +71,16 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
     onClose()
   }
 
-  useEffect(() => () => {
-    // Unmounting invalidates any request that is still in flight.
-    openRef.current = false
-    requestSequenceRef.current += 1
+  useEffect(() => {
+    // The setup must restore the open flag: React development StrictMode replays
+    // setup → cleanup → setup, and the replay's own cleanup has just cleared it.
+    openRef.current = true
+
+    return () => {
+      // Unmounting invalidates any request that is still in flight.
+      openRef.current = false
+      requestSequenceRef.current += 1
+    }
   }, [])
 
   const handleSelect = async (product: Product) => {

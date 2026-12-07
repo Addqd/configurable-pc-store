@@ -11,11 +11,11 @@ import { FiMenu, FiSearch, FiShoppingCart, FiChevronDown, FiX } from 'react-icon
 import { Link, useNavigate } from 'react-router'
 import lightLogo from '../assets/logo/pc builder logo.png'
 import darkLogo from '../assets/logo/pc builder logo dark.png'
-import placeholder from '../assets/placeholder.jpg'
 import { NavigationMenu } from './NavigationMenu'
 import { SearchDropdown } from './SearchDropdown'
 import { ProfileDropdown } from './ProfileDropdown'
 import { HeaderPopup } from './HeaderPopup'
+import { UserAvatar } from './UserAvatar'
 
 /** Each page already renders its Header; authentication is shared through stores. */
 export function Header() {
@@ -43,7 +43,7 @@ export function Header() {
   const headerRef = useRef<HTMLElement>(null)
   const navButtonRef = useRef<HTMLButtonElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const avatarRef = useRef<HTMLImageElement>(null)
+  const avatarRef = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -77,7 +77,7 @@ export function Header() {
   }, [searchQuery, closeSearch, navigate])
 
   const currentUser = account
-    ? { name: account.displayName, email: account.email, avatar: account.avatar || placeholder }
+    ? { name: account.displayName, email: account.email, avatar: account.avatar }
     : null
 
   return (
@@ -158,12 +158,11 @@ export function Header() {
             className="w-10 h-10 flex items-center justify-center rounded-full hover:opacity-80 transition-opacity"
             aria-label={t('header.profile_label')}
           >
-            <img
+            <UserAvatar
               ref={avatarRef}
-              src={currentUser?.avatar || placeholder}
-              onError={(e) => { e.currentTarget.src = placeholder }}
-              alt=""
-              className="w-8 h-8 rounded-full object-cover"
+              name={account?.displayName ?? ''}
+              src={account?.avatar}
+              size="sm"
             />
             {account && <FiChevronDown className="w-3.5 h-3.5 ml-1 text-text-muted" />}
           </button>
