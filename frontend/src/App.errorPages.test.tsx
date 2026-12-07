@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import App, { resetAppRouter } from './App'
+import App from './App'
+import { resetAppRouter } from './router/appRouter'
 import { queryClient } from './api/queryClient'
 import { setAccessToken } from './api/transport'
 import { useAccountStore } from './stores/accountStore'

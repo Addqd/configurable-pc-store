@@ -184,15 +184,21 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
    *
    * While it is set, every way of closing the confirmation is inert and a second
    * confirm cannot send a second request.
+   *
+   * The ref is the synchronous guard (two confirms in one tick must send one
+   * request); the state mirror is the render-visible copy that drives `disabled`
+   * and the Escape rule. Reading `ref.current` during render is not reactive, so the
+   * rendered state has to come from state.
    */
   const deleteInFlightRef = useRef(false)
+  const [deleteInFlight, setDeleteInFlight] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   /** A saved build whose opening waits for the unsaved-draft confirmation (#10). */
   const [pendingOpen, setPendingOpen] = useState<SavedBuildOut | null>(null)
   /** Sequence of open requests, so a late answer cannot replace a newer one (#14). */
   const openSequenceRef = useRef(0)
 
-  const deleteBlocked = deleteInFlightRef.current || deleteBuild.isPending
+  const deleteBlocked = deleteInFlight || deleteBuild.isPending
 
   useEffect(() => {
     if (!pendingDelete && !confirmNew && !pendingOpen) return
@@ -207,7 +213,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
 
   if (!account) {
     return (
-      <div className="bg-surface-2 px-4 pt-24">
+      <div className="px-4 pt-24">
         <div className="mx-auto max-w-[1120px]">
           <BackButton className="mb-5" />
           <div className="mx-auto max-w-md rounded-2xl border border-border bg-surface p-8 text-center">
@@ -301,6 +307,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
     if (!target || deleteInFlightRef.current) return
     const session = currentSessionIdentity()
     deleteInFlightRef.current = true
+    setDeleteInFlight(true)
     setDeleteError(null)
     try {
       await deleteBuild.mutateAsync(target.id)
@@ -311,11 +318,12 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
       if (isCurrentSession(session)) setDeleteError(t('notifications.saved_builds.delete_failed'))
     } finally {
       deleteInFlightRef.current = false
+      setDeleteInFlight(false)
     }
   }
 
   return (
-    <div className="bg-surface-2 px-4 pb-12 pt-24">
+    <div className="px-4 pb-12 pt-24">
       <div className="mx-auto max-w-[1120px]">
         <BackButton className="mb-5" />
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">

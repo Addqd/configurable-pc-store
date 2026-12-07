@@ -142,7 +142,7 @@ function AccountContent() {
 
   if (!account) {
     return (
-      <div className="pt-24 px-4 bg-surface-2">
+      <div className="pt-24 px-4">
         <div className="mx-auto w-full max-w-[1120px]">
           <BackButton className="mb-5" />
           <div className="max-w-md mx-auto w-full h-fit rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">
@@ -262,7 +262,7 @@ function AccountContent() {
   }
 
   return (
-    <div className="bg-surface-2 px-4 pt-24 pb-12">
+    <div className="px-4 pt-24 pb-12">
       {unsavedDialog}
       <div className="max-w-[1120px] mx-auto space-y-5">
         <BackButton />
@@ -397,9 +397,9 @@ export function AccountPage() {
   const sessionUnavailable = session === 'unavailable' && accountId === null
   return <StorefrontLayout>
     {waitingForSession
-      ? <div className="bg-surface-2 px-4 pt-24 pb-12"><AccountSkeleton /></div>
+      ? <div className="px-4 pt-24 pb-12"><AccountSkeleton /></div>
       : sessionUnavailable
-        ? <div className="bg-surface-2 px-4 pt-24">
+        ? <div className="px-4 pt-24">
           <div className="mx-auto w-full max-w-[1120px]">
             <BackButton className="mb-5" />
             <div className="mx-auto h-fit w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">

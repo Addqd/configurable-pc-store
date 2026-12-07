@@ -127,7 +127,7 @@ function OrdersContent({ account, orders }: { account: Account | null; orders: O
 
   if (!account) {
     return (
-      <div className="bg-surface-2 pt-24 px-4">
+      <div className="pt-24 px-4">
         <div className="mx-auto w-full max-w-[1120px]">
           <BackButton className="mb-5" />
           <div className="max-w-md mx-auto w-full h-fit rounded-2xl border border-border bg-surface p-8 text-center">
@@ -146,7 +146,7 @@ function OrdersContent({ account, orders }: { account: Account | null; orders: O
   const openOrder = expandedId === undefined ? accountOrders[0]?.id : expandedId
 
   return (
-    <div className="bg-surface-2 pt-24 px-4 pb-12">
+    <div className="pt-24 px-4 pb-12">
       <div className="max-w-[1120px] mx-auto">
         <BackButton className="mb-5" />
         <div className="flex flex-wrap items-center gap-4 mb-6">

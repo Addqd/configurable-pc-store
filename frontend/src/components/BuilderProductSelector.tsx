@@ -1,6 +1,6 @@
 import { catalogDisplay } from '../i18n/catalogDisplay'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBuilderStore, type BuilderCategory } from '../stores/builderStore'
 import { useListProductsApiV1ProductsGet, getProductApiV1ProductsSlugGet } from '../api/generated/client'
 import { productFromSummary, productFromDetail } from '../api/catalogAdapter'
@@ -21,6 +21,32 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
   const dialogRef = useRef<HTMLDivElement>(null)
   const setProduct = useBuilderStore((state) => state.setProduct)
   const selected = useBuilderStore((state) => state.selections[category])
+
+  /**
+   * Monotonic request sequence (#17).
+   *
+   * Every selection and every close bumps it. A response whose id no longer
+   * matches is a stale answer and must not touch the slot: an `AbortController`
+   * alone cannot guarantee that a promise already resolved will not run its
+   * continuation.
+   */
+  const requestSequenceRef = useRef(0)
+  /** Whether this modal is still open; flipped synchronously on every close path. */
+  const openRef = useRef(true)
+
+  /**
+   * The one close path: every exit route goes through it (#17).
+   *
+   * It is declared before the effects that use it — the Escape handler below reads
+   * it while the enclosing render is still initialising — and memoised on the only
+   * dependency it has, so the Escape effect re-subscribes exactly when the parent
+   * hands over a new `onClose`.
+   */
+  const requestClose = useCallback(() => {
+    openRef.current = false
+    requestSequenceRef.current += 1
+    onClose()
+  }, [onClose])
 
   useEffect(() => {
     const focusedBeforeOpen = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -43,7 +69,7 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
       document.removeEventListener('keydown', onKeyDown)
       focusedBeforeOpen?.focus()
     }
-  }, [onClose])
+  }, [requestClose])
 
   const query = search.trim().toLocaleLowerCase('ru-RU')
   const results = useListProductsApiV1ProductsGet({ category, q: query || undefined, page_size: 49, page })
@@ -52,24 +78,6 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
 
   const [error, setError] = useState(false)
   const [selectingProductId, setSelectingProductId] = useState<number | null>(null)
-  /**
-   * Monotonic request sequence (#17).
-   *
-   * Every selection and every close bumps it. A response whose id no longer
-   * matches is a stale answer and must not touch the slot: an `AbortController`
-   * alone cannot guarantee that a promise already resolved will not run its
-   * continuation.
-   */
-  const requestSequenceRef = useRef(0)
-  /** Whether this modal is still open; flipped synchronously on every close path. */
-  const openRef = useRef(true)
-
-  /** The one close path: every exit route goes through it (#17). */
-  const requestClose = () => {
-    openRef.current = false
-    requestSequenceRef.current += 1
-    onClose()
-  }
 
   useEffect(() => {
     // The setup must restore the open flag: React development StrictMode replays

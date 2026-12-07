@@ -410,11 +410,16 @@ export function AdminProductFormPage() {
    */
   useEffect(() => {
     mountedRef.current = true
+    // The cleanup must revoke exactly the previews this effect cycle owns. Reading
+    // `previewUrlsRef.current` inside the cleanup would use whatever the ref holds
+    // by then; the live Set is captured here instead, and the cleanup clears the
+    // same object the component keeps writing to.
+    const previewUrls = previewUrlsRef.current
 
     return () => {
       mountedRef.current = false
-      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url))
-      previewUrlsRef.current.clear()
+      previewUrls.forEach((url) => URL.revokeObjectURL(url))
+      previewUrls.clear()
     }
   }, [])
 

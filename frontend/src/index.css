@@ -80,10 +80,17 @@
   }
 
   body {
-    background-color: var(--color-surface-2);
+    /*
+     * Deliberately transparent: the site-wide ambient background is a fixed layer
+     * at `z-index: -1`, and an opaque `body` background would paint over it. The
+     * visible base colour comes from `html` (`#f8fafc` / `#08090c`, the same
+     * values as `--color-surface-2`), and every surface that must be opaque keeps
+     * its own `bg-surface*` token.
+     */
+    background-color: transparent;
     color: var(--color-text-primary);
     line-height: 1.5;
-    transition: background-color 0.2s ease, color 0.2s ease;
+    transition: color 0.2s ease;
   }
 
   /* Shared interaction baseline: also covers new buttons and links. */
