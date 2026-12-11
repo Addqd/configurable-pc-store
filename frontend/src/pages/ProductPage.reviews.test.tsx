@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { render, createTestQueryClient } from '../test-utils'
+import { selectOption } from '../test-select'
 import { mockCatalogFetch } from '../test-api'
 import { useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
@@ -251,7 +252,7 @@ describe('server-paginated product reviews', () => {
     fireEvent.click(showMoreButton()!)
     await waitFor(() => expect(revealedNames()).toHaveLength(12))
 
-    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'oldest' } })
+    selectOption(screen.getByLabelText('Сортировка отзывов'), 'oldest')
 
     await waitFor(() => expect(revealedNames()).toHaveLength(5))
     // The oldest-first page is a different cache entry, not a re-sort of the old one.
@@ -270,10 +271,10 @@ describe('server-paginated product reviews', () => {
     fireEvent.click(showMoreButton()!)
     await waitFor(() => expect(revealedNames()).toHaveLength(15))
 
-    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'oldest' } })
+    selectOption(screen.getByLabelText('Сортировка отзывов'), 'oldest')
     await waitFor(() => expect(revealedNames()[0]).toBe('Клиент 27'))
 
-    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'newest' } })
+    selectOption(screen.getByLabelText('Сортировка отзывов'), 'newest')
 
     // The 15 revealed before must not come back: a mode always starts at one page.
     await waitFor(() => expect(revealedNames()).toHaveLength(5))
@@ -310,9 +311,9 @@ describe('server-paginated product reviews', () => {
     await waitFor(() => expect(revealedNames()).toHaveLength(15))
 
     const select = screen.getByLabelText('Сортировка отзывов')
-    fireEvent.change(select, { target: { value: 'oldest' } })
-    fireEvent.change(select, { target: { value: 'rating' } })
-    fireEvent.change(select, { target: { value: 'newest' } })
+    selectOption(select, 'oldest')
+    selectOption(select, 'rating')
+    selectOption(select, 'newest')
 
     await waitFor(() => expect(revealedNames()).toHaveLength(5))
     expect(revealedNames()).toEqual(['Клиент 1', 'Клиент 2', 'Клиент 3', 'Клиент 4', 'Клиент 5'])
@@ -331,7 +332,7 @@ describe('server-paginated product reviews', () => {
     fireEvent.click(showMoreButton()!)
     await waitFor(() => expect((showMoreButton() as HTMLButtonElement).disabled).toBe(true))
 
-    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'oldest' } })
+    selectOption(screen.getByLabelText('Сортировка отзывов'), 'oldest')
     await waitFor(() => expect(revealedNames()[0]).toBe('Клиент 27'))
 
     // The abandoned newest request keeps its own pending state; it must not
@@ -351,7 +352,7 @@ describe('server-paginated product reviews', () => {
     fireEvent.click(showMoreButton()!)
     await waitFor(() => expect((showMoreButton() as HTMLButtonElement).disabled).toBe(true))
 
-    fireEvent.change(screen.getByLabelText('Сортировка отзывов'), { target: { value: 'oldest' } })
+    selectOption(screen.getByLabelText('Сортировка отзывов'), 'oldest')
     await waitFor(() => expect((showMoreButton() as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(showMoreButton()!)
     await waitFor(() => expect((showMoreButton() as HTMLButtonElement).disabled).toBe(true))

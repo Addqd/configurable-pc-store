@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { render } from '../../test-utils'
+import { openOptionValues, selectOption, selectedOptionValue } from '../../test-select'
 import { AdminProductsPage } from './AdminProductsPage'
 import {
   callsTo, jsonResponse, noContent, productOptionsFixture, productSummaryFixture,
@@ -80,8 +81,7 @@ describe('admin products page', () => {
   it('shows every sort value the URL accepts in the sort select', async () => {
     setup()
     await screen.findByText(productSummaryFixture.name)
-    const select = screen.getByLabelText('Сортировка') as HTMLSelectElement
-    const values = Array.from(select.options).map((option) => option.value)
+    const values = openOptionValues(screen.getByLabelText('Сортировка'))
     expect(values).toEqual([
       'created_desc', 'created_asc', 'updated_desc', 'updated_asc',
       'name_asc', 'name_desc', 'price_asc', 'price_desc',
@@ -92,8 +92,8 @@ describe('admin products page', () => {
   it('keeps the value of an accepted but previously hidden sort', async () => {
     const fetchMock = setup()
     await screen.findByText(productSummaryFixture.name)
-    fireEvent.change(screen.getByLabelText('Сортировка'), { target: { value: 'updated_asc' } })
-    expect((screen.getByLabelText('Сортировка') as HTMLSelectElement).value).toBe('updated_asc')
+    selectOption(screen.getByLabelText('Сортировка'), 'updated_asc')
+    expect(selectedOptionValue(screen.getByLabelText('Сортировка'))).toBe('updated_asc')
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('sort=updated_asc'))).toBe(true)
     })
@@ -108,12 +108,12 @@ describe('admin products page', () => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('q=RTX'))).toBe(true)
     })
 
-    fireEvent.change(screen.getByLabelText('Категория'), { target: { value: 'gpu' } })
+    selectOption(screen.getByLabelText('Категория'), 'gpu')
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('category=gpu'))).toBe(true)
     })
 
-    fireEvent.change(screen.getByLabelText('Статус'), { target: { value: 'active' } })
+    selectOption(screen.getByLabelText('Статус'), 'active')
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('status=active'))).toBe(true)
     })

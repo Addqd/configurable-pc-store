@@ -24,6 +24,7 @@ import {
   readSearchQuery, readText, withParams, type AdminProductSort,
 } from '../../admin/params'
 import { useSyncedDraft } from '../../utils/useSyncedDraft'
+import { Select } from '../../components/ui/select'
 import { invalidateAfterProductChange } from '../../admin/queryInvalidation'
 import { notifications } from '../../lib/notifications'
 import { currentSessionIdentity } from '../../stores/accountStore'
@@ -156,52 +157,53 @@ export function AdminProductsPage() {
           <div className="grid gap-3 md:grid-cols-3">
             <label className="relative">
               <span className="sr-only">{t('admin.products.category_filter')}</span>
-              <select
+              <Select
                 value={category}
-                onChange={(event) => setSearchParams((current) => withParams(current, { category: event.target.value, page: 1 }))}
+                onChange={(next) => setSearchParams((current) => withParams(current, { category: next, page: 1 }))}
+                options={[
+                  { value: '', label: t('admin.products.all_categories') },
+                  ...(options.data?.categories ?? []).map(({ category: item }) => ({ value: item.slug, label: item.name })),
+                ]}
                 className={adminSelect}
-              >
-                <option value="">{t('admin.products.all_categories')}</option>
-                {(options.data?.categories ?? []).map(({ category: item }) => (
-                  <option key={item.id} value={item.slug}>{item.name}</option>
-                ))}
-              </select>
-              <Chevron />
+                aria-label={t('admin.products.category_filter')}
+              />
             </label>
             <label className="relative">
               <span className="sr-only">{t('admin.products.status_filter')}</span>
-              <select
+              <Select
                 value={status}
-                onChange={(event) => setSearchParams((current) => withParams(current, { status: event.target.value === 'all' ? '' : event.target.value, page: 1 }))}
+                onChange={(next) => setSearchParams((current) => withParams(current, { status: next === 'all' ? '' : next, page: 1 }))}
+                options={[
+                  { value: 'all', label: t('admin.products.all_statuses') },
+                  { value: 'active', label: t('admin.status.active') },
+                  { value: 'inactive', label: t('admin.status.inactive') },
+                ]}
                 className={adminSelect}
-              >
-                <option value="all">{t('admin.products.all_statuses')}</option>
-                <option value="active">{t('admin.status.active')}</option>
-                <option value="inactive">{t('admin.status.inactive')}</option>
-              </select>
-              <Chevron />
+                aria-label={t('admin.products.status_filter')}
+              />
             </label>
             <label className="relative">
               <span className="sr-only">{t('admin.products.sort_filter')}</span>
-              <select
+              <Select
                 value={sort}
-                onChange={(event) => setSearchParams((current) => withParams(current, { sort: event.target.value, page: 1 }))}
+                onChange={(next) => setSearchParams((current) => withParams(current, { sort: next, page: 1 }))}
+                options={[
+                  { value: 'created_desc', label: t('admin.products.sort_created_desc') },
+                  { value: 'created_asc', label: t('admin.products.sort_created_asc') },
+                  { value: 'updated_desc', label: t('admin.products.sort_updated_desc') },
+                  { value: 'updated_asc', label: t('admin.products.sort_updated_asc') },
+                  { value: 'name_asc', label: t('admin.products.sort_name_asc') },
+                  { value: 'name_desc', label: t('admin.products.sort_name_desc') },
+                  { value: 'price_asc', label: t('admin.products.sort_price_asc') },
+                  { value: 'price_desc', label: t('admin.products.sort_price_desc') },
+                  { value: 'stock_asc', label: t('admin.products.sort_stock_asc') },
+                  { value: 'stock_desc', label: t('admin.products.sort_stock_desc') },
+                  { value: 'id_asc', label: t('admin.products.sort_id_asc') },
+                  { value: 'id_desc', label: t('admin.products.sort_id_desc') },
+                ]}
                 className={adminSelect}
-              >
-                <option value="created_desc">{t('admin.products.sort_created_desc')}</option>
-                <option value="created_asc">{t('admin.products.sort_created_asc')}</option>
-                <option value="updated_desc">{t('admin.products.sort_updated_desc')}</option>
-                <option value="updated_asc">{t('admin.products.sort_updated_asc')}</option>
-                <option value="name_asc">{t('admin.products.sort_name_asc')}</option>
-                <option value="name_desc">{t('admin.products.sort_name_desc')}</option>
-                <option value="price_asc">{t('admin.products.sort_price_asc')}</option>
-                <option value="price_desc">{t('admin.products.sort_price_desc')}</option>
-                <option value="stock_asc">{t('admin.products.sort_stock_asc')}</option>
-                <option value="stock_desc">{t('admin.products.sort_stock_desc')}</option>
-                <option value="id_asc">{t('admin.products.sort_id_asc')}</option>
-                <option value="id_desc">{t('admin.products.sort_id_desc')}</option>
-              </select>
-              <Chevron />
+                aria-label={t('admin.products.sort_filter')}
+              />
             </label>
           </div>
         </div>
@@ -309,16 +311,5 @@ export function AdminProductsPage() {
         onConfirm={() => { if (target && !deactivate.isPending) deactivate.mutate({ productId: target.id }) }}
       />
     </AdminLayout>
-  )
-}
-
-function Chevron() {
-  return (
-    <svg
-      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
-      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
   )
 }

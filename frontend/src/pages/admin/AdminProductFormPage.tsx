@@ -32,6 +32,7 @@ import { ProductReviewsPanel } from '../../components/admin/ProductReviewsPanel'
 import {
   FloatingControl, SelectField, TextField, TextareaField, floatingInputClass,
 } from '../../components/admin/AdminFields'
+import { Select } from '../../components/ui/select'
 import {
   adminCard, adminPrimaryButton, adminSecondaryButton,
 } from '../../components/admin/adminStyles'
@@ -1237,16 +1238,17 @@ export function AdminProductFormPage() {
                         {fieldErrors.stock && <p className="mt-1 text-xs text-danger" role="alert">{fieldErrors.stock}</p>}
                       </div>
                       <FloatingControl id="product-status" label={t('admin.form.status')} disabled={locked}>
-                        <select
+                        <Select
                           id="product-status"
                           value={form.isActive ? 'active' : 'inactive'}
                           disabled={locked}
-                          onChange={(event) => changeField('isActive', event.target.value === 'active')}
+                          onChange={(next) => changeField('isActive', next === 'active')}
+                          options={[
+                            { value: 'active', label: t('admin.status.active') },
+                            { value: 'inactive', label: t('admin.status.inactive') },
+                          ]}
                           className={floatingInputClass}
-                        >
-                          <option value="active">{t('admin.status.active')}</option>
-                          <option value="inactive">{t('admin.status.inactive')}</option>
-                        </select>
+                        />
                       </FloatingControl>
                     </>
                   ) : (
@@ -1266,7 +1268,7 @@ export function AdminProductFormPage() {
                       <SelectField
                         id="product-status" label={t('admin.form.status')}
                         value={form.isActive ? 'active' : 'inactive'} disabled={locked}
-                        onChange={(event) => changeField('isActive', event.target.value === 'active')}
+                        onChange={(value) => changeField('isActive', value === 'active')}
                         options={[
                           { value: 'active', label: t('admin.status.active') },
                           { value: 'inactive', label: t('admin.status.inactive') },
@@ -1334,28 +1336,28 @@ export function AdminProductFormPage() {
                   value={form.categoryId} disabled={locked}
                   placeholder={t('admin.form.category_placeholder')}
                   options={categoryOptions} error={fieldErrors.categoryId}
-                  onChange={(event) => changeCategory(event.target.value)}
+                  onChange={(value) => changeCategory(value)}
                 />
                 <SelectField
                   id="product-type" label={t('admin.form.product_type')} required
                   value={form.productTypeId} disabled={locked || !form.categoryId}
                   placeholder={form.categoryId ? t('admin.form.product_type_select') : t('admin.form.product_type_placeholder')}
                   options={typeOptions} error={fieldErrors.productTypeId}
-                  onChange={(event) => changeProductType(event.target.value)}
+                  onChange={(value) => changeProductType(value)}
                 />
                 <SelectField
                   id="product-manufacturer" label={t('admin.form.manufacturer')} required
                   value={form.manufacturerId} disabled={locked}
                   placeholder={t('admin.form.manufacturer_placeholder')}
                   options={manufacturerOptions} error={fieldErrors.manufacturerId}
-                  onChange={(event) => changeField('manufacturerId', event.target.value)}
+                  onChange={(value) => changeField('manufacturerId', value)}
                 />
                 <SelectField
                   id="product-color" label={t('admin.form.color')}
                   value={form.color} disabled={locked}
                   placeholder={t('admin.form.color_placeholder')}
                   options={colorOptions.map((color) => ({ value: color, label: color }))}
-                  onChange={(event) => changeField('color', event.target.value)}
+                  onChange={(value) => changeField('color', value)}
                 />
               </div>
             </section>

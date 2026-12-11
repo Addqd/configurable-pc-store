@@ -5,6 +5,7 @@ import { catalogDisplay } from '../../i18n/catalogDisplay'
 import { DEFAULT_FILTERS, SORT_OPTIONS, type FilterState } from '../../data/catalogModel'
 import type { FilterOptionsOut } from '../../api/generated/model'
 import { Skeleton } from '../ui/skeleton'
+import { customScrollbarClass } from '../ui/custom-scroll-area'
 
 interface Props {
   open: boolean
@@ -127,7 +128,7 @@ export function FavoritesFilterDrawer({ open, filters, onFiltersChange, onApply,
         <div className="flex items-center gap-2 text-text-primary"><FiFilter className="h-5 w-5" /><h2 className="text-lg font-semibold">{t('catalog.filter.title')}</h2></div>
         <button type="button" data-favorites-filter-close onClick={onClose} aria-label={t('catalog.filter.close')} className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-text-primary hover:bg-surface-3"><FiX className="h-5 w-5" /></button>
       </div>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+      <div className={`min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 ${customScrollbarClass}`}>
         {section('sort', SORT_OPTIONS.map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2.5 text-sm text-text-primary hover:text-primary"><input type="radio" name="favorites-sort" checked={filters.sort === option.value} onChange={() => onFiltersChange({ ...filters, sort: option.value })} className="h-4 w-4 accent-primary" />{t('catalog.sort.' + option.value)}</label>))}
         {filters.saleOnly && <div className="rounded-lg border border-border bg-surface-3 p-3 text-sm text-text-primary">
           <label className="flex cursor-pointer items-center gap-2.5">

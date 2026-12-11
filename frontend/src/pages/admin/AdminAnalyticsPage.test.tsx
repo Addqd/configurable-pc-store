@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { act } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { render } from '../../test-utils'
+import { selectOption } from '../../test-select'
 import i18n from '../../i18n'
 import { AdminAnalyticsPage } from './AdminAnalyticsPage'
 import {
@@ -121,7 +122,7 @@ describe('admin analytics', () => {
     // Localized decimal separator of the average rating.
     expect(screen.getByText('4.7')).toBeTruthy()
 
-    fireEvent.change(screen.getByLabelText('Sales dynamics'), { target: { value: 'amount' } })
+    selectOption(screen.getByLabelText('Sales dynamics'), 'amount')
     await waitFor(() => expect(chartTexts().some((text) => text.includes('₽'))).toBe(true))
     const texts = chartTexts().join(' ')
     expect(texts).not.toContain('тыс.')
@@ -238,7 +239,7 @@ describe('admin analytics', () => {
     expect(screen.queryByText('Данные сгруппированы по месяцам.')).toBeNull()
 
     // The metric switch keeps working on a yearly axis.
-    fireEvent.change(screen.getByLabelText('Динамика продаж'), { target: { value: 'amount' } })
+    selectOption(screen.getByLabelText('Динамика продаж'), 'amount')
     await waitFor(() => expect(chartTexts().some((text) => text.includes('₽'))).toBe(true))
 
     await act(async () => { await i18n.changeLanguage('en') })
