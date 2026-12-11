@@ -112,18 +112,19 @@ describe('ambient glow geometry', () => {
       }
     }
 
-    // The vertical radius is 18 % of the field height instead of 50 %, so the core is
-    // wider than it is tall; the horizontal radius stays at the full field width.
+    // The vertical radius is 50 % of the field height, so the core diffuses into a
+    // broad oval instead of a thin horizontal strip; the horizontal radius stays at
+    // the full field width.
     expect(geometry('ice')).toEqual({
-      ellipse: 'ellipse 100% 18%',
+      ellipse: 'ellipse 100% 50%',
       stops: ['0', '24', '43', '55', '78', '100'],
     })
     // Ice Blue and Violet must never drift apart.
     expect(geometry('violet')).toEqual(geometry('ice'))
     // The high- and mid-intensity boundaries moved outward inside the same reach;
     // the outer stops that define the maximum reach are untouched.
-    expect([...ambientCss.matchAll(/ellipse 100% 18% at var\(--pc-ambient-focus\)/g)]).toHaveLength(2)
-    expect(ambientCss).not.toContain('ellipse 100% 50%')
+    expect([...ambientCss.matchAll(/ellipse 100% 50% at var\(--pc-ambient-focus\)/g)]).toHaveLength(2)
+    expect(ambientCss).not.toContain('ellipse 100% 18%')
   })
 
   it('keeps the light theme and the suspended state on the same hiding rule', () => {

@@ -112,8 +112,8 @@
    Layer 4 — the two endpoint colours of a glow, crossfaded by GSAP
    One radial field each, identical in shape and position. The ellipse is
    anchored on the outer edge with its horizontal radius equal to the full field
-   width and its vertical radius 18 % of the field height, so the light core is a
-   broad horizontal oval rather than a tall vertical wash:
+   width and its vertical radius 50 % of the field height, so the light core
+   diffuses vertically as a broad oval rather than a thin horizontal strip:
      - the alpha ladder below runs from the edge (0 %) to the far end (100 %),
        with the strongest light in roughly the first quarter of the field;
      - the field is fully transparent exactly at its boundary and at its top and
@@ -129,7 +129,7 @@
 /* Ice Blue — #67C9FF */
 .pc-ambient__tint--ice {
   background-image: radial-gradient(
-    ellipse 100% 18% at var(--pc-ambient-focus),
+    ellipse 100% 50% at var(--pc-ambient-focus),
     rgba(103, 201, 255, var(--pc-ambient-peak-alpha)) 0%,
     rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 24%,
     rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 43%,
@@ -142,7 +142,7 @@
 /* Neon Violet — #8954FF */
 .pc-ambient__tint--violet {
   background-image: radial-gradient(
-    ellipse 100% 18% at var(--pc-ambient-focus),
+    ellipse 100% 50% at var(--pc-ambient-focus),
     rgba(137, 84, 255, var(--pc-ambient-peak-alpha)) 0%,
     rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 24%,
     rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 43%,
