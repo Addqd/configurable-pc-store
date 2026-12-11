@@ -80,10 +80,10 @@
    2560 x 1440 baseline, so the strongest breath reaches ~535 px inward and the
    storefront content (which starts at x ≈ 620 px) stays well clear of it.
 
-   It is also tall: 84 % of the viewport height, centred, so the light is a broad
-   vertical wash that fades out towards the top and bottom instead of one narrow
-   oval. `transform-origin` sits on the outer edge, so growing `scaleX` pushes the
-   light *inward* rather than spreading it in both directions.
+   It is also tall: 84 % of the viewport height, centred, so the field fades out
+   towards the top and bottom instead of ending on a hard edge. `transform-origin`
+   sits on the outer edge, so growing `scaleX` pushes the light *inward* rather than
+   spreading it in both directions.
    -------------------------------------------------------------------------- */
 .pc-ambient__glow {
   position: absolute;
@@ -112,9 +112,10 @@
    Layer 4 — the two endpoint colours of a glow, crossfaded by GSAP
    One radial field each, identical in shape and position. The ellipse is
    anchored on the outer edge with its horizontal radius equal to the full field
-   width and its vertical radius half the field height, so:
+   width and its vertical radius 18 % of the field height, so the light core is a
+   broad horizontal oval rather than a tall vertical wash:
      - the alpha ladder below runs from the edge (0 %) to the far end (100 %),
-       with the strongest light in roughly the first third of the field;
+       with the strongest light in roughly the first quarter of the field;
      - the field is fully transparent exactly at its boundary and at its top and
        bottom, which leaves no visible edge, strip, beam or oval outline.
    -------------------------------------------------------------------------- */
@@ -128,10 +129,10 @@
 /* Ice Blue — #67C9FF */
 .pc-ambient__tint--ice {
   background-image: radial-gradient(
-    ellipse 100% 50% at var(--pc-ambient-focus),
+    ellipse 100% 18% at var(--pc-ambient-focus),
     rgba(103, 201, 255, var(--pc-ambient-peak-alpha)) 0%,
-    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 14%,
-    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 32%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 24%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 43%,
     rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.24)) 55%,
     rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.07)) 78%,
     rgba(103, 201, 255, 0) 100%
@@ -141,10 +142,10 @@
 /* Neon Violet — #8954FF */
 .pc-ambient__tint--violet {
   background-image: radial-gradient(
-    ellipse 100% 50% at var(--pc-ambient-focus),
+    ellipse 100% 18% at var(--pc-ambient-focus),
     rgba(137, 84, 255, var(--pc-ambient-peak-alpha)) 0%,
-    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 14%,
-    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 32%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 24%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 43%,
     rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.24)) 55%,
     rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.07)) 78%,
     rgba(137, 84, 255, 0) 100%

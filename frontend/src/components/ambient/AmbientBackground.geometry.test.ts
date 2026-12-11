@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url'
  * Geometry of the two glow fields, asserted on the stylesheet this component ships.
  *
  * jsdom has no layout engine, so the rendered appearance is verified in a real
- * browser; what can be pinned here is the declaration that decides how far the light
- * reaches inward. The approved change was exactly that: double the horizontal reach
- * of the two existing edge glows, and nothing else.
+ * browser; what can be pinned here is the declaration that decides the shape of the
+ * light. Two approved changes are covered: the horizontal reach of the two existing
+ * edge glows was doubled, and the luminous core was then widened into a horizontally
+ * elongated oval inside that same reach. Nothing about the animation is asserted
+ * here — the GSAP contract lives in `AmbientBackground.test.tsx`.
  *
  * These assertions are deliberately kept out of `AmbientBackground.test.tsx` so they
  * stay pure text checks — no React render, no DOM.
@@ -40,7 +42,7 @@ function declaredValue(body: string, property: string): string {
   const match = [...body.matchAll(/(?:^|[;\s])([\w-]+):\s*([^;]+);/g)]
   .find((item) => item[1] === property)
   if (!match) throw new Error(`missing declaration ${property}`)
-  return match[1].trim()
+  return match[2].trim()
 }
 
 /** The width formula that was approved before the reach was doubled. */
@@ -80,8 +82,11 @@ describe('ambient glow geometry', () => {
   })
 
   it('keeps the peak alpha and the falloff ladder exactly as approved', () => {
-    // Widening the field must extend the existing falloff, not add light.
-    expect(declaredValue(ruleBody(ambientCss, '.pc-ambient {'), '--pc-ambient-peak-alpha')).toBe('0.15')
+    // A wider core must not add brightness: same peak, same alpha multipliers.
+    // Asserted straight on the rule text because `.pc-ambient` documents itself with
+    // comments between declarations, which `declaredValue()` deliberately does not
+    // parse.
+    expect(ruleBody(ambientCss, '.pc-ambient {')).toMatch(/^\s*--pc-ambient-peak-alpha:\s*0\.15;/m)
 
     const ladder = [
       'calc(var(--pc-ambient-peak-alpha) * 0.78)',
@@ -89,14 +94,36 @@ describe('ambient glow geometry', () => {
       'calc(var(--pc-ambient-peak-alpha) * 0.24)',
       'calc(var(--pc-ambient-peak-alpha) * 0.07)',
     ]
-    const stops = [') 0%,', ') 14%,', ') 32%,', ') 55%,', ') 78%,', ') 100%']
     for (const hue of ['ice', 'violet']) {
       const rule = ruleBody(ambientCss, `.pc-ambient__tint--${hue}`)
       for (const step of ladder) expect(rule.split(step)).toHaveLength(2)
-      for (const stop of stops) expect(rule).toContain(stop)
-      // Fully transparent at the boundary, so the wider field has no visible edge.
+      // Fully transparent at the boundary, so the field has no visible edge.
       expect(rule).toContain('0) 100%')
     }
+  })
+
+  it('shapes the light core as a horizontally elongated oval in both colours', () => {
+    /** The shape and the stop ladder of one endpoint colour. */
+    const geometry = (hue: string) => {
+      const rule = ruleBody(ambientCss, `.pc-ambient__tint--${hue}`)
+      return {
+        ellipse: rule.match(/ellipse [\d.]+% [\d.]+%/)![0],
+        stops: [...rule.matchAll(/\)\s+([\d.]+)%/g)].map((item) => item[1]),
+      }
+    }
+
+    // The vertical radius is 18 % of the field height instead of 50 %, so the core is
+    // wider than it is tall; the horizontal radius stays at the full field width.
+    expect(geometry('ice')).toEqual({
+      ellipse: 'ellipse 100% 18%',
+      stops: ['0', '24', '43', '55', '78', '100'],
+    })
+    // Ice Blue and Violet must never drift apart.
+    expect(geometry('violet')).toEqual(geometry('ice'))
+    // The high- and mid-intensity boundaries moved outward inside the same reach;
+    // the outer stops that define the maximum reach are untouched.
+    expect([...ambientCss.matchAll(/ellipse 100% 18% at var\(--pc-ambient-focus\)/g)]).toHaveLength(2)
+    expect(ambientCss).not.toContain('ellipse 100% 50%')
   })
 
   it('keeps the light theme and the suspended state on the same hiding rule', () => {
