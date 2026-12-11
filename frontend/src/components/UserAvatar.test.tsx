@@ -110,3 +110,83 @@ describe('UserAvatar', () => {
     expect(profile.className).toContain('text-primary')
   })
 })
+
+describe('UserAvatar — guest silhouette', () => {
+  const silhouette = (container: HTMLElement) => container.querySelector('svg')
+
+  it('draws a filled head and torso for a guest instead of an empty circle', () => {
+    const { container } = render(<UserAvatar name="" guest />)
+    const svg = silhouette(container)
+
+    expect(svg).toBeTruthy()
+    // The head is a filled circle, the shoulders are the approved filled path.
+    const head = svg!.querySelector('circle')
+    expect(head?.getAttribute('cx')).toBe('50')
+    expect(head?.getAttribute('cy')).toBe('40')
+    expect(head?.getAttribute('r')).toBe('18')
+    expect(head?.getAttribute('fill')).toBe('currentColor')
+    expect(svg!.querySelector('path')?.getAttribute('d')).toBe(
+      'M 0 87 C 10 75, 19 70, 28 70 C 42 78, 58 78, 72 70 C 81 70, 90 75, 100 87 L 100 110 L 0 110 Z',
+    )
+    expect(svg!.querySelector('path')?.getAttribute('fill')).toBe('currentColor')
+    // Never the outlined react-icons person, and never initials for a guest.
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe('')
+  })
+
+  it('renders a decorative, non-focusable icon that fills the whole avatar box', () => {
+    const { container } = render(<UserAvatar name="" guest size="sm" />)
+    const svg = silhouette(container)!
+    const box = container.firstElementChild as HTMLElement
+
+    expect(svg.getAttribute('viewBox')).toBe('0 0 100 100')
+    expect(svg.getAttribute('width')).toBe('100%')
+    expect(svg.getAttribute('height')).toBe('100%')
+    // Decorative: the profile button carries the accessible name.
+    expect(svg.getAttribute('aria-hidden')).toBe('true')
+    expect(svg.getAttribute('focusable')).toBe('false')
+    // It fills the circle; the avatar clips it, so no miniature centred icon.
+    expect(svg.getAttribute('class')).toContain('h-full')
+    expect(svg.getAttribute('class')).toContain('w-full')
+    expect(box.className).toContain('overflow-hidden')
+    expect(box.className).toContain('rounded-full')
+  })
+
+  it('keeps the theme tokens as the only colour source', () => {
+    const { container } = render(<UserAvatar name="" guest size="sm" />)
+    const box = container.firstElementChild as HTMLElement
+
+    expect(box.className).toContain('bg-primary-light')
+    expect(box.className).toContain('text-primary')
+    // `currentColor` is what makes the icon follow the token in both themes.
+    expect(container.querySelectorAll('[fill="currentColor"]')).toHaveLength(2)
+  })
+
+  it('prefers the guest silhouette over a photo and over initials', () => {
+    const { container } = render(<UserAvatar name="Олег Николаев" src="/photo.png" alt="Олег Николаев" guest />)
+
+    expect(silhouette(container)).toBeTruthy()
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.textContent).toBe('')
+  })
+
+  it('does not guess a guest from an empty name', () => {
+    const { container } = render(<UserAvatar name="" />)
+
+    // An account with an incomplete profile stays on the initials path.
+    expect(silhouette(container)).toBeNull()
+    expect(container.textContent).toBe('')
+  })
+
+  it('keeps initials and photos intact when the guest flag is absent', () => {
+    const { container, rerender } = render(<UserAvatar name="Олег Николаев" />)
+    expect(screen.getByText('ОН')).toBeTruthy()
+    expect(silhouette(container)).toBeNull()
+
+    rerender(<UserAvatar name="Олег Николаев" src="data:image/png;base64,avatar" alt="Олег Николаев" />)
+    expect((screen.getByAltText('Олег Николаев') as HTMLImageElement).getAttribute('src')).toBe(
+      'data:image/png;base64,avatar',
+    )
+    expect(silhouette(container)).toBeNull()
+  })
+})

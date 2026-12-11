@@ -29,10 +29,11 @@ interface StorefrontLayoutProps {
  * forces one universal top padding. Content components are ordinary containers —
  * they must not render their own `main`, because this component owns the only one.
  *
- * The shell root deliberately has no background of its own: the site-wide
- * fixed ambient background sits behind the document (`components/ambient`), and
- * an opaque page surface here would hide it. Surfaces that are meant to be
- * opaque keep their own tokens (`bg-surface`, cards, Header, Footer).
+ * The shell root carries the `pc-storefront` marker: the shared stylesheet gives
+ * it the original opaque light-theme surface and leaves it transparent in the dark
+ * theme, where the site-wide fixed ambient background (`components/ambient`) sits
+ * behind the document and an opaque page surface would hide it. Surfaces that are
+ * meant to be opaque keep their own tokens (`bg-surface`, cards, Header, Footer).
  */
 export function StorefrontLayout({
   children,
@@ -41,7 +42,7 @@ export function StorefrontLayout({
   overlays,
 }: StorefrontLayoutProps) {
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="pc-storefront flex min-h-dvh flex-col">
       <Header />
 
       <main className={`flex-1 ${mainClassName}`}>{children}</main>

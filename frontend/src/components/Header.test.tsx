@@ -157,6 +157,123 @@ describe('Header', () => {
     fireEvent.click(logoImage())
     expect(screen.getByTestId('location').textContent).toBe('/')
   })
+
+  describe('profile avatar', () => {
+    const avatar = () => screen.getByLabelText('Профиль') as HTMLButtonElement
+    /** The 32px circle the avatar is rendered into. */
+    const circle = () => avatar().querySelector('span') as HTMLElement
+    const silhouette = () => circle().querySelector('svg')
+
+    const signIn = () => useAccountStore.setState({
+      activeAccountId: 'id1',
+      accounts: {
+        id1: { account: { id: 'id1', email: 'a@b.com', username: 'demo', displayName: 'Demo', avatar: '', createdAt: 1 },
+          password: { salt: 'salt', hash: 'hash' } },
+      },
+    })
+
+    it('shows the filled guest silhouette while nobody is signed in', () => {
+      renderHeader()
+
+      const svg = silhouette()
+      expect(svg).toBeTruthy()
+      expect(svg!.getAttribute('viewBox')).toBe('0 0 100 100')
+      expect(svg!.getAttribute('aria-hidden')).toBe('true')
+      expect(svg!.getAttribute('focusable')).toBe('false')
+      expect(svg!.querySelector('circle')?.getAttribute('r')).toBe('18')
+      expect(svg!.querySelector('path')?.getAttribute('fill')).toBe('currentColor')
+      // No initials, no photo and no additional label for the guest.
+      expect(circle().textContent).toBe('')
+      expect(circle().querySelector('img')).toBeNull()
+    })
+
+    it('keeps the guest avatar on the existing 32px circle and theme tokens', () => {
+      renderHeader()
+
+      const box = circle()
+      expect(box.className).toContain('h-8 w-8')
+      expect(box.className).toContain('rounded-full')
+      expect(box.className).toContain('overflow-hidden')
+      expect(box.className).toContain('bg-primary-light')
+      expect(box.className).toContain('text-primary')
+      // The profile control keeps its own dimensions, so popup anchoring is unchanged.
+      expect(avatar().className).toContain('w-10 h-10')
+    })
+
+    it('still opens the login modal when a guest activates the profile control', () => {
+      renderHeader()
+      fireEvent.click(avatar())
+
+      expect(useUIStore.getState().authModalOpen).toBe(true)
+      expect(useUIStore.getState().authModalMode).toBe('login')
+      expect(screen.queryByTestId('profile-dropdown')).toBeNull()
+      // The guest stays a guest: the click does not change the avatar.
+      expect(silhouette()).toBeTruthy()
+    })
+
+    it('shows the initials of a signed-in user without a photo, not the guest icon', () => {
+      signIn()
+      renderHeader()
+
+      expect(silhouette()).toBeNull()
+      expect(circle().textContent).toBe('D')
+    })
+
+    it('shows the uploaded photo of a signed-in user', () => {
+      useAccountStore.setState({
+        activeAccountId: 'id1',
+        accounts: {
+          id1: { account: { id: 'id1', email: 'a@b.com', username: 'demo', displayName: 'Demo', avatar: '/photo.png', createdAt: 1 },
+            password: { salt: 'salt', hash: 'hash' } },
+        },
+      })
+      renderHeader()
+
+      expect(silhouette()).toBeNull()
+      expect((circle().querySelector('img') as HTMLImageElement).getAttribute('src')).toBe('/photo.png')
+    })
+
+    it('falls back to initials when the uploaded photo fails to load', () => {
+      useAccountStore.setState({
+        activeAccountId: 'id1',
+        accounts: {
+          id1: { account: { id: 'id1', email: 'a@b.com', username: 'demo', displayName: 'Demo', avatar: '/broken.png', createdAt: 1 },
+            password: { salt: 'salt', hash: 'hash' } },
+        },
+      })
+      renderHeader()
+
+      fireEvent.error(circle().querySelector('img') as HTMLImageElement)
+
+      expect(circle().textContent).toBe('D')
+      expect(circle().querySelector('img')).toBeNull()
+      expect(silhouette()).toBeNull()
+    })
+
+    it('always opens the profile dropdown for an authenticated account', () => {
+      signIn()
+      renderHeader()
+      fireEvent.click(avatar())
+
+      expect(screen.getByTestId('profile-dropdown')).toBeTruthy()
+      expect(useUIStore.getState().authModalOpen).toBe(false)
+    })
+
+    it('renders the guest icon from theme tokens in both themes', () => {
+      const { rerender } = renderHeader()
+      expect(silhouette()).toBeTruthy()
+      expect(circle().className).toContain('text-primary')
+
+      act(() => { useThemeStore.getState().toggle() })
+      rerender(<MemoryRouter><Header /></MemoryRouter>)
+
+      // Same markup in dark mode: the tokens supply the colours, not the icon.
+      expect(silhouette()).toBeTruthy()
+      expect(circle().className).toContain('bg-primary-light')
+      expect(circle().className).toContain('text-primary')
+      expect(circle().textContent).toBe('')
+    })
+  })
 })
 
 function LocationProbe() {

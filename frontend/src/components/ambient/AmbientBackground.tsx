@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { gsap } from 'gsap'
 import ScrollTrigger from 'gsap/ScrollTrigger'
 import darkBackgroundImage from '../../assets/background/dark background.png'
-import lightBackgroundImage from '../../assets/background/white backgrond.jfif'
+import { useThemeStore } from '../../stores/themeStore'
 import './AmbientBackground.css'
 
 /**
@@ -26,33 +26,29 @@ function enableScrollTrigger(): boolean {
   }
 }
 
-/** One forward pass of the breathing envelope; `yoyo` makes the full cycle twice as long. */
-export const AMBIENT_BREATH_HALF_CYCLE = 15
-/** Ice Blue -> Neon Violet -> Ice Blue, independent of the breathing cycle. */
+/** Forward half of one breath: minimum -> maximum. `yoyo` mirrors it. */
+export const AMBIENT_BREATH_HALF_CYCLE = 4
+/** One complete breath: minimum -> maximum -> minimum. */
+export const AMBIENT_BREATH_CYCLE = AMBIENT_BREATH_HALF_CYCLE * 2
+/** Ice Blue hold -> crossfade -> Neon Violet hold -> crossfade back. */
 export const AMBIENT_COLOR_CYCLE = 90
-/** Secondary scroll displacement, deliberately smaller than one breathing step. */
-export const AMBIENT_SCROLL_DISTANCE = 14
+/** Each endpoint hue is held for this long before the shared crossfade starts. */
+export const AMBIENT_COLOR_HOLD = 30
+/** Duration of each of the two simultaneous Ice Blue <-> Neon Violet crossfades. */
+export const AMBIENT_COLOR_FADE = 15
+/** Secondary scroll displacement: a few pixels of depth, never a light movement. */
+export const AMBIENT_SCROLL_DISTANCE = 8
 /** Weakest breathing state: never fully absent, never a flash. */
-export const AMBIENT_BREATH_MIN_OPACITY = 0.62
-/** Vertical breathing travel in px, around the baseline centre of each region. */
-export const AMBIENT_BREATH_TRAVEL = 8
+export const AMBIENT_BREATH_MIN_OPACITY = 0.5
+/** Inward reach at the strongest breath, anchored on the outer viewport edge. */
+export const AMBIENT_BREATH_PEAK_SCALE = 1.1
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
-type AmbientRegion = 'ul' | 'ur' | 'll' | 'lr'
+type AmbientSide = 'left' | 'right'
 
-const REGIONS: readonly AmbientRegion[] = ['ul', 'ur', 'll', 'lr']
-
-/**
- * Phase of the breathing cycle per region (seconds).
- *
- * The four fields must never pulse in lockstep, otherwise the composition reads
- * as one mechanical lamp instead of drifting fog.
- */
-const PHASE_SECONDS: Record<AmbientRegion, number> = { ul: 0, ur: 4.5, ll: 9, lr: 13.5 }
-
-/** Peak vertical scale per region: slightly different, so no two fields are identical. */
-const PEAK_SCALE: Record<AmbientRegion, number> = { ul: 1.12, ur: 1.1, ll: 1.14, lr: 1.13 }
+/** The only two light fields: one per outer viewport edge. */
+const SIDES: readonly AmbientSide[] = ['left', 'right']
 
 /** jsdom has no `matchMedia`; every other environment answers the query. */
 function prefersReducedMotion(): boolean {
@@ -88,7 +84,7 @@ interface AmbientBackgroundProps {
 }
 
 /**
- * The single animated ambient background of the storefront.
+ * The single animated ambient background of the dark storefront.
  *
  * Mounted once in the shared root layout, so it survives ordinary navigation and
  * there is never more than one instance. Everything is created inside a
@@ -96,8 +92,17 @@ interface AmbientBackgroundProps {
  * removes every tween, timeline and ScrollTrigger it created — which is what
  * makes the React StrictMode `setup -> cleanup -> setup` sequence safe.
  *
+ * The composition is two short, fog-like glows anchored on the outer left and
+ * right viewport edges. Both are driven by the *same* tween objects, so they
+ * breathe in one phase and always carry the same colour: "one shared hue" is a
+ * structural property of the markup, not a value that has to be kept in sync.
+ *
+ * The light theme has no ambient background at all — that feature was cancelled.
+ * The host stays mounted for route continuity but is hidden, and both continuous
+ * timelines are paused, so nothing invisible keeps being animated.
+ *
  * Animated properties are limited to `opacity` and `transform`. The approved base
- * images are static and are never animated. Under `prefers-reduced-motion` no
+ * image is static and is never animated. Under `prefers-reduced-motion` no
  * timeline and no ScrollTrigger is created at all: the visitor gets the weakest
  * approved glow, standing still.
  */
@@ -112,20 +117,25 @@ export function AmbientBackground({ suspended = false }: AmbientBackgroundProps)
    */
   const timelinesRef = useRef<gsap.core.Timeline[]>([])
   const reducedMotion = usePrefersReducedMotion()
+  // The theme store is the single source of truth for the theme, so the hidden
+  // state (CSS, through `data-theme`) and the paused state (GSAP) can never
+  // disagree.
+  const isDark = useThemeStore((state) => state.isDark)
+  const active = isDark && !suspended
 
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
 
     const context = gsap.context(() => {
-      const regions = gsap.utils.toArray<HTMLElement>('.pc-ambient__region', host)
-      const iceLayers = gsap.utils.toArray<HTMLElement>('.pc-ambient__layer--ice', host)
-      const violetLayers = gsap.utils.toArray<HTMLElement>('.pc-ambient__layer--violet', host)
+      const glows = gsap.utils.toArray<HTMLElement>('.pc-ambient__glow', host)
+      const iceLayers = gsap.utils.toArray<HTMLElement>('.pc-ambient__tint--ice', host)
+      const violetLayers = gsap.utils.toArray<HTMLElement>('.pc-ambient__tint--violet', host)
       const scrollTriggersAvailable = enableScrollTrigger()
 
       if (reducedMotion) {
         // Static, weakest approved glow: no timeline to pause, nothing to scrub.
-        gsap.set(regions, { opacity: AMBIENT_BREATH_MIN_OPACITY, y: AMBIENT_BREATH_TRAVEL, scale: 1 })
+        gsap.set(glows, { opacity: AMBIENT_BREATH_MIN_OPACITY, scaleX: 1 })
         gsap.set(iceLayers, { opacity: 1 })
         gsap.set(violetLayers, { opacity: 0 })
         timelinesRef.current = []
@@ -133,53 +143,60 @@ export function AmbientBackground({ suspended = false }: AmbientBackgroundProps)
       }
 
       /**
-       * Colour cycle — independent of breathing.
+       * Colour cycle — one timeline for both sides, independent of breathing.
        *
-       * One timeline for all eight layers: 0-30 s ice only, 30-45 s crossfade to
-       * violet, 45-75 s violet only, 75-90 s crossfade back. It ends on exactly the
-       * state it starts with, so `repeat: -1` is seamless. The two endpoint hues
-       * are the only colours involved; intermediate shades are their mixtures.
+       * 0-30 s ice only, 30-45 s crossfade to violet, 45-75 s violet only,
+       * 75-90 s crossfade back. Both sides are the target of the *same* tweens, so
+       * they always pass through the same intermediate shade at the same moment.
+       * The cycle ends on exactly the state it starts with, which makes
+       * `repeat: -1` seamless.
        */
       const colorCycle = gsap.timeline({ repeat: -1 })
       colorCycle
         .set(iceLayers, { opacity: 1 }, 0)
         .set(violetLayers, { opacity: 0 }, 0)
-        .to(iceLayers, { opacity: 0, duration: 15, ease: 'sine.inOut' }, 30)
-        .to(violetLayers, { opacity: 1, duration: 15, ease: 'sine.inOut' }, 30)
-        .to(iceLayers, { opacity: 1, duration: 15, ease: 'sine.inOut' }, 75)
-        .to(violetLayers, { opacity: 0, duration: 15, ease: 'sine.inOut' }, 75)
+        .to(iceLayers, { opacity: 0, duration: AMBIENT_COLOR_FADE, ease: 'sine.inOut' }, AMBIENT_COLOR_HOLD)
+        .to(
+          violetLayers,
+          { opacity: 1, duration: AMBIENT_COLOR_FADE, ease: 'sine.inOut' },
+          AMBIENT_COLOR_HOLD,
+        )
+        .to(
+          iceLayers,
+          { opacity: 1, duration: AMBIENT_COLOR_FADE, ease: 'sine.inOut' },
+          AMBIENT_COLOR_HOLD + AMBIENT_COLOR_FADE + AMBIENT_COLOR_HOLD,
+        )
+        .to(
+          violetLayers,
+          { opacity: 0, duration: AMBIENT_COLOR_FADE, ease: 'sine.inOut' },
+          AMBIENT_COLOR_HOLD + AMBIENT_COLOR_FADE + AMBIENT_COLOR_HOLD,
+        )
 
       /**
-       * Breathing — one timeline per region, all four running simultaneously.
+       * Breathing — one timeline, both glows, one phase.
        *
-       * `duration: 15` with `yoyo: true` is a 30-second minimum -> maximum ->
-       * minimum cycle that continues immediately into the next one. `progress()`
-       * applies the per-region phase offset before the first frame, so the four
-       * fields are already out of step when the visitor arrives.
+       * `duration: 4` with `yoyo: true` is a 8-second minimum -> maximum ->
+       * minimum cycle that continues immediately. Only `opacity` and `scaleX`
+       * change: with `transform-origin` on the outer edge (CSS), the stronger
+       * state reaches inward instead of spreading in both directions, and nothing
+       * travels across the page.
        */
-      const breathing = regions.map((region) => {
-        const name = region.dataset.region as AmbientRegion
-        const phase = PHASE_SECONDS[name] ?? 0
-        const timeline = gsap.timeline({ repeat: -1, yoyo: true, paused: true })
-        timeline.fromTo(
-          region,
-          { opacity: AMBIENT_BREATH_MIN_OPACITY, y: AMBIENT_BREATH_TRAVEL, scale: 1 },
-          {
-            opacity: 1,
-            y: -AMBIENT_BREATH_TRAVEL,
-            scale: PEAK_SCALE[name] ?? 1.12,
-            duration: AMBIENT_BREATH_HALF_CYCLE,
-            ease: 'sine.inOut',
-          },
-        )
-        timeline.progress(phase / AMBIENT_BREATH_HALF_CYCLE).play()
-        return timeline
-      })
+      const breathing = gsap.timeline({ repeat: -1, yoyo: true, paused: true })
+      breathing.fromTo(
+        glows,
+        { opacity: AMBIENT_BREATH_MIN_OPACITY, scaleX: 1 },
+        {
+          opacity: 1,
+          scaleX: AMBIENT_BREATH_PEAK_SCALE,
+          duration: AMBIENT_BREATH_HALF_CYCLE,
+          ease: 'sine.inOut',
+        },
+      )
 
       /**
        * Secondary scroll depth.
        *
-       * A separate element from the breathing regions, so the scrubbed `y` and the
+       * A separate element from the breathing glows, so the scrubbed `y` and the
        * breathing transform never compete. No pinning, no snap, no scroll proxy and
        * no document-height change: the page keeps scrolling exactly as before, and
        * a page shorter than the viewport simply keeps this at zero.
@@ -201,9 +218,9 @@ export function AmbientBackground({ suspended = false }: AmbientBackgroundProps)
         } : undefined,
       })
 
-      timelinesRef.current = [colorCycle, ...breathing]
       // The scrubbed scroll tween and its ScrollTrigger are owned by this context
       // and are reverted with it.
+      timelinesRef.current = [colorCycle, breathing]
     }, host)
 
     return () => {
@@ -214,15 +231,17 @@ export function AmbientBackground({ suspended = false }: AmbientBackgroundProps)
     }
   }, [reducedMotion])
 
-  // Suspension only pauses what already exists; nothing is rebuilt or restarted.
-  // The scrubbed scroll tween is intentionally left alone: it does no continuous
-  // work while the page is not scrolling, and the host is hidden meanwhile.
+  // Only the two continuous timelines are started or suspended here; nothing is
+  // rebuilt, so leaving a light page, an error page or `/admin` resumes the exact
+  // phase the effect was in. The scrubbed scroll tween is intentionally left
+  // alone: it does no continuous work while the page is not scrolling, and the
+  // host is hidden meanwhile.
   useEffect(() => {
     for (const timeline of timelinesRef.current) {
-      if (suspended) timeline.pause()
-      else timeline.resume()
+      if (active) timeline.resume()
+      else timeline.pause()
     }
-  }, [suspended, reducedMotion])
+  }, [active, reducedMotion])
 
   // The scroll range depends on the document height, which changes when a route
   // renders and when that route's data arrives. Re-measuring on height changes
@@ -249,25 +268,16 @@ export function AmbientBackground({ suspended = false }: AmbientBackgroundProps)
     <div
       ref={hostRef}
       className="pc-ambient"
+      data-theme={isDark ? 'dark' : 'light'}
       data-suspended={suspended ? 'true' : 'false'}
       aria-hidden="true"
     >
       {/*
-        The two approved background images, identical in sizing and position.
-        Only the inactive theme image is hidden; neither is ever transformed,
-        scaled or faded, so the dot grid stays exactly where the file puts it.
+        The single approved background image. It is never transformed, scaled,
+        faded or recoloured, so its dot grid stays exactly where the file puts it.
       */}
       <img
-        className="pc-ambient__base pc-ambient__base--light"
-        src={lightBackgroundImage}
-        alt=""
-        width={2121}
-        height={1414}
-        decoding="async"
-        draggable={false}
-      />
-      <img
-        className="pc-ambient__base pc-ambient__base--dark"
+        className="pc-ambient__base"
         src={darkBackgroundImage}
         alt=""
         width={1672}
@@ -275,11 +285,12 @@ export function AmbientBackground({ suspended = false }: AmbientBackgroundProps)
         decoding="async"
         draggable={false}
       />
+      {/* Scroll displacement only — never a property of the glows themselves. */}
       <div className="pc-ambient__scroll">
-        {REGIONS.map((region) => (
-          <div key={region} className="pc-ambient__region" data-region={region}>
-            <div className="pc-ambient__layer pc-ambient__layer--ice" />
-            <div className="pc-ambient__layer pc-ambient__layer--violet" />
+        {SIDES.map((side) => (
+          <div key={side} className="pc-ambient__glow" data-side={side}>
+            <div className="pc-ambient__tint pc-ambient__tint--ice" />
+            <div className="pc-ambient__tint pc-ambient__tint--violet" />
           </div>
         ))}
       </div>

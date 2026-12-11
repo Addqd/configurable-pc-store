@@ -1,30 +1,30 @@
 /* ==========================================================================
-   Ambient storefront background
+   Ambient storefront background — dark theme only
    --------------------------------------------------------------------------
-   The site-wide, barely visible light that breathes behind the storefront.
+   Two short, fog-like light fields that radiate inward from the outer left and
+   right viewport edges. Nothing sits at the top, the bottom or in the middle of
+   the page, and the central content column keeps a wide dark gap to either side.
+
    Four nested owners keep every animated property under exactly one writer, so
-   two GSAP animations can never fight over the same element:
+   no two GSAP animations can fight over the same element:
 
-     1. `.pc-ambient`         fixed host: the two static theme images + clipping
+     1. `.pc-ambient`         fixed host: the approved image + clipping
      2. `.pc-ambient__scroll` scroll displacement only (ScrollTrigger, `y`)
-     3. `.pc-ambient__region` breathing envelope only (opacity + `y` + scale)
-     4. `.pc-ambient__layer`  colour crossfade only (opacity, ice <-> violet)
+     3. `.pc-ambient__glow`   breathing envelope only (opacity + `scaleX`)
+     4. `.pc-ambient__tint`   colour crossfade only (opacity, ice <-> violet)
 
-   The base images are static: they are never transformed, scaled or faded by
-   either animation. Everything that moves is a separate gradient layer above
-   them, so the dot grid of both images stays completely stationary.
+   The base image is static: it is never transformed, scaled or faded by either
+   animation. Everything that moves is a separate gradient layer above it, so the
+   dot grid of the image stays completely stationary.
 
-   Geometry is expressed in viewport units of the approved 2560 x 1440 baseline
-   (1100 / 2560 = 42.96875vw, 280 / 1440 = 19.44444vh), so the composition keeps
-   its proportions at other desktop widths. A region is a horizontally
-   elongated radial field whose centre sits on, or beyond, a viewport edge:
-   only its inner half is visible, which is what makes it read as light washing
-   in from the periphery instead of four lamps.
+   The light theme has no ambient background at all (that feature was cancelled):
+   the host is hidden below and its timelines are paused, so the light storefront
+   shows only its plain `bg-surface-2` surface.
 
    The host is `z-index: -1`: a fixed layer at `z-index: 0` would paint above
    static in-flow content (CSS painting order), while a negative layer paints
-   behind all of it but still above the canvas. That is also why `body` has no
-   background of its own — see `index.css`.
+   behind all of it but still above the canvas. That is also why `body` is
+   transparent in the dark theme only — see `index.css`.
    ========================================================================== */
 
 .pc-ambient {
@@ -35,28 +35,24 @@
   pointer-events: none;
 
   /*
-   * Peak alpha at the centre of a glow layer, before the breathing envelope.
-   * Light theme: the same two hues and the same geometry, far weaker.
-   * Dark theme (below): the approved 0.06 - 0.10 band, reached by combining
-   * this value with the 0.62 - 1.00 breathing envelope.
+   * Peak alpha of a glow at the very viewport edge, before the breathing
+   * envelope. Combined with the 0.50 - 1.00 breathing range this stays a faint
+   * light: the surface below it is `#08090c`, so even the strongest state only
+   * lifts the edge towards a dark blue-grey.
    */
-  --pc-ambient-peak-alpha: 0.035;
+  --pc-ambient-peak-alpha: 0.15;
 }
 
-html.dark .pc-ambient {
-  --pc-ambient-peak-alpha: 0.1;
-}
-
-/* Fullscreen error pages and the admin area hide and suspend the whole effect. */
+/* Light theme: the feature does not exist. Fullscreen error pages and the admin
+   area: hidden and suspended. Both are invisible *and* paused (the component
+   pauses its timelines for the same two conditions). */
+.pc-ambient[data-theme='light'],
 .pc-ambient[data-suspended='true'] {
   visibility: hidden;
 }
 
 /* --------------------------------------------------------------------------
-   Layer 1 — the two approved static background images
-   Both themes share one sizing rule, so switching the theme can never shift or
-   rescale the composition. Only the inactive image is hidden; it is never
-   faded, recoloured or resized.
+   Layer 1 — the single approved static background image
    -------------------------------------------------------------------------- */
 .pc-ambient__base {
   position: absolute;
@@ -66,11 +62,6 @@ html.dark .pc-ambient {
   object-fit: cover;
   object-position: 50% 50%;
   user-select: none;
-}
-
-html:not(.dark) .pc-ambient__base--dark,
-html.dark .pc-ambient__base--light {
-  visibility: hidden;
 }
 
 /* --------------------------------------------------------------------------
@@ -83,61 +74,51 @@ html.dark .pc-ambient__base--light {
 }
 
 /* --------------------------------------------------------------------------
-   Layer 3 — one breathing region (GSAP writes opacity + `y` + scale here only)
+   Layer 3 — one glow per viewport edge (GSAP writes opacity + scaleX here only)
+
+   The field is short: `clamp(180px, 19vw, 560px)` is ~486 px at the approved
+   2560 x 1440 baseline, so the strongest breath reaches ~535 px inward and the
+   storefront content (which starts at x ≈ 620 px) stays well clear of it.
+
+   It is also tall: 84 % of the viewport height, centred, so the light is a broad
+   vertical wash that fades out towards the top and bottom instead of one narrow
+   oval. `transform-origin` sits on the outer edge, so growing `scaleX` pushes the
+   light *inward* rather than spreading it in both directions.
    -------------------------------------------------------------------------- */
-.pc-ambient__region {
+.pc-ambient__glow {
   position: absolute;
-  width: 42.96875vw; /* 1100 px at 2560 */
-  height: 19.44444vh; /* 280 px at 1440 */
-  transform-origin: 50% 50%;
-  opacity: 0.62;
+  top: 8vh;
+  height: 84vh;
+  width: clamp(180px, 19vw, 560px);
+  opacity: 0.5;
   will-change: opacity, transform;
-
-  /* Feather signature, nudged per region so the four fields are not identical. */
-  --pc-ambient-core: 20%;
-  --pc-ambient-mid: 45%;
-  --pc-ambient-fade: 72%;
 }
 
-/* Centres of the approved baseline: (0, 310), (2560, 500), (0, 1050), (2560, 1200). */
-.pc-ambient__region[data-region='ul'] {
-  left: -21.48438vw; /* 550 px left of centre x = 0 */
-  top: 11.80556vh; /* centre y = 310 px */
+/* Left: from x = 0 towards positive x. */
+.pc-ambient__glow[data-side='left'] {
+  left: 0;
+  transform-origin: left center;
+  --pc-ambient-focus: 0% 50%;
 }
 
-.pc-ambient__region[data-region='ur'] {
-  left: 78.51563vw; /* centre x = 2560 px */
-  top: 25vh; /* centre y = 500 px */
-  --pc-ambient-core: 18%;
-  --pc-ambient-mid: 43%;
-  --pc-ambient-fade: 69%;
-}
-
-.pc-ambient__region[data-region='ll'] {
-  left: -21.48438vw;
-  top: 63.19444vh; /* centre y = 1050 px */
-  --pc-ambient-core: 21%;
-  --pc-ambient-mid: 47%;
-  --pc-ambient-fade: 74%;
-}
-
-.pc-ambient__region[data-region='lr'] {
-  left: 78.51563vw;
-  top: 73.61111vh; /* centre y = 1200 px */
-  --pc-ambient-core: 19%;
-  --pc-ambient-mid: 44%;
-  --pc-ambient-fade: 71%;
+/* Right: from x = viewport width towards negative x — the mirror image. */
+.pc-ambient__glow[data-side='right'] {
+  right: 0;
+  transform-origin: right center;
+  --pc-ambient-focus: 100% 50%;
 }
 
 /* --------------------------------------------------------------------------
-   Layer 4 — the two endpoint colours of a region, crossfaded by GSAP
-   One radial field each, identical in shape and position. The alpha ladder is
-   0 % -> 20 % -> 45 % -> 72 % -> 100 % of a 550 x 140 px radius, so the bright
-   core is roughly 56 px tall, the feathered light reaches the full 280 px box
-   height and the field is fully transparent exactly at its boundary — no
-   visible edge, no oval outline.
+   Layer 4 — the two endpoint colours of a glow, crossfaded by GSAP
+   One radial field each, identical in shape and position. The ellipse is
+   anchored on the outer edge with its horizontal radius equal to the full field
+   width and its vertical radius half the field height, so:
+     - the alpha ladder below runs from the edge (0 %) to the far end (100 %),
+       with the strongest light in roughly the first third of the field;
+     - the field is fully transparent exactly at its boundary and at its top and
+       bottom, which leaves no visible edge, strip, beam or oval outline.
    -------------------------------------------------------------------------- */
-.pc-ambient__layer {
+.pc-ambient__tint {
   position: absolute;
   inset: 0;
   background-repeat: no-repeat;
@@ -145,25 +126,27 @@ html.dark .pc-ambient__base--light {
 }
 
 /* Ice Blue — #67C9FF */
-.pc-ambient__layer--ice {
+.pc-ambient__tint--ice {
   background-image: radial-gradient(
-    ellipse 50% 50% at 50% 50%,
+    ellipse 100% 50% at var(--pc-ambient-focus),
     rgba(103, 201, 255, var(--pc-ambient-peak-alpha)) 0%,
-    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.66)) var(--pc-ambient-core),
-    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.3)) var(--pc-ambient-mid),
-    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.08)) var(--pc-ambient-fade),
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 14%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 32%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.24)) 55%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.07)) 78%,
     rgba(103, 201, 255, 0) 100%
   );
 }
 
 /* Neon Violet — #8954FF */
-.pc-ambient__layer--violet {
+.pc-ambient__tint--violet {
   background-image: radial-gradient(
-    ellipse 50% 50% at 50% 50%,
+    ellipse 100% 50% at var(--pc-ambient-focus),
     rgba(137, 84, 255, var(--pc-ambient-peak-alpha)) 0%,
-    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.66)) var(--pc-ambient-core),
-    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.3)) var(--pc-ambient-mid),
-    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.08)) var(--pc-ambient-fade),
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 14%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 32%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.24)) 55%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.07)) 78%,
     rgba(137, 84, 255, 0) 100%
   );
 }
@@ -171,7 +154,7 @@ html.dark .pc-ambient__base--light {
 /* Reduced motion stops the compositor hints together with the animation itself. */
 @media (prefers-reduced-motion: reduce) {
   .pc-ambient__scroll,
-  .pc-ambient__region {
+  .pc-ambient__glow {
     will-change: auto;
   }
 }

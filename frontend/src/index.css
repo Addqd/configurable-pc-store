@@ -81,13 +81,11 @@
 
   body {
     /*
-     * Deliberately transparent: the site-wide ambient background is a fixed layer
-     * at `z-index: -1`, and an opaque `body` background would paint over it. The
-     * visible base colour comes from `html` (`#f8fafc` / `#08090c`, the same
-     * values as `--color-surface-2`), and every surface that must be opaque keeps
-     * its own `bg-surface*` token.
+     * The light theme keeps the plain, opaque page surface it has always had: the
+     * `bg-surface-2` token (#f8fafc), with no image, no glow and no ambient
+     * animation anywhere on the page.
      */
-    background-color: transparent;
+    background-color: var(--color-surface-2);
     color: var(--color-text-primary);
     line-height: 1.5;
     transition: color 0.2s ease;
@@ -114,6 +112,29 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
+}
+
+/*
+ * The dark storefront keeps `body` transparent: its ambient background is a fixed
+ * layer at `z-index: -1`, and an opaque `body` background would paint over it. The
+ * dark theme's base colour is unaffected, because the `html` canvas carries the
+ * same #08090c (see the critical theme block in `index.html`). This transparency
+ * exists for the dark theme only, so it can never expose the ambient layer in the
+ * light theme.
+ */
+html.dark body {
+  background-color: transparent;
+}
+
+/*
+ * The storefront shell. Light theme: the original opaque page surface, restored
+ * after the cancelled light-theme background feature. Dark theme: left
+ * transparent so the approved background image and its breath stay visible behind
+ * the content. Every surface that must be opaque keeps its own `bg-surface*`
+ * token, so cards, Header, Footer and dialogs are unaffected in both themes.
+ */
+html:not(.dark) .pc-storefront {
+  background-color: var(--color-surface-2);
 }
 
 /* The approved hover feedback lives in the components themselves: Tailwind

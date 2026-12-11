@@ -162,6 +162,7 @@ export function Header() {
               ref={avatarRef}
               name={account?.displayName ?? ''}
               src={account?.avatar}
+              guest={!account}
               size="sm"
             />
             {account && <FiChevronDown className="w-3.5 h-3.5 ml-1 text-text-muted" />}

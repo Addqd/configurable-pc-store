@@ -115,6 +115,9 @@ function FullscreenErrorModalGuard({ active }: { active: boolean }) {
  * timelines run continuously instead of restarting on every page change. It is
  * suspended (hidden and paused, never rebuilt) while a fullscreen error page owns
  * the screen and on the admin routes, which have an opaque surface of their own.
+ * The light theme has no ambient background at all: the component hides itself and
+ * pauses its own timelines from the theme store, so it is never visible or working
+ * there.
  */
 export function RootLayout() {
   // A fullscreen error page owns the screen: the always-mounted auth modal must not
