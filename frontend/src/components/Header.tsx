@@ -159,15 +159,22 @@ export function Header() {
         </Link>
         <div className="relative shrink-0">
           {/*
-            One control for both states. The circle keeps its exact 40x40 box and
-            stays vertically centred like the neighbouring buttons; the guest label
-            is placed below it inside the same button, so the whole group is one
-            clickable target and neither the header height nor the search width
-            changes.
+            One control for every session state, with one geometry.
+
+            The button is the approved guest composition: a 32px circle, a 6px gap
+            and a 14px label line, i.e. 52px of content. Centred in the 64px row it
+            leaves exactly 6px above and below. The same 52px box is used by the
+            unresolved placeholder and by the signed-in avatar, so the session being
+            restored can never reflow the header — the circle is optionally followed
+            by the label and the column stays vertically centred.
+
+            `-mx-1.5` keeps the control's contribution to the row at the previous
+            40px: the circle, cart, selectors and search field keep their positions
+            and the extra width only enlarges the clickable area into the 12px gap.
           */}
           <button
             onClick={() => account ? toggleProfile() : openAuthModal('login')}
-            className="relative w-10 h-10 flex items-center justify-center rounded-full hover:opacity-80 transition-opacity"
+            className="-mx-1.5 flex h-[52px] w-[52px] flex-col items-center justify-center gap-[6px] rounded-full hover:opacity-80 transition-opacity"
             aria-label={sessionPhase === 'guest' ? t('header.sign_in') : t('header.profile_label')}
           >
             <span className="flex items-center">
@@ -185,10 +192,9 @@ export function Header() {
               {account && <FiChevronDown className="w-3.5 h-3.5 ml-1 text-text-muted" />}
             </span>
             {sessionPhase === 'guest' && (
-              /* Directly below the 32px circle: `50%` is the button's centre and the
-                 extra 16px is half the circle, so the label begins at the circle's
-                 bottom edge and still clears the bottom of the 64px header. */
-              <span className="absolute left-1/2 top-[calc(50%+16px)] -translate-x-1/2 text-xs leading-none text-text-muted whitespace-nowrap">
+              /* A block inside the button, directly under the circle and on the
+                 circle's centre axis; the 52px column centres it horizontally. */
+              <span className="text-[12px] leading-[14px] font-medium whitespace-nowrap text-text-secondary">
                 {t('header.sign_in')}
               </span>
             )}

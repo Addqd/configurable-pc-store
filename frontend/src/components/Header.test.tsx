@@ -2,6 +2,7 @@ import { render } from '../test-utils'
 import { act, StrictMode } from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { screen, fireEvent, cleanup } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router'
 import { Header } from './Header'
 import i18n from '../i18n'
@@ -209,8 +210,50 @@ describe('Header', () => {
       expect(box.className).toContain('overflow-hidden')
       expect(box.className).toContain('bg-primary-light')
       expect(box.className).toContain('text-primary')
-      // The profile control keeps its own dimensions, so popup anchoring is unchanged.
-      expect(guestControl().className).toContain('w-10 h-10')
+      // The control is the approved 52px column, never a 40px button that would
+      // clip or compress the label; the circle inside it stays 32px.
+      expect(guestControl().className).toContain('flex-col')
+      expect(guestControl().className).not.toContain('h-10')
+    })
+
+    it('lays the guest control out as a 52px column with a 6px gap and a 14px label line', () => {
+      renderHeader()
+
+      const control = guestControl()
+      // 32px circle + 6px gap + 14px label line = 52px, centred in the 64px header,
+      // which leaves 6px above and 6px below.
+      for (const utility of ['h-[52px]', 'w-[52px]', 'flex-col', 'items-center', 'justify-center', 'gap-[6px]']) {
+        expect(control.className).toContain(utility)
+      }
+      // The wider control takes its space from the existing 12px gap instead of
+      // shrinking the search field or moving the cart and selectors.
+      expect(control.className).toContain('-mx-1.5')
+      expect(control.className).not.toContain('overflow-hidden')
+      // Both the circle and the label are direct children of the one control, so
+      // they share its centre axis and the whole group is one target.
+      expect(control.children).toHaveLength(2)
+      expect(control.children[0].querySelector('svg')).toBeTruthy()
+      expect((control.children[1] as HTMLElement).textContent).toBe('Войти')
+      expect(control.children[1].className).toContain('text-[12px]')
+      expect(control.children[1].className).toContain('leading-[14px]')
+      expect(control.children[1].className).toContain('font-medium')
+      expect(control.children[1].className).toContain('whitespace-nowrap')
+      expect(control.children[1].className).toContain('text-text-secondary')
+    })
+
+    it('reserves the same control box while the session is unresolved, confirmed and signed in', () => {
+      useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'restoring' })
+      renderHeader()
+
+      // The box that reserves the layout space is independent of the session
+      // state, so resolving the session cannot move the header.
+      const unresolved = avatar().className
+      act(() => { useAccountStore.setState({ sessionPhase: 'unavailable' }) })
+      expect(avatar().className).toBe(unresolved)
+      act(() => { useAccountStore.setState({ sessionPhase: 'guest' }) })
+      expect(guestControl().className).toBe(unresolved)
+      act(() => { signIn() })
+      expect(avatar().className).toBe(unresolved)
     })
 
     it('still opens the login modal when a guest activates the profile control', () => {
@@ -337,14 +380,50 @@ describe('Header', () => {
       const text = label()
       expect(text).toBeTruthy()
       expect(text!.tagName).toBe('SPAN')
-      expect(text!.className).toContain('text-xs')
-      expect(text!.className).toContain('left-1/2')
-      expect(text!.className).toContain('-translate-x-1/2')
       // The label is inside the guest button, so the whole group is one target.
       expect(text!.closest('button')).toBe(guestControl())
       fireEvent.click(text!)
       expect(useUIStore.getState().authModalOpen).toBe(true)
       expect(useUIStore.getState().authModalMode).toBe('login')
+    })
+
+    it('opens the login modal from the keyboard', async () => {
+      const user = userEvent.setup()
+      renderHeader()
+
+      act(() => { guestControl().focus() })
+      await user.keyboard('{Enter}')
+
+      expect(useUIStore.getState().authModalOpen).toBe(true)
+      expect(useUIStore.getState().authModalMode).toBe('login')
+      // The guest stays a guest: the activation does not change the avatar.
+      expect(silhouette()).toBeTruthy()
+    })
+
+    it('shows the guest control when the restore confirms there is no session', () => {
+      useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'restoring' })
+      renderHeader()
+      expect(silhouette()).toBeNull()
+      expect(label()).toBeNull()
+
+      act(() => { useAccountStore.setState({ sessionPhase: 'guest' }) })
+
+      expect(silhouette()).toBeTruthy()
+      expect(label()?.textContent).toBe('Войти')
+    })
+
+    it('keeps the neutral circle when the restore cannot confirm the session', () => {
+      useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'restoring' })
+      renderHeader()
+
+      act(() => { useAccountStore.setState({ sessionPhase: 'unavailable' }) })
+
+      expect(circle().querySelector('svg')).toBeNull()
+      expect(circle().querySelector('img')).toBeNull()
+      expect(circle().textContent).toBe('')
+      expect(label()).toBeNull()
+      expect(screen.queryByText('Sign in')).toBeNull()
+      expect(avatar()).toBeTruthy()
     })
 
     it('shows no sign-in label for an authenticated account', () => {
