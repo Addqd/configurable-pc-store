@@ -6,7 +6,7 @@ import { useUIStore } from '../stores/uiStore'
 import { useThemeStore } from '../stores/themeStore'
 import { useServerCart } from '../api/useServerCart'
 import { useGetUserApiV1AdminUsersUserIdGet } from '../api/generated/client'
-import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, selectSessionPhase } from '../stores/accountStore'
 import { FiMenu, FiSearch, FiShoppingCart, FiChevronDown, FiX } from 'react-icons/fi'
 import { Link, useNavigate } from 'react-router'
 import lightLogo from '../assets/logo/pc builder logo.png'
@@ -15,7 +15,7 @@ import { NavigationMenu } from './NavigationMenu'
 import { SearchDropdown } from './SearchDropdown'
 import { ProfileDropdown } from './ProfileDropdown'
 import { HeaderPopup } from './HeaderPopup'
-import { UserAvatar } from './UserAvatar'
+import { UserAvatar, AvatarPlaceholder } from './UserAvatar'
 
 /** Each page already renders its Header; authentication is shared through stores. */
 export function Header() {
@@ -27,6 +27,11 @@ export function Header() {
     closeSearch, setSearchQuery, searchQuery, closeNav, closeProfile, openAuthModal,
   } = useUIStore()
   const account = useAccountStore(selectActiveAccount)
+  // The session is resolved asynchronously (`RootLayout` restores it through the
+  // account store), so "no account" is not proof of a guest. Only a confirmed
+  // `guest` phase may render the guest avatar and its sign-in label.
+  const sessionPhase = useAccountStore(selectSessionPhase)
+  const sessionKnown = sessionPhase !== 'restoring' && sessionPhase !== 'unavailable'
   const logout = useAccountStore((s) => s.logout)
   const { cart } = useServerCart()
   const totalItems = cart.data?.item_count ?? 0
@@ -153,19 +158,40 @@ export function Header() {
           )}
         </Link>
         <div className="relative shrink-0">
+          {/*
+            One control for both states. The circle keeps its exact 40x40 box and
+            stays vertically centred like the neighbouring buttons; the guest label
+            is placed below it inside the same button, so the whole group is one
+            clickable target and neither the header height nor the search width
+            changes.
+          */}
           <button
             onClick={() => account ? toggleProfile() : openAuthModal('login')}
-            className="w-10 h-10 flex items-center justify-center rounded-full hover:opacity-80 transition-opacity"
-            aria-label={t('header.profile_label')}
+            className="relative w-10 h-10 flex items-center justify-center rounded-full hover:opacity-80 transition-opacity"
+            aria-label={sessionPhase === 'guest' ? t('header.sign_in') : t('header.profile_label')}
           >
-            <UserAvatar
-              ref={avatarRef}
-              name={account?.displayName ?? ''}
-              src={account?.avatar}
-              guest={!account}
-              size="sm"
-            />
-            {account && <FiChevronDown className="w-3.5 h-3.5 ml-1 text-text-muted" />}
+            <span className="flex items-center">
+              {sessionKnown ? (
+                <UserAvatar
+                  ref={avatarRef}
+                  name={account?.displayName ?? ''}
+                  src={account?.avatar}
+                  guest={sessionPhase === 'guest'}
+                  size="sm"
+                />
+              ) : (
+                <AvatarPlaceholder size="sm" />
+              )}
+              {account && <FiChevronDown className="w-3.5 h-3.5 ml-1 text-text-muted" />}
+            </span>
+            {sessionPhase === 'guest' && (
+              /* Directly below the 32px circle: `50%` is the button's centre and the
+                 extra 16px is half the circle, so the label begins at the circle's
+                 bottom edge and still clears the bottom of the 64px header. */
+              <span className="absolute left-1/2 top-[calc(50%+16px)] -translate-x-1/2 text-xs leading-none text-text-muted whitespace-nowrap">
+                {t('header.sign_in')}
+              </span>
+            )}
           </button>
         </div>
         {navOpen && (

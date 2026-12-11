@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { selectActiveAccount, useAccountStore } from './accountStore'
+import { selectActiveAccount, selectSessionPhase, useAccountStore } from './accountStore'
 import { apiFetch, setAccessToken } from '../api/transport'
 import { queryClient } from '../api/queryClient'
 
@@ -205,5 +205,79 @@ describe('server account session', () => {
     await expect(useAccountStore.getState().restore()).resolves.toBe('guest')
 
     expect(selectActiveAccount(useAccountStore.getState())).toBeNull()
+  })
+})
+
+/**
+ * The phase the header renders from.
+ *
+ * `restoring` is the honest initial state (the cookie has not been exchanged yet), so
+ * "no account" alone can never be read as "guest". Every path that produces a
+ * definitive answer — restore, login, logout, session expiry — has to record it.
+ */
+describe('session resolution phase', () => {
+  beforeEach(() => {
+    useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'restoring' })
+    document.cookie = 'csrf_token=test; path=/'
+  })
+  afterEach(() => { vi.unstubAllGlobals(); queryClient.clear(); document.cookie = 'csrf_token=; Max-Age=0; path=/' })
+
+  it('starts unresolved, which is neither a guest nor an account', () => {
+    expect(selectSessionPhase(useAccountStore.getState())).toBe('restoring')
+    expect(selectActiveAccount(useAccountStore.getState())).toBeNull()
+  })
+
+  it('records a confirmed guest when the visitor has no session cookie', async () => {
+    document.cookie = 'csrf_token=; Max-Age=0; path=/'
+    setAccessToken(null)
+    vi.stubGlobal('fetch', vi.fn())
+
+    await expect(useAccountStore.getState().restore()).resolves.toBe('guest')
+
+    expect(selectSessionPhase(useAccountStore.getState())).toBe('guest')
+  })
+
+  it('records a restored session as authenticated', async () => {
+    setAccessToken(null)
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      url.endsWith('/auth/refresh') ? json({ access_token: 'access', token_type: 'bearer' }) : json(user)))
+
+    await expect(useAccountStore.getState().restore()).resolves.toBe('authenticated')
+
+    expect(selectSessionPhase(useAccountStore.getState())).toBe('authenticated')
+  })
+
+  it('keeps a failed verification distinct from a confirmed guest', async () => {
+    setAccessToken(null)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ detail: 'unavailable' }, 503)))
+
+    await expect(useAccountStore.getState().restore()).resolves.toBe('unavailable')
+
+    expect(selectSessionPhase(useAccountStore.getState())).toBe('unavailable')
+    expect(selectActiveAccount(useAccountStore.getState())).toBeNull()
+  })
+
+  it('records a successful login and a completed logout', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/auth/login')) return json({ access_token: 'access', token_type: 'bearer' })
+      if (url.endsWith('/auth/logout')) return json({ detail: 'Logged out' })
+      return json(user)
+    }))
+
+    expect((await useAccountStore.getState().login('person', 'password')).success).toBe(true)
+    expect(selectSessionPhase(useAccountStore.getState())).toBe('authenticated')
+
+    await useAccountStore.getState().logout()
+    expect(selectSessionPhase(useAccountStore.getState())).toBe('guest')
+  })
+
+  it('lets a verified account win over a stale restoring phase', () => {
+    useAccountStore.setState({
+      accounts: { '12': { account: { id: '12', email: user.email, username: user.username, displayName: 'Person', avatar: '', createdAt: 0 } } },
+      activeAccountId: '12',
+      sessionPhase: 'restoring',
+    })
+
+    expect(selectSessionPhase(useAccountStore.getState())).toBe('authenticated')
   })
 })

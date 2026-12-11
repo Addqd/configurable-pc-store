@@ -1,9 +1,10 @@
 /* ==========================================================================
    Ambient storefront background — dark theme only
    --------------------------------------------------------------------------
-   Two short, fog-like light fields that radiate inward from the outer left and
-   right viewport edges. Nothing sits at the top, the bottom or in the middle of
-   the page, and the central content column keeps a wide dark gap to either side.
+   Two fog-like light fields that run along the outer left and right viewport
+   edges over the full height of the window and fade inward over a short
+   horizontal distance. Nothing is concentrated in the middle of the page, and the
+   central content column keeps a wide dark gap to either side.
 
    Four nested owners keep every animated property under exactly one writer, so
    no two GSAP animations can fight over the same element:
@@ -76,48 +77,53 @@
 /* --------------------------------------------------------------------------
    Layer 3 — one glow per viewport edge (GSAP writes opacity + scaleX here only)
 
-   The field is short: `clamp(180px, 19vw, 560px)` is ~486 px at the approved
+   The field is narrow: `clamp(180px, 19vw, 560px)` is ~486 px at the approved
    2560 x 1440 baseline, so the strongest breath reaches ~535 px inward and the
    storefront content (which starts at x ≈ 620 px) stays well clear of it.
 
-   It is also tall: 84 % of the viewport height, centred, so the field fades out
-   towards the top and bottom instead of ending on a hard edge. `transform-origin`
-   sits on the outer edge, so growing `scaleX` pushes the light *inward* rather than
-   spreading it in both directions.
+   It is also full-height: the light runs along the whole viewport edge, so the
+   illumination is a continuous vertical band instead of a patch centred on the
+   middle of the page. Its two vertical ends coincide with the window edges, where
+   the glow simply leaves the screen — there is no visible horizontal cut.
+   `transform-origin` sits on the outer edge, so growing `scaleX` pushes the light
+   *inward* rather than spreading it in both directions.
    -------------------------------------------------------------------------- */
 .pc-ambient__glow {
   position: absolute;
-  top: 8vh;
-  height: 84vh;
+  top: 0;
+  height: 100%;
   width: clamp(180px, 19vw, 560px);
   opacity: 0.5;
   will-change: opacity, transform;
+  /* Fallback direction; each side below overrides it with its own edge. */
+  --pc-ambient-fade-angle: 90deg;
 }
 
 /* Left: from x = 0 towards positive x. */
 .pc-ambient__glow[data-side='left'] {
   left: 0;
   transform-origin: left center;
-  --pc-ambient-focus: 0% 50%;
+  --pc-ambient-fade-angle: 90deg;
 }
 
 /* Right: from x = viewport width towards negative x — the mirror image. */
 .pc-ambient__glow[data-side='right'] {
   right: 0;
   transform-origin: right center;
-  --pc-ambient-focus: 100% 50%;
+  --pc-ambient-fade-angle: 270deg;
 }
 
 /* --------------------------------------------------------------------------
    Layer 4 — the two endpoint colours of a glow, crossfaded by GSAP
-   One radial field each, identical in shape and position. The ellipse is
-   anchored on the outer edge with its horizontal radius equal to the full field
-   width and its vertical radius 50 % of the field height, so the light core
-   diffuses vertically as a broad oval rather than a thin horizontal strip:
-     - the alpha ladder below runs from the edge (0 %) to the far end (100 %),
-       with the strongest light in roughly the first quarter of the field;
-     - the field is fully transparent exactly at its boundary and at its top and
-       bottom, which leaves no visible edge, strip, beam or oval outline.
+   One horizontal field each, identical in shape and mirrored in direction. The
+   gradient runs from the outer viewport edge (0 %) inward to the far end of the
+   field (100 %), and the alpha is constant along the vertical axis of the band:
+     - the alpha ladder below is the approved one, with the strongest light in
+       roughly the first quarter of the field and the same peak alpha as before;
+     - the field is fully transparent exactly at its inner boundary, so the light
+       reaches the storefront content as nothing at all — no edge, strip or beam;
+     - no radial or elliptical component remains, so the illumination cannot
+       collapse into a round hotspot in the middle of the page.
    -------------------------------------------------------------------------- */
 .pc-ambient__tint {
   position: absolute;
@@ -128,8 +134,8 @@
 
 /* Ice Blue — #67C9FF */
 .pc-ambient__tint--ice {
-  background-image: radial-gradient(
-    ellipse 100% 50% at var(--pc-ambient-focus),
+  background-image: linear-gradient(
+    var(--pc-ambient-fade-angle),
     rgba(103, 201, 255, var(--pc-ambient-peak-alpha)) 0%,
     rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 24%,
     rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 43%,
@@ -141,8 +147,8 @@
 
 /* Neon Violet — #8954FF */
 .pc-ambient__tint--violet {
-  background-image: radial-gradient(
-    ellipse 100% 50% at var(--pc-ambient-focus),
+  background-image: linear-gradient(
+    var(--pc-ambient-fade-angle),
     rgba(137, 84, 255, var(--pc-ambient-peak-alpha)) 0%,
     rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 24%,
     rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 43%,

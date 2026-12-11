@@ -1,9 +1,10 @@
 import { render } from '../test-utils'
-import { act } from 'react'
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { act, StrictMode } from 'react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { screen, fireEvent, cleanup } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { Header } from './Header'
+import i18n from '../i18n'
 import { useUIStore } from '../stores/uiStore'
 import { useCartStore } from '../stores/cartStore'
 import { useAccountStore } from '../stores/accountStore'
@@ -30,7 +31,7 @@ describe('Header', () => {
   beforeEach(() => {
     cleanup()
     useUIStore.setState({ navOpen: false, searchOpen: false, profileOpen: false, authModalOpen: false, searchQuery: '' })
-    useAccountStore.setState({ accounts: {}, activeAccountId: null })
+    useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'guest' })
     useCartStore.setState({ items: [], orders: [], favorites: [], nextOrderId: 1, activeAccountId: null })
     useThemeStore.setState({ isDark: false })
   })
@@ -43,7 +44,7 @@ describe('Header', () => {
     expect(screen.getByAltText('PC Builder')).toBeTruthy()
     expect(screen.getByPlaceholderText(/поиск комплектующих/i)).toBeTruthy()
     expect(screen.getByLabelText('Корзина')).toBeTruthy()
-    expect(screen.getByLabelText('Профиль')).toBeTruthy()
+    expect(screen.getByLabelText('Войти')).toBeTruthy()
   })
 
   it('opens and closes navigation', () => {
@@ -56,7 +57,7 @@ describe('Header', () => {
 
   it('opens login instead of pretending a guest is authenticated', () => {
     renderHeader()
-    fireEvent.click(screen.getByLabelText('Профиль'))
+    fireEvent.click(screen.getByLabelText('Войти'))
     expect(useUIStore.getState().authModalOpen).toBe(true)
     expect(useUIStore.getState().authModalMode).toBe('login')
     expect(screen.queryByTestId('profile-dropdown')).toBeNull()
@@ -159,10 +160,20 @@ describe('Header', () => {
   })
 
   describe('profile avatar', () => {
+    /** A confirmed guest: the control is named by its visible sign-in label. */
+    const guestControl = () => screen.getByLabelText('Войти') as HTMLButtonElement
+    /** An unresolved or authenticated session: the control keeps the profile name. */
     const avatar = () => screen.getByLabelText('Профиль') as HTMLButtonElement
-    /** The 32px circle the avatar is rendered into. */
-    const circle = () => avatar().querySelector('span') as HTMLElement
+    /** The 32px circle inside one control (photo, initials, guest icon or placeholder). */
+    const circleIn = (control: HTMLButtonElement) => control.querySelector('span.rounded-full') as HTMLElement
+    /** The circle of whichever control is currently rendered. */
+    const circle = () => circleIn(screen.queryByLabelText('Войти') ? guestControl() : avatar())
     const silhouette = () => circle().querySelector('svg')
+    /** The guest sign-in label — rendered only for a confirmed guest session. */
+    const label = () => screen.queryByText('Войти')
+
+    // The suite starts in the interface's default language; a test may change it.
+    afterEach(async () => { await i18n.changeLanguage('ru') })
 
     const signIn = () => useAccountStore.setState({
       activeAccountId: 'id1',
@@ -182,9 +193,11 @@ describe('Header', () => {
       expect(svg!.getAttribute('focusable')).toBe('false')
       expect(svg!.querySelector('circle')?.getAttribute('r')).toBe('18')
       expect(svg!.querySelector('path')?.getAttribute('fill')).toBe('currentColor')
-      // No initials, no photo and no additional label for the guest.
+      // No initials and no photo: the identity slots stay empty …
       expect(circle().textContent).toBe('')
       expect(circle().querySelector('img')).toBeNull()
+      // …and the only text is the localized sign-in label below the circle.
+      expect(label()?.textContent).toBe('Войти')
     })
 
     it('keeps the guest avatar on the existing 32px circle and theme tokens', () => {
@@ -197,12 +210,12 @@ describe('Header', () => {
       expect(box.className).toContain('bg-primary-light')
       expect(box.className).toContain('text-primary')
       // The profile control keeps its own dimensions, so popup anchoring is unchanged.
-      expect(avatar().className).toContain('w-10 h-10')
+      expect(guestControl().className).toContain('w-10 h-10')
     })
 
     it('still opens the login modal when a guest activates the profile control', () => {
       renderHeader()
-      fireEvent.click(avatar())
+      fireEvent.click(guestControl())
 
       expect(useUIStore.getState().authModalOpen).toBe(true)
       expect(useUIStore.getState().authModalMode).toBe('login')
@@ -272,6 +285,99 @@ describe('Header', () => {
       expect(circle().className).toContain('bg-primary-light')
       expect(circle().className).toContain('text-primary')
       expect(circle().textContent).toBe('')
+    })
+
+    it('shows a neutral circle and no guest icon while the session is unresolved', () => {
+      useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'restoring' })
+      renderHeader()
+
+      const box = circle()
+      expect(box.className).toContain('h-8 w-8')
+      expect(box.className).toContain('rounded-full')
+      // Nothing is known yet: no silhouette, no photo, no initials, no label.
+      expect(box.querySelector('svg')).toBeNull()
+      expect(box.querySelector('img')).toBeNull()
+      expect(box.textContent).toBe('')
+      expect(screen.queryByText('Войти')).toBeNull()
+      expect(screen.queryByText('Sign in')).toBeNull()
+      // Unresolved is not a guest: the control keeps the profile name.
+      expect(avatar()).toBeTruthy()
+      // The rest of the header is visible immediately.
+      expect(screen.getByLabelText('Открыть меню')).toBeTruthy()
+      expect(screen.getByLabelText('Корзина')).toBeTruthy()
+      expect(screen.getByPlaceholderText(/поиск комплектующих/i)).toBeTruthy()
+    })
+
+    it('goes straight from the neutral circle to the restored account, never through the guest icon', () => {
+      useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'restoring' })
+      renderHeader()
+      expect(silhouette()).toBeNull()
+
+      // The restore answer arrives: the same control now shows the real identity.
+      act(() => { signIn() })
+
+      expect(silhouette()).toBeNull()
+      expect(circle().textContent).toBe('D')
+      expect(screen.queryByText('Войти')).toBeNull()
+    })
+
+    it('does not present an unavailable session as a confirmed guest', () => {
+      useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'unavailable' })
+      renderHeader()
+
+      expect(circle().querySelector('svg')).toBeNull()
+      expect(circle().textContent).toBe('')
+      expect(screen.queryByText('Войти')).toBeNull()
+      expect(avatar()).toBeTruthy()
+    })
+
+    it('renders the sign-in label below the circle as part of one clickable control', () => {
+      renderHeader()
+
+      const text = label()
+      expect(text).toBeTruthy()
+      expect(text!.tagName).toBe('SPAN')
+      expect(text!.className).toContain('text-xs')
+      expect(text!.className).toContain('left-1/2')
+      expect(text!.className).toContain('-translate-x-1/2')
+      // The label is inside the guest button, so the whole group is one target.
+      expect(text!.closest('button')).toBe(guestControl())
+      fireEvent.click(text!)
+      expect(useUIStore.getState().authModalOpen).toBe(true)
+      expect(useUIStore.getState().authModalMode).toBe('login')
+    })
+
+    it('shows no sign-in label for an authenticated account', () => {
+      signIn()
+      renderHeader()
+
+      expect(screen.queryByText('Войти')).toBeNull()
+      expect(screen.queryByText('Sign in')).toBeNull()
+      expect(circle().textContent).toBe('D')
+    })
+
+    it('localizes the guest label in Russian and English', async () => {
+      await i18n.changeLanguage('ru')
+      const { unmount } = renderHeader()
+      expect(screen.getByText('Войти')).toBeTruthy()
+      unmount()
+
+      await i18n.changeLanguage('en')
+      renderHeader()
+      expect(screen.getByText('Sign in')).toBeTruthy()
+      expect(screen.queryByText('Войти')).toBeNull()
+    })
+
+    it('renders exactly one guest circle and one label under React StrictMode', () => {
+      render(
+        <StrictMode>
+          <MemoryRouter><Header /></MemoryRouter>
+        </StrictMode>,
+      )
+
+      expect(screen.getAllByText('Войти')).toHaveLength(1)
+      expect(guestControl().querySelectorAll('span.rounded-full')).toHaveLength(1)
+      expect(guestControl().querySelector('svg')).toBeTruthy()
     })
   })
 })

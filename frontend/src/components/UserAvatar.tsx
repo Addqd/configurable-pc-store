@@ -17,6 +17,24 @@ const SIZE_CLASSES: Record<AvatarSize, string> = {
   lg: 'h-36 w-36 text-5xl',
 }
 
+/**
+ * The avatar slot while the session is still unresolved.
+ *
+ * It keeps the circle's box and radius but shows no identity at all: no photo, no
+ * initials and, above all, no guest silhouette — a visitor whose session is being
+ * restored is not a confirmed guest, and rendering the guest icon would flash it at
+ * a signed-in user on every reload. The background is a plain surface token, so the
+ * placeholder reads as "nothing known yet" rather than as an empty account.
+ */
+export function AvatarPlaceholder({ size = 'md' }: { size?: AvatarSize }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-flex shrink-0 overflow-hidden rounded-full bg-surface-3 ${SIZE_CLASSES[size]}`}
+    />
+  )
+}
+
 interface UserAvatarProps {
   /** The user's name, the source of the initials. */
   name: string

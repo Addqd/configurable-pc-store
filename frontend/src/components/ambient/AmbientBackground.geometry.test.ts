@@ -8,10 +8,11 @@ import { fileURLToPath } from 'node:url'
  *
  * jsdom has no layout engine, so the rendered appearance is verified in a real
  * browser; what can be pinned here is the declaration that decides the shape of the
- * light. Two approved changes are covered: the horizontal reach of the two existing
- * edge glows was doubled, and the luminous core was then widened into a horizontally
- * elongated oval inside that same reach. Nothing about the animation is asserted
- * here — the GSAP contract lives in `AmbientBackground.test.tsx`.
+ * light. The current approved shape is a continuous vertical band on each outer
+ * viewport edge that fades inward over a short horizontal distance: the field is
+ * full-height and the only falloff is horizontal, so no round hotspot can form in
+ * the middle of the page. Nothing about the animation is asserted here — the GSAP
+ * contract lives in `AmbientBackground.test.tsx`.
  *
  * These assertions are deliberately kept out of `AmbientBackground.test.tsx` so they
  * stay pure text checks — no React render, no DOM.
@@ -69,10 +70,12 @@ describe('ambient glow geometry', () => {
     expect(glowRule().match(/(?:^|[;\s])width:/g)).toHaveLength(1)
   })
 
-  it('keeps the vertical extent and the viewport-edge anchors unchanged', () => {
+  it('covers the full viewport height and keeps the viewport-edge anchors unchanged', () => {
     const glow = glowRule()
-    expect(declaredValue(glow, 'top')).toBe('8vh')
-    expect(declaredValue(glow, 'height')).toBe('84vh')
+    // Full-height coverage: the band has no horizontal start or end inside the
+    // viewport, so the illumination cannot be clipped into a stripe or an oval.
+    expect(declaredValue(glow, 'top')).toBe('0')
+    expect(declaredValue(glow, 'height')).toBe('100%')
 
     // Both fields still start at the outer viewport edges and grow inward only.
     expect(declaredValue(leftRule(), 'left')).toBe('0')
@@ -102,29 +105,37 @@ describe('ambient glow geometry', () => {
     }
   })
 
-  it('shapes the light core as a horizontally elongated oval in both colours', () => {
-    /** The shape and the stop ladder of one endpoint colour. */
+  it('shapes the light as a horizontally fading band in both colours', () => {
+    /** The direction, the gradient type and the stop ladder of one endpoint colour. */
     const geometry = (hue: string) => {
       const rule = ruleBody(ambientCss, `.pc-ambient__tint--${hue}`)
       return {
-        ellipse: rule.match(/ellipse [\d.]+% [\d.]+%/)![0],
+        gradient: rule.match(/(?:linear|radial)-gradient/)?.[0] ?? 'none',
+        direction: rule.match(/gradient\(\s*([^,]+),/)?.[1].trim(),
         stops: [...rule.matchAll(/\)\s+([\d.]+)%/g)].map((item) => item[1]),
       }
     }
 
-    // The vertical radius is 50 % of the field height, so the core diffuses into a
-    // broad oval instead of a thin horizontal strip; the horizontal radius stays at
-    // the full field width.
+    // The falloff is horizontal only: the same alpha at every vertical position, so
+    // the band reaches from the top of the window to the bottom without a core.
     expect(geometry('ice')).toEqual({
-      ellipse: 'ellipse 100% 50%',
+      gradient: 'linear-gradient',
+      direction: 'var(--pc-ambient-fade-angle)',
       stops: ['0', '24', '43', '55', '78', '100'],
     })
     // Ice Blue and Violet must never drift apart.
     expect(geometry('violet')).toEqual(geometry('ice'))
-    // The high- and mid-intensity boundaries moved outward inside the same reach;
-    // the outer stops that define the maximum reach are untouched.
-    expect([...ambientCss.matchAll(/ellipse 100% 50% at var\(--pc-ambient-focus\)/g)]).toHaveLength(2)
-    expect(ambientCss).not.toContain('ellipse 100% 18%')
+
+    // No radial or elliptical component is left anywhere: that is exactly the
+    // geometry that produced the localised circular hotspot.
+    expect(ambientCss).not.toContain('radial-gradient')
+    expect(ambientCss).not.toMatch(/ellipse [\d.]+% [\d.]+% at/)
+
+    // Each side fades from its own outer edge inward: 90deg starts at the left
+    // edge, 270deg starts at the right edge. Both use the same ladder, so the two
+    // sides stay the same colour and the same brightness at every moment.
+    expect(declaredValue(leftRule(), '--pc-ambient-fade-angle')).toBe('90deg')
+    expect(declaredValue(rightRule(), '--pc-ambient-fade-angle')).toBe('270deg')
   })
 
   it('keeps the light theme and the suspended state on the same hiding rule', () => {
