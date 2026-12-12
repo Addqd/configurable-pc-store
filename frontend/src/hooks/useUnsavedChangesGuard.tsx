@@ -85,24 +85,25 @@ export function useUnsavedChangesGuard(shouldBlock: boolean) {
     }
   }
 
-  const dialog = blocker.state === 'blocked'
-    ? (
-      <AdminDialog open onClose={() => settle(false)} labelledBy={titleId} widthClass="max-w-[460px]">
-        <h2 id={titleId} className="text-lg font-semibold text-text-primary">
-          {t('admin.form.unsaved_title')}
-        </h2>
-        <p className="mt-2 text-sm text-secondary">{t('admin.form.unsaved_desc')}</p>
-        <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-          <button type="button" onClick={() => settle(false)} className={adminSecondaryButton}>
-            {t('admin.form.unsaved_stay')}
-          </button>
-          <button type="button" onClick={() => settle(true)} className={adminPrimaryButton}>
-            {t('admin.form.unsaved_leave')}
-          </button>
-        </div>
-      </AdminDialog>
-    )
-    : null
+  // The dialog is always handed back and owns its presence: `open` drives the exit
+  // animation, so leaving the blocked state fades the confirmation out instead of
+  // removing it in the same commit.
+  const dialog = (
+    <AdminDialog open={blocker.state === 'blocked'} onClose={() => settle(false)} labelledBy={titleId} widthClass="max-w-[460px]">
+      <h2 id={titleId} className="text-lg font-semibold text-text-primary">
+        {t('admin.form.unsaved_title')}
+      </h2>
+      <p className="mt-2 text-sm text-secondary">{t('admin.form.unsaved_desc')}</p>
+      <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <button type="button" onClick={() => settle(false)} className={adminSecondaryButton}>
+          {t('admin.form.unsaved_stay')}
+        </button>
+        <button type="button" onClick={() => settle(true)} className={adminPrimaryButton}>
+          {t('admin.form.unsaved_leave')}
+        </button>
+      </div>
+    </AdminDialog>
+  )
 
   return { dialog, blocker, allowDeparture }
 }

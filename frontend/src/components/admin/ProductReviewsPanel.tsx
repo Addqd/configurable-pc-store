@@ -11,6 +11,7 @@ import { AdminPagination } from './AdminPagination'
 import { ReviewEditor } from './ReviewEditor'
 import { StarsDisplay } from './Stars'
 import { adminControl, adminPrimaryButton, adminSelect, adminTableHead, adminTableHeadCell, adminTableCell } from './adminStyles'
+import { Select } from '../ui/select'
 
 const STATUSES = ['all', 'published', 'unpublished'] as const
 const RATINGS = ['', '5', '4', '3', '2', '1'] as const
@@ -96,47 +97,44 @@ export function ProductReviewsPanel({ productId }: { productId: number }) {
         <div className="grid gap-3 md:grid-cols-3">
           <label className="relative">
             <span className="sr-only">{t('admin.reviews.all_ratings')}</span>
-            <select
+            <Select
               value={rating}
-              onChange={(event) => resetPage(setRating)(event.target.value)}
+              onChange={(next) => resetPage(setRating)(next)}
+              options={[
+                { value: '', label: t('admin.reviews.all_ratings') },
+                ...RATINGS.slice(1).map((value) => ({ value, label: `${value} ★` })),
+              ]}
               className={adminSelect}
-            >
-              <option value="">{t('admin.reviews.all_ratings')}</option>
-              {RATINGS.slice(1).map((value) => (
-                <option key={value} value={value}>{value} ★</option>
-              ))}
-            </select>
-            <Chevron />
+              aria-label={t('admin.reviews.all_ratings')}
+            />
           </label>
           <label className="relative">
             <span className="sr-only">{t('admin.reviews.all_statuses')}</span>
-            <select
+            <Select
               value={status}
-              onChange={(event) => resetPage(setStatus)(
-                STATUSES.includes(event.target.value as (typeof STATUSES)[number])
-                  ? (event.target.value as (typeof STATUSES)[number])
+              onChange={(next) => resetPage(setStatus)(
+                STATUSES.includes(next as (typeof STATUSES)[number])
+                  ? (next as (typeof STATUSES)[number])
                   : 'all',
               )}
+              options={[
+                { value: 'all', label: t('admin.reviews.all_statuses') },
+                { value: 'published', label: t('admin.reviews.published') },
+                { value: 'unpublished', label: t('admin.reviews.hidden') },
+              ]}
               className={adminSelect}
-            >
-              <option value="all">{t('admin.reviews.all_statuses')}</option>
-              <option value="published">{t('admin.reviews.published')}</option>
-              <option value="unpublished">{t('admin.reviews.hidden')}</option>
-            </select>
-            <Chevron />
+              aria-label={t('admin.reviews.all_statuses')}
+            />
           </label>
           <label className="relative">
             <span className="sr-only">{t('admin.reviews.sort_displayed_desc')}</span>
-            <select
+            <Select
               value={sort}
-              onChange={(event) => resetPage(setSort)(event.target.value as AdminReviewSort)}
+              onChange={(next) => resetPage(setSort)(next as AdminReviewSort)}
+              options={SORTS.map((value) => ({ value, label: t(`admin.reviews.sort_${value}`) }))}
               className={adminSelect}
-            >
-              {SORTS.map((value) => (
-                <option key={value} value={value}>{t(`admin.reviews.sort_${value}`)}</option>
-              ))}
-            </select>
-            <Chevron />
+              aria-label={t('admin.reviews.sort_displayed_desc')}
+            />
           </label>
         </div>
       </div>
@@ -221,16 +219,5 @@ export function ProductReviewsPanel({ productId }: { productId: number }) {
         )}
       </div>
     </div>
-  )
-}
-
-function Chevron() {
-  return (
-    <svg
-      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
-      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
   )
 }

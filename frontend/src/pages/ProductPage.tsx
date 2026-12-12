@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useParams } from 'react-router'
@@ -77,19 +77,22 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
   const confirmation = useOrderConfirmation()
   const buying = useRef(false)
   const [buyPending, setBuyPending] = useState(false)
-  const [quantity, setQuantity] = useState(1)
   /**
-   * Keeps the selected quantity inside the live stock (#22).
+   * The quantity the visitor asked for (#22).
    *
    * The detail refetches in the background, so the stock can shrink while the page
-   * is open. The clamp runs only when the bound really moved, so an unchanged
-   * number cannot cause an endless update loop.
+   * is open. The requested number is therefore stored as-is and the value that is
+   * displayed, added to the cart and bought is derived from the live stock during
+   * render — no effect writes state after a render, and a lowered stock shows its
+   * new maximum immediately. Every user change is already bounded by the stock of
+   * that moment (`ProductInfo.clampQuantity`), so the stored request stays a real
+   * user choice.
    */
-  useEffect(() => {
-    const stock = product.stockQuantity
-    if (typeof stock !== 'number' || stock <= 0) return
-    setQuantity((current) => (current > stock ? stock : current))
-  }, [product.stockQuantity])
+  const [requestedQuantity, setRequestedQuantity] = useState(1)
+  const stockQuantity = product.stockQuantity
+  const quantity = typeof stockQuantity === 'number' && stockQuantity > 0
+    ? Math.min(requestedQuantity, stockQuantity)
+    : requestedQuantity
   const [sort, setSort] = useState<ReviewSort>('newest')
   const [actionError, setActionError] = useState(false)
   // Reviews are paginated and sorted by the server; only the revealed slice is rendered.
@@ -235,7 +238,7 @@ function ProductContent({ product }: { product: EnrichedProduct }) {
       {(actionError || favorite.isError || ownQuery.isError) && <p role="alert" className="text-sm text-red-500">{t('common.load_error')}</p>}
       <div className="grid grid-cols-1 gap-6 rounded-2xl border border-border bg-surface p-4 sm:p-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
         <div className="min-w-0 lg:pr-4"><ProductGallery product={current} /></div>
-        <ProductInfo product={current} quantity={quantity} isFavorite={isFavorite} buyPending={buyPending} favoriteDisabled={!!account && (!favorite.isSuccess || favoriteMutation.isPending)} onQuantityChange={setQuantity}
+        <ProductInfo product={current} quantity={quantity} isFavorite={isFavorite} buyPending={buyPending} favoriteDisabled={!!account && (!favorite.isSuccess || favoriteMutation.isPending)} onQuantityChange={setRequestedQuantity}
           onAddToCart={count => cart.addProduct(product.id, count)} onBuyNow={buy}
           onToggleFavorite={() => { if (requireAccount()) favoriteMutation.mutate(!isFavorite) }} onShare={share} />
       </div>

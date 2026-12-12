@@ -306,7 +306,8 @@ describe('catalog filter drawer and URL synchronization', () => {
     fireEvent.click(screen.getByRole('button', { name: 'назад' }))
 
     await waitFor(() => expect(within(screen.getByTestId('catalog-grid')).getAllByRole('article')).toHaveLength(30))
-    expect(screen.queryByRole('dialog', { name: 'Фильтры' })).toBeNull()
+    // The approved exit animation keeps the drawer mounted until it has slid out.
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Фильтры' })).toBeNull())
 
     // Returning Forward to the filtered URL must not resurrect the discarded draft.
     fireEvent.click(screen.getByRole('button', { name: 'вперёд' }))

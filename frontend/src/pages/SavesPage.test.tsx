@@ -52,6 +52,40 @@ describe('private saved builds', () => {
     await waitFor(() => expect(deleted).toBe(true))
     await waitFor(() => expect(screen.queryByText('Private build')).toBeNull())
   })
+  it('keeps the confirmation inert and single-flight while the DELETE is in flight', async () => {
+    signedIn()
+    const pending: { resolve?: () => void } = {}
+    let deleteCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/compatibility')) return json({ build_id: 42, overall_status: 'unknown', items: [] })
+      if (url.endsWith('/42') && init.method === 'DELETE') {
+        deleteCalls += 1
+        await new Promise<void>((resolve) => { pending.resolve = resolve })
+        return new Response(null, { status: 204 })
+      }
+      return json(deleteCalls > 0 ? [] : [data])
+    }))
+
+    render(<MemoryRouter><SavesPage /></MemoryRouter>)
+    await screen.findByText('Private build')
+    fireEvent.click(screen.getByRole('button', { name: /Удалить.*Private build/i }))
+    const dialog = screen.getByRole('alertdialog')
+    const confirm = within(dialog).getByRole('button', { name: /Удалить/i })
+
+    fireEvent.click(confirm)
+
+    // The render-visible blocking state (not a ref read during render) disables the
+    // dialog and swallows Escape while the request is still in flight.
+    await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(true))
+    fireEvent.click(confirm)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    expect(deleteCalls).toBe(1)
+
+    // Once it settles, the dialog closes and the confirmed deletion is applied.
+    await act(async () => { pending.resolve?.() })
+    await waitFor(() => expect(screen.queryByText('Private build')).toBeNull())
+  })
 })
 
 describe('saved builds page-critical errors', () => {

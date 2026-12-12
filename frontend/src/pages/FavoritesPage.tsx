@@ -92,7 +92,7 @@ export function FavoritesPage() {
 
 /** Centred card shell of the two guest states: back button, no private data. */
 function GuestCard({ children }: { children: ReactNode }) {
-  return <div className="bg-surface-2 px-4 pt-24">
+  return <div className="px-4 pt-24">
     <div className="mx-auto w-full max-w-[1320px]">
       <BackButton className="mb-5" />
       <div className="mx-auto h-fit w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">{children}</div>

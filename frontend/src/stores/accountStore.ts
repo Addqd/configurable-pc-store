@@ -25,6 +25,16 @@ export type AccountResult = { success: true } | { success: false; error: string 
  */
 export type RestoreOutcome = 'authenticated' | 'guest' | 'unavailable'
 /**
+ * How far the answer to "is somebody signed in?" has progressed.
+ *
+ * The session lives in an HTTP-only refresh cookie, so the first paint cannot know
+ * whether a visitor is signed in. `restoring` is therefore the only honest starting
+ * state: it is neither a confirmed account nor a confirmed guest, and nothing may be
+ * rendered from it. `unavailable` is the same kind of "not known yet" state after a
+ * failed verification, while `guest` and `authenticated` are definitive answers.
+ */
+export type SessionPhase = 'restoring' | 'authenticated' | 'guest' | 'unavailable'
+/**
  * Read-only identity of one authenticated session.
  *
  * The account id alone cannot tell two logins of the same account apart, so the
@@ -41,6 +51,8 @@ type AccountRecord = { account: Account; password?: { salt: string; hash: string
 type AccountState = {
   accounts: Record<string, AccountRecord>
   activeAccountId: string | null
+  /** Resolution state of the session; `restoring` until an answer exists. */
+  sessionPhase: SessionPhase
   restore: () => Promise<RestoreOutcome>
   register: (email: string, username: string, displayName: string, password: string) => Promise<AccountResult>
   login: (identifier: string, password: string) => Promise<AccountResult>
@@ -54,6 +66,15 @@ type AccountState = {
 export const selectActiveAccount = (state: AccountState): Account | null =>
   state.activeAccountId ? state.accounts[state.activeAccountId]?.account ?? null : null
 export const selectIsAuthenticated = (state: AccountState): boolean => selectActiveAccount(state) !== null
+/**
+ * The single answer every consumer renders from.
+ *
+ * A verified account always wins over the recorded phase, so a login, a profile
+ * update or a page that already held an account can never be reported as a guest or
+ * as "still restoring".
+ */
+export const selectSessionPhase = (state: AccountState): SessionPhase =>
+  selectActiveAccount(state) ? 'authenticated' : state.sessionPhase
 
 const failure = (error: string): AccountResult => ({ success: false, error })
 const errorMessage = (error: unknown) => error instanceof ApiError && error.status === 409
@@ -105,13 +126,17 @@ function clearSession() {
   authReloadRequested = false
   setAccessToken(null)
   clearPrivateQueryCache()
-  useAccountStore.setState({ accounts: {}, activeAccountId: null })
+  useAccountStore.setState({ accounts: {}, activeAccountId: null, sessionPhase: 'guest' })
 }
 
 function acceptUser(user: UserOut) {
   const account = convert(user)
   authReloadRequested = false
-  useAccountStore.setState({ accounts: { [account.id]: { account } }, activeAccountId: account.id })
+  useAccountStore.setState({
+    accounts: { [account.id]: { account } },
+    activeAccountId: account.id,
+    sessionPhase: 'authenticated',
+  })
 }
 
 /**
@@ -144,7 +169,7 @@ export function isCurrentSession(captured: SessionIdentity): boolean {
 }
 
 export const useAccountStore = create<AccountState>()((_set, get) => ({
-  accounts: {}, activeAccountId: null,
+  accounts: {}, activeAccountId: null, sessionPhase: 'restoring',
   restore: async () => {
     if (restorePromise) return restorePromise
     // A verified account is already in memory: the cookie was exchanged for its
@@ -156,7 +181,10 @@ export const useAccountStore = create<AccountState>()((_set, get) => ({
         // `null` means the visitor simply has no session cookie: stay a guest and
         // leave public queries alone instead of treating it as an expired session.
         const restored = await refreshSession()
-        if (restored === null) return 'guest'
+        if (restored === null) {
+          if (version === epoch) useAccountStore.setState({ sessionPhase: 'guest' })
+          return 'guest'
+        }
         const user = await getMeApiV1AuthMeGet()
         if (version !== epoch) return selectActiveAccount(get()) ? 'authenticated' : 'guest'
         acceptUser(user)
@@ -165,7 +193,12 @@ export const useAccountStore = create<AccountState>()((_set, get) => ({
         // Only a confirmed rejection ends the session. A network failure or a 5xx
         // says nothing about the credential, so the session must survive it.
         const rejected = error instanceof ApiError && (error.status === 401 || error.status === 403)
-        if (version === epoch && rejected) clearSession()
+        // A concurrent login or logout already answered the question; its phase is
+        // the current one and must not be overwritten by this late failure.
+        if (version === epoch) {
+          if (rejected) clearSession()
+          else useAccountStore.setState({ sessionPhase: 'unavailable' })
+        }
         return rejected ? 'guest' : 'unavailable'
       }
     })()

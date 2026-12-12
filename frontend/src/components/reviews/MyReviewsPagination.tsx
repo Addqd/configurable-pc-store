@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { Select } from '../ui/select'
 
 interface MyReviewsPaginationProps {
   page: number
@@ -60,25 +61,14 @@ export function MyReviewsPagination({
     <div className="flex flex-col gap-4 border-t border-border pt-5 lg:flex-row lg:items-center lg:justify-between" data-testid="my-reviews-pagination" aria-busy={disabled}>
       <label className="flex items-center gap-2 text-sm text-text-primary">
         <span className="whitespace-nowrap">{t('my_reviews.page_size')}</span>
-        <span className="relative inline-flex">
-          <select
-            value={pageSize}
-            onChange={(event) => onPageSizeChange(Number(event.target.value))}
-            disabled={disabled}
-            className="pc-field h-9 w-16 appearance-none rounded-lg border border-border bg-surface pl-4 pr-6 text-sm text-text-primary transition-colors hover:border-border-hover focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
-            aria-label={t('my_reviews.page_size')}
-          >
-            {pageSizeOptions.map((size) => (
-              <option key={size} value={size}>{size}</option>
-            ))}
-          </select>
-          <svg
-            className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
-            viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"
-          >
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </span>
+        <Select
+          value={String(pageSize)}
+          onChange={(next) => onPageSizeChange(Number(next))}
+          options={pageSizeOptions.map((size) => ({ value: String(size), label: String(size) }))}
+          disabled={disabled}
+          className="pc-field h-9 w-[72px] rounded-lg border border-border bg-surface pl-4 pr-6 text-sm text-text-primary transition-colors hover:border-border-hover focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/25 disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label={t('my_reviews.page_size')}
+        />
       </label>
 
       <nav className="flex items-center justify-center gap-1.5" aria-label={t('my_reviews.pages')}>

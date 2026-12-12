@@ -3,7 +3,9 @@ import { knownError } from '../i18n/format'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { FiX, FiEye, FiEyeOff } from 'react-icons/fi'
 import { z } from 'zod'
+import { AnimatePresence, motion } from 'motion/react'
 import { useAccountStore, reloadAfterAuthChange } from '../stores/accountStore'
+import { useOverlayMotion } from '../lib/modalMotion'
 
 type Mode = 'login' | 'register'
 interface AuthModalProps { isOpen: boolean; onClose: () => void; defaultMode?: Mode }
@@ -58,12 +60,25 @@ function PasswordInput({ id, labelKey, value, onChange, error, autoComplete, pla
   )
 }
 
+/**
+ * One window with two modes, animated like every other storefront dialog.
+ *
+ * The presence host stays mounted for the whole lifetime of the app and only the
+ * keyed dialog is conditional, so closing runs the approved exit animation before
+ * React removes the form. `mode="wait"` keeps exactly one dialog on the screen even
+ * when the opening mode changes while the previous dialog is still animating out.
+ */
 export function AuthModal({ isOpen, onClose, defaultMode = 'login' }: AuthModalProps) {
-  return isOpen ? <AuthModalContent key={defaultMode} onClose={onClose} defaultMode={defaultMode} /> : null
+  return (
+    <AnimatePresence mode="wait">
+      {isOpen ? <AuthModalContent key={defaultMode} onClose={onClose} defaultMode={defaultMode} /> : null}
+    </AnimatePresence>
+  )
 }
 
 function AuthModalContent({ onClose, defaultMode = 'login' }: Omit<AuthModalProps, 'isOpen'>) {
   const { t } = useTranslation()
+  const { enter, exit, shift } = useOverlayMotion()
   const [mode, setMode] = useState<Mode>(defaultMode)
   const modalRef = useRef<HTMLDivElement>(null)
   const firstInputRef = useRef<HTMLInputElement>(null)
@@ -165,12 +180,22 @@ function AuthModalContent({ onClose, defaultMode = 'login' }: Omit<AuthModalProp
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto bg-black/55 p-4"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto p-4"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}
     >
-      <div
+      <motion.div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-black/55"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: enter }}
+        exit={{ opacity: 0, transition: exit }}
+      />
+      <motion.div
         ref={modalRef} role="dialog" aria-modal="true" aria-labelledby="auth-title"
         className="relative w-full max-w-[440px] max-h-[calc(100dvh-32px)] overflow-y-auto rounded-2xl bg-surface border border-border shadow-[0_20px_60px_rgba(0,0,0,.3)]"
+        initial={{ opacity: 0, y: shift }}
+        animate={{ opacity: 1, y: 0, transition: enter }}
+        exit={{ opacity: 0, y: shift, transition: exit }}
       >
         <button
           type="button" onClick={onClose} aria-label={t('auth.close')}
@@ -242,7 +267,7 @@ function AuthModalContent({ onClose, defaultMode = 'login' }: Omit<AuthModalProp
             </form>
           )}
         </div>
-      </div>
+      </motion.div>
     </div>
   )
 }

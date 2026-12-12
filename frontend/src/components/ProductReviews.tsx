@@ -2,13 +2,16 @@ import { localeDateTime } from '../i18n/format'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { FiChevronDown } from 'react-icons/fi'
+import { AnimatePresence } from 'motion/react'
 import cubeIcon from '../assets/logo/cube.png'
 import { ReviewForm, type NewReview } from './ReviewForm'
 import { StarRating } from './StarRating'
 import { ExpandableText } from './ExpandableText'
 import type { Review } from '../data/productDetails'
 import { ProductReviewsSkeleton } from './skeletons/StoreSkeletons'
+import { Select } from './ui/select'
 import { REVIEW_BATCH } from '../data/reviewPaging'
+import { initials } from '../lib/initials'
 
 export type ReviewSort = 'newest' | 'oldest' | 'rating'
 
@@ -61,19 +64,17 @@ export function ProductReviews({ reviews, rating, reviewCount, sort, onSortChang
             className="inline-flex items-center gap-2 rounded-xl border border-primary px-4 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary-light"
           >{ownReview ? t('reviews.edit') : t('product.reviews.write')}</button>
           {ownReview && <button type="button" onClick={onDeleteReview} className="text-sm text-text-muted hover:text-primary">{t('reviews.delete')}</button>}
-          <label className="relative inline-flex min-w-[140px] items-center justify-between overflow-hidden rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text-primary">
-            <span>{t('product.reviews.sort_' + sort)}</span>
-            <select
-              value={sort}
-              onChange={(event) => onSortChange(event.target.value as ReviewSort)}
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              aria-label={t('product.reviews.sort_label')}
-            >
-              <option value="newest">{t('product.reviews.sort_newest')}</option>
-              <option value="oldest">{t('product.reviews.sort_oldest')}</option>
-              <option value="rating">{t('product.reviews.sort_rating')}</option>
-            </select>
-          </label>
+          <Select
+            value={sort}
+            onChange={(next) => onSortChange(next as ReviewSort)}
+            options={[
+              { value: 'newest', label: t('product.reviews.sort_newest') },
+              { value: 'oldest', label: t('product.reviews.sort_oldest') },
+              { value: 'rating', label: t('product.reviews.sort_rating') },
+            ]}
+            className="min-w-[140px] rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-text-primary transition-colors hover:border-border-hover focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/25"
+            aria-label={t('product.reviews.sort_label')}
+          />
         </div>
       </div>
 
@@ -176,13 +177,13 @@ export function ProductReviews({ reviews, rating, reviewCount, sort, onSortChang
           )}
         </>
       )}
-      {openForm && <ReviewForm onSubmit={onAddReview} onClose={() => setOpenForm(false)} initialReview={ownReview ? { author: ownReview.author, rating: ownReview.rating, text: ownReview.text } : accountName ? { author: accountName, rating: 5, text: '' } : undefined} />}
+      {/* The presence host stays mounted for the whole section lifetime, so closing
+          the form runs its exit animation before React removes it. */}
+      <AnimatePresence>
+        {openForm && <ReviewForm key="review-form" onSubmit={onAddReview} onClose={() => setOpenForm(false)} initialReview={ownReview ? { author: ownReview.author, rating: ownReview.rating, text: ownReview.text } : accountName ? { author: accountName, rating: 5, text: '' } : undefined} />}
+      </AnimatePresence>
     </section>
   )
-}
-
-function initials(name: string): string {
-  return name.split(' ').filter(Boolean).map((word) => word[0]?.toUpperCase() ?? '').join('').slice(0, 2)
 }
 
 /**

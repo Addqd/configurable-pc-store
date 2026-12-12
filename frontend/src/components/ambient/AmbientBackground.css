@@ -1,0 +1,167 @@
+/* ==========================================================================
+   Ambient storefront background — dark theme only
+   --------------------------------------------------------------------------
+   Two fog-like light fields that run along the outer left and right viewport
+   edges over the full height of the window and fade inward over a short
+   horizontal distance. Nothing is concentrated in the middle of the page, and the
+   central content column keeps a wide dark gap to either side.
+
+   Four nested owners keep every animated property under exactly one writer, so
+   no two GSAP animations can fight over the same element:
+
+     1. `.pc-ambient`         fixed host: the approved image + clipping
+     2. `.pc-ambient__scroll` scroll displacement only (ScrollTrigger, `y`)
+     3. `.pc-ambient__glow`   breathing envelope only (opacity + `scaleX`)
+     4. `.pc-ambient__tint`   colour crossfade only (opacity, ice <-> violet)
+
+   The base image is static: it is never transformed, scaled or faded by either
+   animation. Everything that moves is a separate gradient layer above it, so the
+   dot grid of the image stays completely stationary.
+
+   The light theme has no ambient background at all (that feature was cancelled):
+   the host is hidden below and its timelines are paused, so the light storefront
+   shows only its plain `bg-surface-2` surface.
+
+   The host is `z-index: -1`: a fixed layer at `z-index: 0` would paint above
+   static in-flow content (CSS painting order), while a negative layer paints
+   behind all of it but still above the canvas. That is also why `body` is
+   transparent in the dark theme only — see `index.css`.
+   ========================================================================== */
+
+.pc-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+
+  /*
+   * Peak alpha of a glow at the very viewport edge, before the breathing
+   * envelope. Combined with the 0.50 - 0.83 breathing range this stays a faint
+   * light: the surface below it is `#08090c`, so even the strongest state only
+   * lifts the edge towards a dark blue-grey.
+   */
+  --pc-ambient-peak-alpha: 0.15;
+}
+
+/* Light theme: the feature does not exist. Fullscreen error pages and the admin
+   area: hidden and suspended. Both are invisible *and* paused (the component
+   pauses its timelines for the same two conditions). */
+.pc-ambient[data-theme='light'],
+.pc-ambient[data-suspended='true'] {
+  visibility: hidden;
+}
+
+/* --------------------------------------------------------------------------
+   Layer 1 — the single approved static background image
+   -------------------------------------------------------------------------- */
+.pc-ambient__base {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 50%;
+  user-select: none;
+}
+
+/* --------------------------------------------------------------------------
+   Layer 2 — scroll displacement (GSAP writes `transform: translate` here only)
+   -------------------------------------------------------------------------- */
+.pc-ambient__scroll {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+
+/* --------------------------------------------------------------------------
+   Layer 3 — one glow per viewport edge (GSAP writes opacity + scaleX here only)
+
+   The field is narrow: `clamp(180px, 19vw, 560px)` is ~486 px at the approved
+   2560 x 1440 baseline, so the strongest breath reaches ~535 px inward and the
+   storefront content (which starts at x ≈ 620 px) stays well clear of it.
+
+   It is also full-height: the light runs along the whole viewport edge, so the
+   illumination is a continuous vertical band instead of a patch centred on the
+   middle of the page. Its two vertical ends coincide with the window edges, where
+   the glow simply leaves the screen — there is no visible horizontal cut.
+   `transform-origin` sits on the outer edge, so growing `scaleX` pushes the light
+   *inward* rather than spreading it in both directions.
+   -------------------------------------------------------------------------- */
+.pc-ambient__glow {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: clamp(180px, 19vw, 560px);
+  opacity: 0.5;
+  will-change: opacity, transform;
+  /* Fallback direction; each side below overrides it with its own edge. */
+  --pc-ambient-fade-angle: 90deg;
+}
+
+/* Left: from x = 0 towards positive x. */
+.pc-ambient__glow[data-side='left'] {
+  left: 0;
+  transform-origin: left center;
+  --pc-ambient-fade-angle: 90deg;
+}
+
+/* Right: from x = viewport width towards negative x — the mirror image. */
+.pc-ambient__glow[data-side='right'] {
+  right: 0;
+  transform-origin: right center;
+  --pc-ambient-fade-angle: 270deg;
+}
+
+/* --------------------------------------------------------------------------
+   Layer 4 — the two endpoint colours of a glow, crossfaded by GSAP
+   One horizontal field each, identical in shape and mirrored in direction. The
+   gradient runs from the outer viewport edge (0 %) inward to the far end of the
+   field (100 %), and the alpha is constant along the vertical axis of the band:
+     - the alpha ladder below is the approved one, with the strongest light in
+       roughly the first quarter of the field and the same peak alpha as before;
+     - the field is fully transparent exactly at its inner boundary, so the light
+       reaches the storefront content as nothing at all — no edge, strip or beam;
+     - no radial or elliptical component remains, so the illumination cannot
+       collapse into a round hotspot in the middle of the page.
+   -------------------------------------------------------------------------- */
+.pc-ambient__tint {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+/* Ice Blue — #67C9FF */
+.pc-ambient__tint--ice {
+  background-image: linear-gradient(
+    var(--pc-ambient-fade-angle),
+    rgba(103, 201, 255, var(--pc-ambient-peak-alpha)) 0%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 24%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 43%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.24)) 55%,
+    rgba(103, 201, 255, calc(var(--pc-ambient-peak-alpha) * 0.07)) 78%,
+    rgba(103, 201, 255, 0) 100%
+  );
+}
+
+/* Neon Violet — #8954FF */
+.pc-ambient__tint--violet {
+  background-image: linear-gradient(
+    var(--pc-ambient-fade-angle),
+    rgba(137, 84, 255, var(--pc-ambient-peak-alpha)) 0%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.78)) 24%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.5)) 43%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.24)) 55%,
+    rgba(137, 84, 255, calc(var(--pc-ambient-peak-alpha) * 0.07)) 78%,
+    rgba(137, 84, 255, 0) 100%
+  );
+}
+
+/* Reduced motion stops the compositor hints together with the animation itself. */
+@media (prefers-reduced-motion: reduce) {
+  .pc-ambient__scroll,
+  .pc-ambient__glow {
+    will-change: auto;
+  }
+}

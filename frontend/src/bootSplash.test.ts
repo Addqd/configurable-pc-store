@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import indexHtml from '../index.html?raw'
-import appSource from './App.tsx?raw'
+import appSource from './router/RootLayout.tsx?raw'
 import { detectBrowserLanguage, initialLanguage } from './i18n'
 
 /**
@@ -231,7 +231,9 @@ describe('boot splash document', () => {
     expect(splashMarkup).not.toMatch(/aria-busy|data-loading/)
   })
 
-  it('is removed by the existing App effect once React paints', () => {
+  it('is removed by the root-layout effect once React paints', () => {
+    // The shell effects moved out of `App.tsx` into the router layout; this is the
+    // file that now owns the first-paint removal.
     expect(appSource).toContain("document.getElementById('boot-splash')?.remove()")
     expect(appSource).toMatch(/useLayoutEffect\(\(\) => \{ document\.getElementById\('boot-splash'\)\?\.remove\(\) \}, \[\]\)/)
     // No timer, delay or request tracking is attached to the removal.
@@ -291,7 +293,8 @@ describe('boot splash language', () => {
   })
 
   it('keeps one wording for the document title in the splash and in React', () => {
-    // `LangUpdater` in App.tsx is the post-mount owner of the same two titles.
+    // `LangUpdater` in `router/RootLayout.tsx` is the post-mount owner of the same
+    // two titles.
     expect(languageScript).toContain(EN_TITLE)
     expect(languageScript).toContain(RU_TITLE)
     expect(appSource).toContain(EN_TITLE)

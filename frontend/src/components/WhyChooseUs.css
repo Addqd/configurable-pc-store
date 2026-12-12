@@ -1,0 +1,111 @@
+/* ==========================================================================
+   «Почему выбирают нас» — seven benefits as real cards
+   --------------------------------------------------------------------------
+   Layout is one 12-column grid: the first four cards take 3 columns each
+   (row of four), the last three take 4 columns each (row of three). Both rows
+   therefore fill the same width, which is the arrangement of the approved
+   references, and every card in a row has the same size.
+
+   Themes use the project tokens only:
+   - light: pale panel (`--color-surface-3`), white cards, dark text, blue icons;
+   - dark:  the page surface for the panel, charcoal cards (`--color-surface-3`),
+            light text, ice-blue icons (`--color-primary` in the dark palette).
+   ========================================================================== */
+.pc-why {
+  padding: 28px;
+  border-radius: 14px;
+  background-color: var(--color-surface-3);
+}
+
+.dark .pc-why {
+  background-color: var(--color-surface-2);
+}
+
+.pc-why__heading {
+  font-family: "Tektur Variable", var(--font-sans);
+  font-size: clamp(22px, 1.8vw, 28px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--color-text-primary);
+}
+
+.pc-why__grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 15px;
+  margin-top: 18px;
+  list-style: none;
+}
+
+.pc-why__card {
+  grid-column: span 3;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background-color: var(--color-surface);
+}
+
+/* Row 2: the remaining three cards split the same width into thirds. */
+.pc-why__card:nth-child(n + 5) {
+  grid-column: span 4;
+}
+
+.dark .pc-why__card {
+  background-color: var(--color-surface-3);
+}
+
+.pc-why__icon {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  color: var(--color-primary);
+  stroke-width: 1.75;
+}
+
+.pc-why__text {
+  min-width: 0;
+}
+
+.pc-why__title {
+  font-family: "Tektur Variable", var(--font-sans);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--color-text-primary);
+}
+
+.pc-why__description {
+  margin-top: 6px;
+  font-family: "Inter Variable", var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+/* Below the approved desktop width the same cards fall back to two and then to
+   one column. No additional mobile-specific composition is introduced. */
+@media (max-width: 1199px) {
+  .pc-why__card {
+    grid-column: span 6;
+  }
+
+  .pc-why__card:nth-child(n + 5) {
+    grid-column: span 6;
+  }
+}
+
+@media (max-width: 639px) {
+  .pc-why {
+    padding: 20px;
+  }
+
+  .pc-why__card,
+  .pc-why__card:nth-child(n + 5) {
+    grid-column: span 12;
+  }
+}

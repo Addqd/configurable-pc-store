@@ -359,3 +359,23 @@ describe('ProductReviews store replies', () => {
     }
   })
 })
+
+describe('ProductReviews author avatar', () => {
+  it('keeps the review avatar on the shared initials and styling', () => {
+    render(<ProductReviews {...base} reviews={[review(1, 'Олег Николаев')]} />)
+
+    const avatar = screen.getByText('ОН')
+    // The user avatar reuses this exact box: circle, primary-light fill, primary text.
+    expect(avatar.className).toContain('h-10 w-10')
+    expect(avatar.className).toContain('rounded-full')
+    expect(avatar.className).toContain('bg-primary-light')
+    expect(avatar.className).toContain('text-primary')
+    expect(avatar.className).toContain('font-semibold')
+  })
+
+  it('shows one initial for a one-word author, from the shared helper', () => {
+    render(<ProductReviews {...base} reviews={[review(1, 'DarkKnight')]} />)
+
+    expect(screen.getByText('D')).toBeTruthy()
+  })
+})

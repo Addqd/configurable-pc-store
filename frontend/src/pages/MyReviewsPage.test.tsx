@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router'
 import { render } from '../test-utils'
+import { openOptionValues, selectOption, selectedOptionValue } from '../test-select'
 import { MyReviewsPage } from './MyReviewsPage'
 import App from '../App'
 import { clearPrivateQueryCache, isPrivateQueryKey, queryClient } from '../api/queryClient'
@@ -367,10 +368,10 @@ describe('my reviews page — pagination', () => {
     renderPage('/account/reviews?page=3&page_size=10')
     await screen.findAllByTestId('my-review-card')
 
-    const select = screen.getByLabelText('Показывать по') as HTMLSelectElement
-    expect([...select.options].map(option => option.value)).toEqual(['10', '20', '50'])
+    const select = screen.getByLabelText('Показывать по')
+    expect(openOptionValues(select)).toEqual(['10', '20', '50'])
 
-    fireEvent.change(select, { target: { value: '50' } })
+    selectOption(select, '50')
     await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page_size')).toBe('50'))
     const call = lastReviewCall(fetchMock)
     expect(call.searchParams.get('page')).toBe('1')
@@ -407,7 +408,7 @@ describe('my reviews page — pagination', () => {
     )
     await screen.findAllByTestId('my-review-card')
 
-    fireEvent.change(screen.getByLabelText('Показывать по'), { target: { value: '20' } })
+    selectOption(screen.getByLabelText('Показывать по'), '20')
     await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page_size')).toBe('20'))
     // The controls stay disabled while the new response is pending, so the next
     // navigation only becomes possible with the authoritative page.
@@ -475,7 +476,7 @@ describe('my reviews page — pagination', () => {
     expect(await screen.findByText('Показано 21–30 из 41')).toBeTruthy()
 
     // Fifty per page: a single page in total.
-    fireEvent.change(screen.getByLabelText('Показывать по'), { target: { value: '50' } })
+    selectOption(screen.getByLabelText('Показывать по'), '50')
     expect(await screen.findByText('Показано 1–41 из 41')).toBeTruthy()
 
     // The restored page is no longer cached: Back has to fetch it again. The query key
@@ -504,8 +505,8 @@ describe('my reviews page — pagination', () => {
     expect(lastReviewCall(fetchMock).searchParams.get('page')).toBe('3')
     expect(screen.queryByText('Показано 21–30 из 41')).toBeNull()
     expect(screen.getAllByTestId('my-review-card')).toHaveLength(41)
-    expect((screen.getByLabelText('Показывать по') as HTMLSelectElement).value).toBe('50')
-    expect((screen.getByLabelText('Показывать по') as HTMLSelectElement).disabled).toBe(true)
+    expect(selectedOptionValue(screen.getByLabelText('Показывать по'))).toBe('50')
+    expect((screen.getByLabelText('Показывать по') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('Показано 1–41 из 41')).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Следующая страница' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Предыдущая страница' }) as HTMLButtonElement).disabled).toBe(true)
@@ -515,8 +516,8 @@ describe('my reviews page — pagination', () => {
     // together, and page 3 really does exist.
     expect(await screen.findByText('Показано 21–30 из 41')).toBeTruthy()
     expect(screen.getAllByTestId('my-review-card')).toHaveLength(10)
-    expect((screen.getByLabelText('Показывать по') as HTMLSelectElement).value).toBe('10')
-    expect((screen.getByLabelText('Показывать по') as HTMLSelectElement).disabled).toBe(false)
+    expect(selectedOptionValue(screen.getByLabelText('Показывать по'))).toBe('10')
+    expect((screen.getByLabelText('Показывать по') as HTMLButtonElement).disabled).toBe(false)
     expect(window.location.search).toContain('page=3')
     expect(window.location.search).toContain('page_size=10')
     expect(screen.getByRole('button', { current: 'page' }).textContent).toBe('3')
@@ -721,7 +722,7 @@ describe('my reviews page — session isolation', () => {
     // A second account-7 request is left in flight while the session changes.
     heldPageSize = 20
     gate = new Promise((resolve) => { gateControl.open = resolve })
-    fireEvent.change(screen.getByLabelText('Показывать по'), { target: { value: '20' } })
+    selectOption(screen.getByLabelText('Показывать по'), '20')
     await waitFor(() => expect(lastReviewCall(fetchMock).searchParams.get('page_size')).toBe('20'))
 
     // The session change drops the private cache, exactly like logout does.

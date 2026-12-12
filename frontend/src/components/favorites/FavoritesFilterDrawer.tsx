@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AnimatePresence, motion } from 'motion/react'
 import { FiX, FiFilter, FiChevronDown } from 'react-icons/fi'
 import { catalogDisplay } from '../../i18n/catalogDisplay'
 import { DEFAULT_FILTERS, SORT_OPTIONS, type FilterState } from '../../data/catalogModel'
 import type { FilterOptionsOut } from '../../api/generated/model'
 import { Skeleton } from '../ui/skeleton'
+import { customScrollbarClass } from '../ui/custom-scroll-area'
+import { useOverlayMotion } from '../../lib/modalMotion'
 
 interface Props {
   open: boolean
@@ -66,6 +69,7 @@ function OptionsPlaceholder() {
  */
 export function FavoritesFilterDrawer({ open, filters, onFiltersChange, onApply, onClose, options: data, optionsLoading = false, optionsError = false, onRetryOptions }: Props) {
   const { t } = useTranslation()
+  const { enter, exit, offscreenX } = useOverlayMotion()
   const [collapsed, setCollapsed] = useState<Section[]>([])
   const panelRef = useRef<HTMLDivElement>(null)
   const available = data?.categories.map(item => item.name) ?? []
@@ -107,8 +111,6 @@ export function FavoritesFilterDrawer({ open, filters, onFiltersChange, onApply,
     document.body.style.overflow = 'hidden'
     return () => { document.removeEventListener('keydown', handleKeyDown); document.body.style.overflow = previousOverflow; previous?.focus() }
   }, [open, onClose])
-  if (!open) return null
-
   const section = (key: Section, contents: ReactNode) => <section key={key} className="border-b border-border pb-4 last:border-b-0">
     <button type="button" aria-expanded={!collapsed.includes(key)} onClick={() => toggle(key)} className="mb-2 flex w-full items-center justify-between py-1 text-left text-sm font-semibold text-text-primary">
       {t(sectionKeys[key])}<FiChevronDown aria-hidden="true" className={`h-4 w-4 transition-transform ${collapsed.includes(key) ? '-rotate-90' : ''}`} />
@@ -120,14 +122,17 @@ export function FavoritesFilterDrawer({ open, filters, onFiltersChange, onApply,
     {field === 'colors' && <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-full border border-border" style={{ backgroundColor: dotColors[name] ?? '#9ca3af' }} />}
     <span>{catalogDisplay(name)}</span>
   </label>
-  return <>
-    <div className="fixed inset-x-0 bottom-0 top-[64px] z-[60] bg-black/50" onClick={onClose} aria-hidden="true" data-testid="favorites-filter-backdrop" />
-    <div ref={panelRef} role="dialog" aria-modal="true" aria-label={t('catalog.filter.title')} className="fixed left-0 top-[64px] z-[70] flex h-[calc(100dvh-64px)] w-full max-w-[420px] flex-col border-r border-border bg-surface shadow-xl md:w-[35vw] md:min-w-[300px]">
+  return <AnimatePresence>
+    {open ? <Fragment key="favorites-filter-drawer">
+    <motion.div aria-hidden="true" className="fixed inset-x-0 bottom-0 top-[64px] z-[60] bg-black/50" onClick={onClose} data-testid="favorites-filter-backdrop"
+      initial={{ opacity: 0 }} animate={{ opacity: 1, transition: enter }} exit={{ opacity: 0, transition: exit }} />
+    <motion.div ref={panelRef} role="dialog" aria-modal="true" aria-label={t('catalog.filter.title')} className="fixed left-0 top-[64px] z-[70] flex h-[calc(100dvh-64px)] w-full max-w-[420px] flex-col border-r border-border bg-surface shadow-xl md:w-[35vw] md:min-w-[300px]"
+      initial={{ x: offscreenX }} animate={{ x: 0, transition: enter }} exit={{ x: offscreenX, transition: exit }}>
       <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-4">
         <div className="flex items-center gap-2 text-text-primary"><FiFilter className="h-5 w-5" /><h2 className="text-lg font-semibold">{t('catalog.filter.title')}</h2></div>
         <button type="button" data-favorites-filter-close onClick={onClose} aria-label={t('catalog.filter.close')} className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-text-primary hover:bg-surface-3"><FiX className="h-5 w-5" /></button>
       </div>
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+      <div className={`min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 ${customScrollbarClass}`}>
         {section('sort', SORT_OPTIONS.map(option => <label key={option.value} className="flex cursor-pointer items-center gap-2.5 text-sm text-text-primary hover:text-primary"><input type="radio" name="favorites-sort" checked={filters.sort === option.value} onChange={() => onFiltersChange({ ...filters, sort: option.value })} className="h-4 w-4 accent-primary" />{t('catalog.sort.' + option.value)}</label>))}
         {filters.saleOnly && <div className="rounded-lg border border-border bg-surface-3 p-3 text-sm text-text-primary">
           <label className="flex cursor-pointer items-center gap-2.5">
@@ -157,6 +162,7 @@ export function FavoritesFilterDrawer({ open, filters, onFiltersChange, onApply,
         <button type="button" onClick={() => onFiltersChange({ ...DEFAULT_FILTERS, categories: [], types: [], colors: [], manufacturers: [] })} className="h-10 flex-1 rounded-lg border border-border bg-surface-3 text-sm font-medium text-text-primary hover:border-border-hover">{t('catalog.filter.reset')}</button>
         <button type="button" onClick={onApply} className="h-10 flex-1 rounded-lg bg-primary text-sm font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('catalog.filter.apply')}</button>
       </div>
-    </div>
-  </>
+    </motion.div>
+    </Fragment> : null}
+  </AnimatePresence>
 }

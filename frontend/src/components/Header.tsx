@@ -6,16 +6,16 @@ import { useUIStore } from '../stores/uiStore'
 import { useThemeStore } from '../stores/themeStore'
 import { useServerCart } from '../api/useServerCart'
 import { useGetUserApiV1AdminUsersUserIdGet } from '../api/generated/client'
-import { useAccountStore, selectActiveAccount } from '../stores/accountStore'
+import { useAccountStore, selectActiveAccount, selectSessionPhase } from '../stores/accountStore'
 import { FiMenu, FiSearch, FiShoppingCart, FiChevronDown, FiX } from 'react-icons/fi'
 import { Link, useNavigate } from 'react-router'
 import lightLogo from '../assets/logo/pc builder logo.png'
 import darkLogo from '../assets/logo/pc builder logo dark.png'
-import placeholder from '../assets/placeholder.jpg'
 import { NavigationMenu } from './NavigationMenu'
 import { SearchDropdown } from './SearchDropdown'
 import { ProfileDropdown } from './ProfileDropdown'
 import { HeaderPopup } from './HeaderPopup'
+import { UserAvatar, AvatarPlaceholder } from './UserAvatar'
 
 /** Each page already renders its Header; authentication is shared through stores. */
 export function Header() {
@@ -27,6 +27,11 @@ export function Header() {
     closeSearch, setSearchQuery, searchQuery, closeNav, closeProfile, openAuthModal,
   } = useUIStore()
   const account = useAccountStore(selectActiveAccount)
+  // The session is resolved asynchronously (`RootLayout` restores it through the
+  // account store), so "no account" is not proof of a guest. Only a confirmed
+  // `guest` phase may render the guest avatar and its sign-in label.
+  const sessionPhase = useAccountStore(selectSessionPhase)
+  const sessionKnown = sessionPhase !== 'restoring' && sessionPhase !== 'unavailable'
   const logout = useAccountStore((s) => s.logout)
   const { cart } = useServerCart()
   const totalItems = cart.data?.item_count ?? 0
@@ -43,7 +48,7 @@ export function Header() {
   const headerRef = useRef<HTMLElement>(null)
   const navButtonRef = useRef<HTMLButtonElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const avatarRef = useRef<HTMLImageElement>(null)
+  const avatarRef = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -77,7 +82,7 @@ export function Header() {
   }, [searchQuery, closeSearch, navigate])
 
   const currentUser = account
-    ? { name: account.displayName, email: account.email, avatar: account.avatar || placeholder }
+    ? { name: account.displayName, email: account.email, avatar: account.avatar }
     : null
 
   return (
@@ -153,19 +158,46 @@ export function Header() {
           )}
         </Link>
         <div className="relative shrink-0">
+          {/*
+            One control for every session state, with one geometry.
+
+            The button is the approved guest composition: a 32px circle, a 6px gap
+            and a 14px label line, i.e. 52px of content. Centred in the 64px row it
+            leaves exactly 6px above and below. The same 52px box is used by the
+            unresolved placeholder and by the signed-in avatar, so the session being
+            restored can never reflow the header — the circle is optionally followed
+            by the label and the column stays vertically centred.
+
+            `-mx-1.5` keeps the control's contribution to the row at the previous
+            40px: the circle, cart, selectors and search field keep their positions
+            and the extra width only enlarges the clickable area into the 12px gap.
+          */}
           <button
             onClick={() => account ? toggleProfile() : openAuthModal('login')}
-            className="w-10 h-10 flex items-center justify-center rounded-full hover:opacity-80 transition-opacity"
-            aria-label={t('header.profile_label')}
+            className="-mx-1.5 flex h-[52px] w-[52px] flex-col items-center justify-center gap-[6px] rounded-full hover:opacity-80 transition-opacity"
+            aria-label={sessionPhase === 'guest' ? t('header.sign_in') : t('header.profile_label')}
           >
-            <img
-              ref={avatarRef}
-              src={currentUser?.avatar || placeholder}
-              onError={(e) => { e.currentTarget.src = placeholder }}
-              alt=""
-              className="w-8 h-8 rounded-full object-cover"
-            />
-            {account && <FiChevronDown className="w-3.5 h-3.5 ml-1 text-text-muted" />}
+            <span className="flex items-center">
+              {sessionKnown ? (
+                <UserAvatar
+                  ref={avatarRef}
+                  name={account?.displayName ?? ''}
+                  src={account?.avatar}
+                  guest={sessionPhase === 'guest'}
+                  size="sm"
+                />
+              ) : (
+                <AvatarPlaceholder size="sm" />
+              )}
+              {account && <FiChevronDown className="w-3.5 h-3.5 ml-1 text-text-muted" />}
+            </span>
+            {sessionPhase === 'guest' && (
+              /* A block inside the button, directly under the circle and on the
+                 circle's centre axis; the 52px column centres it horizontally. */
+              <span className="text-[12px] leading-[14px] font-medium whitespace-nowrap text-text-secondary">
+                {t('header.sign_in')}
+              </span>
+            )}
           </button>
         </div>
         {navOpen && (

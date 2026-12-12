@@ -1,13 +1,42 @@
 {
   "home": {
-    "catalog_cta": "Browse the full catalog",
-    "catalog_description": "Thousands of components, prebuilt PCs, peripherals and accessories from leading brands. Find everything you need for your PC in one place.",
-    "catalog_button": "Go to catalog",
-    "builder_cta": "Build your PC",
-    "builder_description": "The PC Configurator helps you pick compatible components and calculate the build cost.",
-    "builder_button": "Go to configurator",
+    "catalog_title": "Catalog",
+    "catalog_description": "A wide range of computer products, from components to accessories",
+    "catalog_button": "Open catalog",
+    "builder_title": "PC Configurator",
+    "builder_description": "Build your ideal PC",
+    "builder_button": "Open configurator",
     "why_choose_us": "Why choose us",
-    "why_choose_us_alt": "Why customers choose us: quality guarantee, fast delivery, expert support, fair prices, PC configurator, rare components, prebuilt PCs",
+    "benefits": {
+      "assortment": {
+        "title": "Wide assortment",
+        "description": "Components, prebuilt PCs and peripherals"
+      },
+      "configurator": {
+        "title": "PC Configurator",
+        "description": "Create builds for your own tasks"
+      },
+      "compatibility": {
+        "title": "Compatibility check",
+        "description": "Conflicts are detected while the build is created"
+      },
+      "reviews": {
+        "title": "Chosen by customers",
+        "description": "Read reviews to see whether a product suits you"
+      },
+      "filtering": {
+        "title": "Easy selection",
+        "description": "Search, categories and product filters"
+      },
+      "support": {
+        "title": "Active support",
+        "description": "The team will help you and answer your questions"
+      },
+      "trust": {
+        "title": "Trust in us",
+        "description": "Fair and advantageous offers"
+      }
+    },
     "categories": {
       "prebuilt": "Prebuilt PCs",
       "gpu": "Graphics Cards",
@@ -30,6 +59,7 @@
     "menu_label": "Open menu",
     "cart_label": "Cart",
     "profile_label": "Profile",
+    "sign_in": "Sign in",
     "search_placeholder": "Search components, builds and accessories...",
     "search_clear": "Clear search",
     "search_results": "Products",

@@ -1,8 +1,10 @@
 import { useTranslation } from 'react-i18next'
 import { useEffect, useRef, useState } from 'react'
 import { FiX } from 'react-icons/fi'
+import { motion } from 'motion/react'
 import { DiscardChangesDialog } from './DiscardChangesDialog'
 import { isDraftDirty } from '../utils/draftComparison'
+import { useOverlayMotion } from '../lib/modalMotion'
 
 export interface NewReview {
   author: string
@@ -18,6 +20,7 @@ interface ReviewFormProps {
 
 export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps) {
   const { t } = useTranslation()
+  const { enter, exit, shift } = useOverlayMotion()
   const [author, setAuthor] = useState(initialReview?.author ?? '')
   const [rating, setRating] = useState(initialReview?.rating ?? 5)
   const [text, setText] = useState(initialReview?.text ?? '')
@@ -145,11 +148,21 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
       onMouseDown={(event) => { if (event.target === event.currentTarget && !confirmDiscard) requestClose() }}
       onKeyDown={handleKeyDown}
     >
-      <div ref={modal} className="w-full max-w-md rounded-2xl bg-surface p-5 shadow-xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="review-form-title">
+      <motion.div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-black/60"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: enter }}
+        exit={{ opacity: 0, transition: exit }}
+      />
+      <motion.div ref={modal} className="relative w-full max-w-md rounded-2xl bg-surface p-5 shadow-xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="review-form-title"
+        initial={{ opacity: 0, y: shift }}
+        animate={{ opacity: 1, y: 0, transition: enter }}
+        exit={{ opacity: 0, y: shift, transition: exit }}>
         <div className="mb-4 flex items-center justify-between">
           <h3 id="review-form-title" className="text-lg font-bold text-text-primary">{t('product.reviews.write')}</h3>
           <button type="button" onClick={requestClose} disabled={isSubmitting} className="rounded-lg p-1 text-text-muted transition-colors hover:bg-surface-3 hover:text-text-primary disabled:cursor-default disabled:opacity-40" aria-label={t('reviews.close_form')}>
@@ -193,7 +206,7 @@ export function ReviewForm({ onSubmit, onClose, initialReview }: ReviewFormProps
             <button type="submit" disabled={isSubmitting} className="flex-1 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-hover disabled:cursor-default disabled:opacity-50 dark:text-[#08090C]">{t('reviews.submit')}</button>
           </div>
         </form>
-      </div>
+      </motion.div>
 
       {/* #10: the confirmation sits above the form and keeps every typed value. */}
       <DiscardChangesDialog

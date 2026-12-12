@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { AnimatePresence, motion } from 'motion/react'
 import { useAccountStore, currentSessionIdentity, isCurrentSession } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
@@ -27,6 +28,7 @@ import { ApiError } from '../api/transport'
 import { isDraftDirty, normalizeText } from '../utils/draftComparison'
 import { DiscardChangesDialog } from '../components/DiscardChangesDialog'
 import { BuilderCompatibilitySkeleton } from '../components/skeletons/BuilderSkeletons'
+import { useOverlayMotion } from '../lib/modalMotion'
 
 /** Component items of one configuration, the exact payload the server checks. */
 function selectionItems(selections: BuilderSelections): BuildSelectionItem[] {
@@ -35,6 +37,7 @@ function selectionItems(selections: BuilderSelections): BuildSelectionItem[] {
 
 export function BuilderPage() {
   const { t } = useTranslation()
+  const { enter, exit, shift } = useOverlayMotion()
   const [confirmAction, setConfirmAction] = useState<'clear' | null>(null)
   const [conflictModalFor, setConflictModalFor] = useState<string | null>(null)
   const [cartError, setCartError] = useState('')
@@ -279,14 +282,18 @@ export function BuilderPage() {
   }
 
   // Page chrome: the conflict list and the two dialogs stay outside the single main.
+  // The presence host keeps the closing dialog mounted until its exit animation ends.
   const overlays = (
-    <>
-      {showConflicts && <BuilderConflictsModal conflicts={conflicts} onClose={() => setConflictModalFor(null)} />}
-      {confirmAction && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
+    <AnimatePresence>
+      {showConflicts && <BuilderConflictsModal key="builder-conflicts" conflicts={conflicts} onClose={() => setConflictModalFor(null)} />}
+      {confirmAction ? (
+        <div key="builder-clear-confirm" className="fixed inset-0 z-[130] flex items-center justify-center p-4"
           onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmAction(null) }}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="builder-confirm-title"
-            className="w-full max-w-sm rounded-xl border border-border bg-surface p-6 shadow-xl">
+          <motion.div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/60"
+            initial={{ opacity: 0 }} animate={{ opacity: 1, transition: enter }} exit={{ opacity: 0, transition: exit }} />
+          <motion.div role="alertdialog" aria-modal="true" aria-labelledby="builder-confirm-title"
+            className="relative w-full max-w-sm rounded-xl border border-border bg-surface p-6 shadow-xl"
+            initial={{ opacity: 0, y: shift }} animate={{ opacity: 1, y: 0, transition: enter }} exit={{ opacity: 0, y: shift, transition: exit }}>
             <h2 id="builder-confirm-title" className="mb-2 text-lg font-bold text-text-primary">
               {t('builder.clear_title')}
             </h2>
@@ -299,11 +306,11 @@ export function BuilderPage() {
                 {t('builder.clear')}
               </button>
             </div>
-          </div>
+          </motion.div>
         </div>
-      )}
-      {saveOpen && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
+      ) : null}
+      {saveOpen ? (
+        <div key="builder-save-build" className="fixed inset-0 z-[130] flex items-center justify-center p-4"
           onMouseDown={(event) => { if (event.target === event.currentTarget && !confirmDiscardSave) requestCloseSaveDialog() }}
           // Escape is one of the four dismissal paths and must be guarded too.
           onKeyDown={(event) => {
@@ -312,8 +319,11 @@ export function BuilderPage() {
             if (confirmDiscardSave) setConfirmDiscardSave(false)
             else requestCloseSaveDialog()
           }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="builder-save-title"
-            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
+          <motion.div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/60"
+            initial={{ opacity: 0 }} animate={{ opacity: 1, transition: enter }} exit={{ opacity: 0, transition: exit }} />
+          <motion.div role="dialog" aria-modal="true" aria-labelledby="builder-save-title"
+            className="relative w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl"
+            initial={{ opacity: 0, y: shift }} animate={{ opacity: 1, y: 0, transition: enter }} exit={{ opacity: 0, y: shift, transition: exit }}>
             <h2 id="builder-save-title" className="mb-4 text-lg font-bold text-text-primary">
               {editingBuildId !== null ? t('builder.save_changes') : t('builder.save_build')}
             </h2>
@@ -336,7 +346,7 @@ export function BuilderPage() {
                 <button type="submit" disabled={saveMutation.isPending} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('builder.save')}</button>
               </div>
             </form>
-          </div>
+          </motion.div>
 
           {/* #10: nested above the dialog, reusing the project's confirmation pattern. */}
           <DiscardChangesDialog
@@ -348,8 +358,8 @@ export function BuilderPage() {
             onDiscard={() => { setConfirmDiscardSave(false); setSaveOpen(false) }}
           />
         </div>
-      )}
-    </>
+      ) : null}
+    </AnimatePresence>
   )
 
   return (

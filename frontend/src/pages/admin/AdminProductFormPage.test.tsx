@@ -9,6 +9,7 @@ import { notifications } from '../../lib/notifications'
 import { useAccountStore } from '../../stores/accountStore'
 import i18n from '../../i18n'
 import { render } from '../../test-utils'
+import { selectOption } from '../../test-select'
 import { AdminProductFormPage } from './AdminProductFormPage'
 import {
   characteristicDefinitionsFixture, jsonResponse, productDetailFixture,
@@ -135,13 +136,24 @@ function fillRequiredFields() {
   fireEvent.change(screen.getByLabelText('Название товара'), { target: { value: 'Тестовая видеокарта' } })
   fireEvent.change(screen.getByLabelText('Цена, ₽'), { target: { value: '19990' } })
   fireEvent.change(screen.getByLabelText('Количество на складе'), { target: { value: '5' } })
-  fireEvent.change(screen.getByLabelText('Категория'), { target: { value: '8' } })
-  fireEvent.change(screen.getByLabelText('Тип товара'), { target: { value: '8' } })
-  fireEvent.change(screen.getByLabelText('Производитель'), { target: { value: '1' } })
+  selectOption(screen.getByLabelText('Категория'), '8')
+  selectOption(screen.getByLabelText('Тип товара'), '8')
+  selectOption(screen.getByLabelText('Производитель'), '1')
 }
 
 const pickOption = (label: string, optionId: number) => {
-  fireEvent.change(screen.getByLabelText(label), { target: { value: String(optionId) } })
+  selectOption(screen.getByLabelText(label), String(optionId))
+}
+
+/**
+ * The save button stays disabled while the form is still loading the
+ * characteristic definitions, so every save click waits until it is ready
+ * instead of racing the mocked request.
+ */
+async function saveButton() {
+  const button = (await screen.findByRole('button', { name: 'Сохранить изменения' }, { timeout: 5000 })) as HTMLButtonElement
+  await waitFor(() => expect(button.disabled).toBe(false))
+  return button
 }
 
 /** Completes the create form up to a submittable state. */
@@ -282,7 +294,7 @@ describe('#2 one atomic multipart save', () => {
     await screen.findByRole('heading', { name: 'Редактирование товара' })
 
     fireEvent.change(screen.getByLabelText('Полное описание'), { target: { value: 'Новое описание' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
 
     await waitFor(() => expect(captured.metadata()).not.toBeNull())
     expect(captured.writes).toEqual(['PUT /api/v1/admin/products/7/full'])
@@ -302,7 +314,7 @@ describe('#2 one atomic multipart save', () => {
 
     addFile('new.png')
     fireEvent.change(screen.getByLabelText(/^Количество на складе/), { target: { value: '9' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
 
     await waitFor(() => expect(captured.metadata()).not.toBeNull())
     const gallery = galleryOf(captured.metadata())
@@ -328,7 +340,7 @@ describe('#4 a stale version is reported, never overwritten', () => {
     const harness = setup({ saveStatus: 409, ...options })
     await screen.findByRole('heading', { name: 'Редактирование товара' })
     fireEvent.change(descriptionField(), { target: { value: 'My unsaved draft' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
     await screen.findByText('Товар изменён другим администратором')
     return harness
   }
@@ -366,7 +378,7 @@ describe('#4 a stale version is reported, never overwritten', () => {
 
     // The next save must carry version Y, not the stale X.
     fireEvent.change(descriptionField(), { target: { value: 'Мой новый текст' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
     await waitFor(() => expect(captured.writes.length).toBe(2))
     const metadata = captured.metadata() as Record<string, unknown>
     expect(metadata.expected_updated_at).toBe(OTHER_VERSION)
@@ -431,7 +443,7 @@ describe('#4 a stale version is reported, never overwritten', () => {
     await screen.findByRole('heading', { name: 'Редактирование товара' })
 
     fireEvent.change(screen.getByLabelText('Полное описание'), { target: { value: 'Мой текст' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
 
     expect(await screen.findByText('Товар изменён другим администратором')).toBeTruthy()
     expect((screen.getByLabelText('Полное описание') as HTMLTextAreaElement).value).toBe('Мой текст')
@@ -507,7 +519,7 @@ describe('#3 unsaved changes protection', () => {
     setup()
     await screen.findByRole('heading', { name: 'Редактирование товара' })
     fireEvent.change(screen.getByLabelText('Полное описание'), { target: { value: 'Новое описание' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
     await waitFor(() => expect(
       (screen.getByLabelText('Полное описание') as HTMLTextAreaElement).value,
     ).toBe('Новое описание'))
@@ -578,7 +590,7 @@ describe('existing form behaviour is preserved', () => {
     await screen.findByRole('heading', { name: 'Редактирование товара' })
     fireEvent.change(screen.getByLabelText('Полное описание'), { target: { value: 'Новое описание' } })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
 
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
     expect(success.mock.calls[0][0]).toBe('notifications.admin.product_saved')
@@ -602,7 +614,7 @@ describe('StrictMode lifecycle of the product form', () => {
     const harness = setup({ saveStatus: 409, ...options })
     await screen.findByRole('heading', { name: 'Редактирование товара' })
     fireEvent.change(descriptionField(), { target: { value: 'My unsaved draft' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
     await screen.findByText('Товар изменён другим администратором')
     return harness
   }
@@ -655,7 +667,7 @@ describe('StrictMode lifecycle of the product form', () => {
 
     // The next save must carry version Y (microseconds preserved), not the stale X.
     fireEvent.change(descriptionField(), { target: { value: 'Мой новый текст' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
+    fireEvent.click(await saveButton())
     await waitFor(() => expect(captured.writes.length).toBe(2))
     const metadata = captured.metadata() as Record<string, unknown>
     expect(metadata.expected_updated_at).toBe(OTHER_VERSION)
