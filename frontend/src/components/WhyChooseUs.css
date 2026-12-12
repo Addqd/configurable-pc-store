@@ -6,19 +6,19 @@
    therefore fill the same width, which is the arrangement of the approved
    references, and every card in a row has the same size.
 
+   The section itself paints nothing: no panel, radius, border or shadow. It sits
+   directly on the page background and is only an inset (padding) around the
+   cards, so the page surface runs continuously around the heading and the grid.
+
    Themes use the project tokens only:
-   - light: pale panel (`--color-surface-3`), white cards, dark text, blue icons;
-   - dark:  the page surface for the panel, charcoal cards (`--color-surface-3`),
-            light text, ice-blue icons (`--color-primary` in the dark palette).
+   - light: white cards, dark text, blue icons;
+   - dark:  charcoal cards (`--color-surface-3` = `#14171d`) on the `#08090c`
+            page background, light text, ice-blue icons (`--color-primary` in the
+            dark palette), neutral cards borders (`--color-border` = `#252932`).
    ========================================================================== */
 .pc-why {
   padding: 28px;
-  border-radius: 14px;
-  background-color: var(--color-surface-3);
-}
-
-.dark .pc-why {
-  background-color: var(--color-surface-2);
+  background-color: transparent;
 }
 
 .pc-why__heading {
