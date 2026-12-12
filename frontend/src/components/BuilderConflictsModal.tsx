@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
+import { motion } from 'motion/react'
 import type { CompatibilityStatus } from '../api/generated/model'
 import { compatibilityCheckName, compatibilityExplanation, conflictRows } from '../data/compatibilityMessages'
 import { FiAlertTriangle, FiX } from 'react-icons/fi'
+import { useOverlayMotion } from '../lib/modalMotion'
 
 interface BuilderConflictsModalProps {
   conflicts: CompatibilityStatus[]
@@ -20,6 +22,7 @@ interface BuilderConflictsModalProps {
 export function BuilderConflictsModal({ conflicts, onClose }: BuilderConflictsModalProps) {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage ?? 'ru'
+  const { enter, exit, shift } = useOverlayMotion()
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
@@ -28,11 +31,21 @@ export function BuilderConflictsModal({ conflicts, onClose }: BuilderConflictsMo
   }, [onClose])
 
   return (
-    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
+    <div className="fixed inset-0 z-[130] flex items-center justify-center p-4"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div role="alertdialog" aria-modal="true" aria-labelledby="builder-conflicts-title"
+      <motion.div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-black/60"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: enter }}
+        exit={{ opacity: 0, transition: exit }}
+      />
+      <motion.div role="alertdialog" aria-modal="true" aria-labelledby="builder-conflicts-title"
         aria-describedby="builder-conflicts-desc"
-        className="flex max-h-[calc(100dvh-32px)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-xl">
+        className="relative flex max-h-[calc(100dvh-32px)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-xl"
+        initial={{ opacity: 0, y: shift }}
+        animate={{ opacity: 1, y: 0, transition: enter }}
+        exit={{ opacity: 0, y: shift, transition: exit }}>
         <div className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
           <div className="min-w-0">
             <h2 id="builder-conflicts-title" className="flex items-center gap-2 text-lg font-bold text-text-primary">
@@ -77,7 +90,7 @@ export function BuilderConflictsModal({ conflicts, onClose }: BuilderConflictsMo
             {t('builder.conflicts_close')}
           </button>
         </div>
-      </div>
+      </motion.div>
     </div>
   )
 }

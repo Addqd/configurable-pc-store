@@ -82,9 +82,10 @@ function AuthModalHost() {
   const isOpen = useUIStore((s) => s.authModalOpen)
   const mode = useUIStore((s) => s.authModalMode)
   const close = useUIStore((s) => s.closeAuthModal)
-  // Unmount the form on close: never retain typed passwords between modal sessions.
-  if (!isOpen) return null
-  return <AuthModal isOpen={true} onClose={close} defaultMode={mode} />
+  // The host stays mounted and the modal owns its presence: the form is still
+  // removed on close (`AuthModal` unmounts it once its exit animation ends), so a
+  // later session always starts from empty fields instead of a retained password.
+  return <AuthModal isOpen={isOpen} onClose={close} defaultMode={mode} />
 }
 
 /**

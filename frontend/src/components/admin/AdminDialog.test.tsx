@@ -277,3 +277,39 @@ describe('AdminDialog opening order', () => {
     expect(screen.getByRole('heading', { name: 'Saving' })).toBeTruthy()
   })
 })
+
+/** The dialog stays mounted by its `open` prop, exactly as the admin pages use it. */
+function OpenPropHarness() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>Open</button>
+      <AdminDialog open={open} onClose={() => setOpen(false)} labelledBy="exit-title">
+        <h2 id="exit-title">Exit</h2>
+        <button type="button">Inside</button>
+      </AdminDialog>
+    </>
+  )
+}
+
+describe('AdminDialog exit animation', () => {
+  it('stays mounted for the exit animation and still hands the focus back', async () => {
+    render(<OpenPropHarness />)
+    const opener = screen.getByRole('button', { name: 'Open' })
+    opener.focus()
+    fireEvent.click(opener)
+    await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true))
+
+    fireEvent.keyDown(document.activeElement ?? document, { key: 'Escape' })
+    // Closing is animated: the dialog is still painted while it fades out …
+    expect(screen.getByRole('heading', { name: 'Exit' })).toBeTruthy()
+    // … and the exiting dialog is not mistaken for another open dialog, so the
+    // keyboard focus is already back on the control that opened it.
+    expect(document.activeElement).toBe(opener)
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(opener)
+    // The scroll lock is released on close, as it was before the animation existed.
+    expect(document.body.style.overflow).toBe('')
+  })
+})

@@ -179,7 +179,8 @@ describe('explicit compatibility check', () => {
 
     // The modal can be closed while the notification and the blocked cart stay.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Понятно' }))
-    expect(screen.queryByRole('alertdialog')).toBeNull()
+    // The approved exit animation keeps the modal mounted until it has faded out.
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(screen.getByText(/Найдены несовместимости: 1/i)).toBeTruthy()
     expect(cartButton().disabled).toBe(true)
   })
@@ -325,7 +326,8 @@ describe('verification attempt identity', () => {
     // The late answer of the first attempt must not overwrite the newer verdict.
     await act(async () => { pending[0].resolve(verdict('compatible')) })
     expect(screen.queryByText('Всё совместимо')).toBeNull()
-    expect(screen.queryByRole('alertdialog')).toBeNull()
+    // The approved exit animation keeps the modal mounted until it has faded out.
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(screen.getByText(/Найдены несовместимости: 1/i)).toBeTruthy()
     expect(cartButton().disabled).toBe(true)
   })

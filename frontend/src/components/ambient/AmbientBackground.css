@@ -37,7 +37,7 @@
 
   /*
    * Peak alpha of a glow at the very viewport edge, before the breathing
-   * envelope. Combined with the 0.50 - 1.00 breathing range this stays a faint
+   * envelope. Combined with the 0.50 - 0.83 breathing range this stays a faint
    * light: the surface below it is `#08090c`, so even the strongest state only
    * lifts the edge towards a dark blue-grey.
    */

@@ -1,6 +1,7 @@
 import { catalogDisplay } from '../i18n/catalogDisplay'
 import { useTranslation } from 'react-i18next'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { motion } from 'motion/react'
 import { useBuilderStore, type BuilderCategory } from '../stores/builderStore'
 import { useListProductsApiV1ProductsGet, getProductApiV1ProductsSlugGet } from '../api/generated/client'
 import { productFromSummary, productFromDetail } from '../api/catalogAdapter'
@@ -10,12 +11,14 @@ import placeholder from '../assets/placeholder.jpg'
 import { FiX, FiSearch, FiCheck } from 'react-icons/fi'
 import { BuilderSelectorSkeleton } from './skeletons/BuilderSkeletons'
 import { customScrollbarClass } from './ui/custom-scroll-area'
+import { useOverlayMotion } from '../lib/modalMotion'
 
 interface BuilderProductSelectorProps { category: BuilderCategory; onClose: () => void }
 
 export function BuilderProductSelector({ category, onClose }: BuilderProductSelectorProps) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
+  const { enter, exit, shift } = useOverlayMotion()
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -115,10 +118,20 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
   }
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto bg-black/60 p-4"
+    <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto p-4"
       onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose() }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="builder-selector-title"
-        className="flex w-full max-w-[720px] max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+      <motion.div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-black/60"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: enter }}
+        exit={{ opacity: 0, transition: exit }}
+      />
+      <motion.div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="builder-selector-title"
+        className="relative flex w-full max-w-[720px] max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
+        initial={{ opacity: 0, y: shift }}
+        animate={{ opacity: 1, y: 0, transition: enter }}
+        exit={{ opacity: 0, y: shift, transition: exit }}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-4 sm:px-6">
           <h2 id="builder-selector-title" className="text-lg font-bold text-text-primary">{t('builder.components.' + category)}</h2>
           <button type="button" onClick={requestClose} aria-label={t('common.close')} className="rounded-lg p-2 text-text-muted hover:bg-surface-3 hover:text-text-primary"><FiX /></button>
@@ -174,7 +187,7 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
           </div>}
           <button type="button" onClick={requestClose} className="rounded-lg px-4 py-2 text-sm text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
         </div>
-      </div>
+      </motion.div>
     </div>
   )
 }

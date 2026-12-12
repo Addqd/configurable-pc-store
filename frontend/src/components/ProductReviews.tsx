@@ -2,6 +2,7 @@ import { localeDateTime } from '../i18n/format'
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { FiChevronDown } from 'react-icons/fi'
+import { AnimatePresence } from 'motion/react'
 import cubeIcon from '../assets/logo/cube.png'
 import { ReviewForm, type NewReview } from './ReviewForm'
 import { StarRating } from './StarRating'
@@ -176,7 +177,11 @@ export function ProductReviews({ reviews, rating, reviewCount, sort, onSortChang
           )}
         </>
       )}
-      {openForm && <ReviewForm onSubmit={onAddReview} onClose={() => setOpenForm(false)} initialReview={ownReview ? { author: ownReview.author, rating: ownReview.rating, text: ownReview.text } : accountName ? { author: accountName, rating: 5, text: '' } : undefined} />}
+      {/* The presence host stays mounted for the whole section lifetime, so closing
+          the form runs its exit animation before React removes it. */}
+      <AnimatePresence>
+        {openForm && <ReviewForm key="review-form" onSubmit={onAddReview} onClose={() => setOpenForm(false)} initialReview={ownReview ? { author: ownReview.author, rating: ownReview.rating, text: ownReview.text } : accountName ? { author: accountName, rating: 5, text: '' } : undefined} />}
+      </AnimatePresence>
     </section>
   )
 }

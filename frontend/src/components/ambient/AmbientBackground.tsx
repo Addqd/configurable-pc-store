@@ -40,6 +40,14 @@ export const AMBIENT_COLOR_FADE = 15
 export const AMBIENT_SCROLL_DISTANCE = 8
 /** Weakest breathing state: never fully absent, never a flash. */
 export const AMBIENT_BREATH_MIN_OPACITY = 0.5
+/**
+ * Strongest breathing state. The only intensity parameter of the light that is
+ * reduced here: 0.83 is 17 % below the previous full peak of 1, so the glow stops
+ * short of its former maximum while the dimmest state (`0.5`) is untouched.
+ * The gradient peak alpha (`--pc-ambient-peak-alpha`) is deliberately *not* the
+ * knob: it scales the weakest breath too, and the approved peak alpha stays 0.15.
+ */
+export const AMBIENT_BREATH_PEAK_OPACITY = 0.83
 /** Inward reach at the strongest breath, anchored on the outer viewport edge. */
 export const AMBIENT_BREATH_PEAK_SCALE = 1.1
 
@@ -186,7 +194,7 @@ export function AmbientBackground({ suspended = false }: AmbientBackgroundProps)
         glows,
         { opacity: AMBIENT_BREATH_MIN_OPACITY, scaleX: 1 },
         {
-          opacity: 1,
+          opacity: AMBIENT_BREATH_PEAK_OPACITY,
           scaleX: AMBIENT_BREATH_PEAK_SCALE,
           duration: AMBIENT_BREATH_HALF_CYCLE,
           ease: 'sine.inOut',

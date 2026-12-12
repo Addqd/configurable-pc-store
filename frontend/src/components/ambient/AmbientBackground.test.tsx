@@ -9,6 +9,7 @@ import {
   AMBIENT_BREATH_CYCLE,
   AMBIENT_BREATH_HALF_CYCLE,
   AMBIENT_BREATH_MIN_OPACITY,
+  AMBIENT_BREATH_PEAK_OPACITY,
   AMBIENT_BREATH_PEAK_SCALE,
   AMBIENT_COLOR_CYCLE,
   AMBIENT_COLOR_FADE,
@@ -212,10 +213,15 @@ describe('AmbientBackground', () => {
       expect(strong[0][index]).toBeCloseTo(strong[1][index], 5)
     }
     expect(weak[0][0]).toBeCloseTo(AMBIENT_BREATH_MIN_OPACITY, 3)
-    expect(strong[0][0]).toBeCloseTo(1, 3)
+    // The strongest breath stops short of full opacity: the peak was reduced by
+    // 15-20 % of its former maximum (1) and the dimmest state was left alone.
+    expect(strong[0][0]).toBeCloseTo(AMBIENT_BREATH_PEAK_OPACITY, 3)
+    expect(AMBIENT_BREATH_PEAK_OPACITY).toBeGreaterThanOrEqual(0.8)
+    expect(AMBIENT_BREATH_PEAK_OPACITY).toBeLessThanOrEqual(0.85)
+    expect(AMBIENT_BREATH_MIN_OPACITY).toBe(0.5)
     expect(weak[0][1]).toBeCloseTo(1, 3)
     expect(strong[0][1]).toBeCloseTo(AMBIENT_BREATH_PEAK_SCALE, 3)
-    expect(strong[0][0] - weak[0][0]).toBeGreaterThan(0.4)
+    expect(strong[0][0] - weak[0][0]).toBeGreaterThan(0.3)
   })
 
   it('runs one shared 90-second colour cycle with the approved schedule', () => {

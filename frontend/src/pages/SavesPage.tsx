@@ -2,6 +2,7 @@ import { relativeSavedDate } from '../i18n/format'
 import { buildSlotLabel } from '../i18n/characteristics'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useNavigate } from 'react-router'
 import { StorefrontLayout } from '../components/layout/StorefrontLayout'
 import { BackButton } from '../components/BackButton'
@@ -27,6 +28,7 @@ import { useFormatPrice } from '../utils/useFormatPrice'
 import placeholder from '../assets/placeholder.jpg'
 import { FiBox, FiPlus, FiShoppingCart, FiTrash2, FiFolder } from 'react-icons/fi'
 import { SavedBuildsSkeleton, SavedBuildCompatibilitySkeleton } from '../components/skeletons/StoreSkeletons'
+import { useOverlayMotion } from '../lib/modalMotion'
 
 interface SavedBuildsQueryState {
   data: SavedBuildOut[] | undefined
@@ -46,8 +48,8 @@ function SavedComponents({ components }: { components: BuildComponent[] }) {
   // The snapshot identifies a component by its slot id, so the order and the
   // labels are resolved from the shared slot dictionary.
   const referenceOrder = [
-    'Видеокарта', 'Процессор', 'Материнская плата', 'Оперативная память',
-    'Накопитель', 'Блок питания', 'Корпус', 'Охлаждение',
+    'Р’РёРґРµРѕРєР°СЂС‚Р°', 'РџСЂРѕС†РµСЃСЃРѕСЂ', 'РњР°С‚РµСЂРёРЅСЃРєР°СЏ РїР»Р°С‚Р°', 'РћРїРµСЂР°С‚РёРІРЅР°СЏ РїР°РјСЏС‚СЊ',
+    'РќР°РєРѕРїРёС‚РµР»СЊ', 'Р‘Р»РѕРє РїРёС‚Р°РЅРёСЏ', 'РљРѕСЂРїСѓСЃ', 'РћС…Р»Р°Р¶РґРµРЅРёРµ',
   ]
   const rank = (category: string) => {
     const index = referenceOrder.indexOf(buildSlotLabel(category, 'ru'))
@@ -125,7 +127,7 @@ function SavedBuildCard({ build, onOpen, onAddToCart, onDelete, pending }: {
       <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface-2">
         <button type="button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}
           className="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-bold text-text-primary hover:bg-surface-3">
-          {t('saved_builds.build_composition')} <span aria-hidden="true" className="text-text-muted">{expanded ? '⌃' : '⌄'}</span>
+          {t('saved_builds.build_composition')} <span aria-hidden="true" className="text-text-muted">{expanded ? 'вЊѓ' : 'вЊ„'}</span>
         </button>
         {expanded && <div className="border-t border-border px-3 pb-2"><SavedComponents components={components} /></div>}
       </div>
@@ -135,6 +137,7 @@ function SavedBuildCard({ build, onOpen, onAddToCart, onDelete, pending }: {
 
 function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
   const { t } = useTranslation()
+  const { enter, exit, shift } = useOverlayMotion()
   const account = useAccountStore(selectActiveAccount)
   const client = useQueryClient()
   const addBuild = useMutation({ mutationFn: (id: number) => addBuildApiV1CartBuildsPost({ saved_build_id: id, quantity: 1 }),
@@ -241,7 +244,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
   }
   const openBuild = async (build: SavedBuildOut) => {
     // Opening a saved build replaces whatever the configurator currently holds, so
-    // an unsaved draft needs the same confirmation as “create new” (#10).
+    // an unsaved draft needs the same confirmation as вЂњcreate newвЂќ (#10).
     if (countSelected(useBuilderStore.getState().selections) > 0) {
       setPendingOpen(build)
       return
@@ -254,7 +257,7 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
    * The public slug lookup is deliberately gone: it filters deactivated products,
    * so a single inactive component used to 404 the whole build. One request now
    * returns every component, inactive ones included, without ever making them
-   * purchasable. Nothing is marked as verified — a restored configuration always
+   * purchasable. Nothing is marked as verified вЂ” a restored configuration always
    * needs a fresh server check.
    */
   const restoreBuild = async (build: SavedBuildOut) => {
@@ -347,48 +350,62 @@ function SavesContent({ savedBuilds }: { savedBuilds: SavedBuildsQueryState }) {
           </div>
         )}
       </div>
-      {confirmNew && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmNew(false) }}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="new-saved-build-title"
-            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
-            <h2 id="new-saved-build-title" className="mb-3 text-lg font-bold text-text-primary">{t('saved_builds.create_new_title')}</h2>
-            <p className="mb-5 text-sm text-text-muted">{t('saved_builds.create_new_desc')}</p>
-            <div className="flex flex-wrap justify-end gap-3">
-              <button type="button" autoFocus onClick={() => setConfirmNew(false)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
-              <button type="button" onClick={startFresh} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('saved_builds.create_new_btn')}</button>
-            </div>
+      {/* The presence host keeps each closing confirmation mounted until its exit
+          animation ends. */}
+      <AnimatePresence>
+        {confirmNew ? (
+          <div key="saves-create-new" className="fixed inset-0 z-[130] flex items-center justify-center p-4"
+            onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmNew(false) }}>
+            <motion.div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/60"
+              initial={{ opacity: 0 }} animate={{ opacity: 1, transition: enter }} exit={{ opacity: 0, transition: exit }} />
+            <motion.div role="alertdialog" aria-modal="true" aria-labelledby="new-saved-build-title"
+              className="relative w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl"
+              initial={{ opacity: 0, y: shift }} animate={{ opacity: 1, y: 0, transition: enter }} exit={{ opacity: 0, y: shift, transition: exit }}>
+              <h2 id="new-saved-build-title" className="mb-3 text-lg font-bold text-text-primary">{t('saved_builds.create_new_title')}</h2>
+              <p className="mb-5 text-sm text-text-muted">{t('saved_builds.create_new_desc')}</p>
+              <div className="flex flex-wrap justify-end gap-3">
+                <button type="button" autoFocus onClick={() => setConfirmNew(false)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
+                <button type="button" onClick={startFresh} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('saved_builds.create_new_btn')}</button>
+              </div>
+            </motion.div>
           </div>
-        </div>
-      )}
-      {pendingOpen && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingOpen(null) }}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="open-saved-build-title"
-            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
-            <h2 id="open-saved-build-title" className="mb-3 text-lg font-bold text-text-primary">{t('saved_builds.open_confirm_title')}</h2>
-            <p className="mb-5 text-sm text-text-muted">{t('saved_builds.open_confirm_desc')}</p>
-            <div className="flex flex-wrap justify-end gap-3">
-              <button type="button" autoFocus onClick={() => setPendingOpen(null)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
-              <button type="button" onClick={() => { const target = pendingOpen; setPendingOpen(null); if (target) void restoreBuild(target) }} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('saved_builds.open_confirm_btn')}</button>
-            </div>
+        ) : null}
+        {pendingOpen ? (
+          <div key="saves-open-build" className="fixed inset-0 z-[130] flex items-center justify-center p-4"
+            onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingOpen(null) }}>
+            <motion.div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/60"
+              initial={{ opacity: 0 }} animate={{ opacity: 1, transition: enter }} exit={{ opacity: 0, transition: exit }} />
+            <motion.div role="alertdialog" aria-modal="true" aria-labelledby="open-saved-build-title"
+              className="relative w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl"
+              initial={{ opacity: 0, y: shift }} animate={{ opacity: 1, y: 0, transition: enter }} exit={{ opacity: 0, y: shift, transition: exit }}>
+              <h2 id="open-saved-build-title" className="mb-3 text-lg font-bold text-text-primary">{t('saved_builds.open_confirm_title')}</h2>
+              <p className="mb-5 text-sm text-text-muted">{t('saved_builds.open_confirm_desc')}</p>
+              <div className="flex flex-wrap justify-end gap-3">
+                <button type="button" autoFocus onClick={() => setPendingOpen(null)} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
+                <button type="button" onClick={() => { const target = pendingOpen; setPendingOpen(null); if (target) void restoreBuild(target) }} className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-primary-hover dark:text-[#08090C]">{t('saved_builds.open_confirm_btn')}</button>
+              </div>
+            </motion.div>
           </div>
-        </div>
-      )}
-      {pendingDelete && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
-          onMouseDown={(event) => { if (event.target === event.currentTarget && !deleteBlocked) setPendingDelete(null) }}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="delete-saved-build-title" className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl">
-            <h2 id="delete-saved-build-title" className="mb-3 text-lg font-bold text-text-primary">{t('saved_builds.delete_title')}</h2>
-            <p className="mb-5 break-words text-sm text-text-muted">{t('saved_builds.delete_desc', { name: pendingDelete.name })}</p>
-            {deleteError && <p role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-500">{deleteError}</p>}
-            <div className="flex flex-wrap justify-end gap-3">
-              <button type="button" autoFocus onClick={() => { if (!deleteBlocked) { setPendingDelete(null); setDeleteError(null) } }} disabled={deleteBlocked} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-60">{t('builder.cancel')}</button>
-              <button type="button" onClick={() => void confirmDelete()} disabled={deleteBlocked} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60">{t('saved_builds.delete_btn')}</button>
-            </div>
+        ) : null}
+        {pendingDelete ? (
+          <div key="saves-delete-build" className="fixed inset-0 z-[130] flex items-center justify-center p-4"
+            onMouseDown={(event) => { if (event.target === event.currentTarget && !deleteBlocked) setPendingDelete(null) }}>
+            <motion.div aria-hidden="true" className="pointer-events-none fixed inset-0 bg-black/60"
+              initial={{ opacity: 0 }} animate={{ opacity: 1, transition: enter }} exit={{ opacity: 0, transition: exit }} />
+            <motion.div role="alertdialog" aria-modal="true" aria-labelledby="delete-saved-build-title"
+              className="relative w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl"
+              initial={{ opacity: 0, y: shift }} animate={{ opacity: 1, y: 0, transition: enter }} exit={{ opacity: 0, y: shift, transition: exit }}>
+              <h2 id="delete-saved-build-title" className="mb-3 text-lg font-bold text-text-primary">{t('saved_builds.delete_title')}</h2>
+              <p className="mb-5 break-words text-sm text-text-muted">{t('saved_builds.delete_desc', { name: pendingDelete.name })}</p>
+              {deleteError && <p role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-500">{deleteError}</p>}
+              <div className="flex flex-wrap justify-end gap-3">
+                <button type="button" autoFocus onClick={() => { if (!deleteBlocked) { setPendingDelete(null); setDeleteError(null) } }} disabled={deleteBlocked} className="rounded-lg border border-border px-4 py-2 text-text-primary hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-60">{t('builder.cancel')}</button>
+                <button type="button" onClick={() => void confirmDelete()} disabled={deleteBlocked} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60">{t('saved_builds.delete_btn')}</button>
+              </div>
+            </motion.div>
           </div>
-        </div>
-      )}
+      ) : null}
+      </AnimatePresence>
     </div>
   )
 }

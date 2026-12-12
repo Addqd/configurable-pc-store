@@ -78,11 +78,12 @@ describe('BuilderComponentRow', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('closes an empty-slot selector without losing state', () => {
+  it('closes an empty-slot selector without losing state', async () => {
     render(<BuilderComponentRow category="cpu" />)
     fireEvent.click(screen.getByRole('button', { name: 'Выбрать Процессор' }))
     fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    // The approved exit animation keeps the selector mounted until it has faded out.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(useBuilderStore.getState().selections.cpu).toBeNull()
   })
 
@@ -132,7 +133,8 @@ describe('BuilderComponentRow', () => {
     expect(choose.disabled).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    // The approved exit animation keeps the selector mounted until it has faded out.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
     await gate.release(cpu.slug)
     expect(useBuilderStore.getState().selections.cpu).toBeNull()
