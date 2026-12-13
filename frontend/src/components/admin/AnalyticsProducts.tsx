@@ -16,6 +16,7 @@ import { ProductStatsDialog } from './ProductStatsDialog'
 import {
   adminControl, adminSecondaryButton, adminSelect, adminTableHead, adminTableHeadCell, adminTableCell,
 } from './adminStyles'
+import { Select } from '../ui/select'
 
 type Period = 'all' | '6m' | '12m'
 type SortValue = Extract<
@@ -79,20 +80,19 @@ export function AnalyticsProducts() {
         </div>
         <label className="relative">
           <span className="sr-only">{t('admin.analytics.period')}</span>
-          <select
+          <Select
             value={period}
-            onChange={(event) => { setPeriod(event.target.value as Period); setPage(1) }}
+            onChange={(next) => { setPeriod(next as Period); setPage(1) }}
+            options={[
+              { value: 'all', label: t('admin.analytics.period_all') },
+              { value: '6m', label: t('admin.analytics.period_6m') },
+              { value: '12m', label: t('admin.analytics.period_12m') },
+            ]}
             className={`${adminSelect} w-auto min-w-[190px] pl-10`}
-          >
-            <option value="all">{t('admin.analytics.period_all')}</option>
-            <option value="6m">{t('admin.analytics.period_6m')}</option>
-            <option value="12m">{t('admin.analytics.period_12m')}</option>
-          </select>
+            aria-label={t('admin.analytics.period')}
+          />
           <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 11h18" />
-          </svg>
-          <svg className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path d="m6 9 6 6 6-6" />
           </svg>
         </label>
       </div>
@@ -112,67 +112,67 @@ export function AnalyticsProducts() {
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label>
           <span className="mb-1.5 block text-sm text-text-secondary">{t('admin.analytics.category_filter')}</span>
-          <span className="relative block">
-          <select
+          <span className="block">
+          <Select
             value={category}
-            onChange={(event) => { setCategory(event.target.value); setPage(1) }}
+            onChange={(next) => { setCategory(next); setPage(1) }}
+            options={[
+              { value: '', label: t('admin.analytics.all_categories') },
+              ...(options.data?.categories ?? []).map(({ category: item }) => ({ value: item.slug, label: item.name })),
+            ]}
             className={adminSelect}
-          >
-            <option value="">{t('admin.analytics.all_categories')}</option>
-            {(options.data?.categories ?? []).map(({ category: item }) => (
-              <option key={item.id} value={item.slug}>{item.name}</option>
-            ))}
-          </select>
-          <Chevron />
+            aria-label={t('admin.analytics.category_filter')}
+          />
           </span>
         </label>
         <label>
           <span className="mb-1.5 block text-sm text-text-secondary">{t('admin.analytics.manufacturer_filter')}</span>
-          <span className="relative block">
-          <select
+          <span className="block">
+          <Select
             value={manufacturer}
-            onChange={(event) => { setManufacturer(event.target.value); setPage(1) }}
+            onChange={(next) => { setManufacturer(next); setPage(1) }}
+            options={[
+              { value: '', label: t('admin.analytics.all_manufacturers') },
+              ...(options.data?.manufacturers ?? []).map((item) => ({ value: item.slug, label: item.name })),
+            ]}
             className={adminSelect}
-          >
-            <option value="">{t('admin.analytics.all_manufacturers')}</option>
-            {(options.data?.manufacturers ?? []).map((item) => (
-              <option key={item.id} value={item.slug}>{item.name}</option>
-            ))}
-          </select>
-          <Chevron />
+            aria-label={t('admin.analytics.manufacturer_filter')}
+          />
           </span>
         </label>
         <label>
           <span className="mb-1.5 block text-sm text-text-secondary">{t('admin.analytics.rating_filter')}</span>
-          <span className="relative block">
-          <select
+          <span className="block">
+          <Select
             value={rating}
-            onChange={(event) => { setRating(event.target.value); setPage(1) }}
+            onChange={(next) => { setRating(next); setPage(1) }}
+            options={[
+              { value: '', label: t('admin.analytics.rating_all') },
+              { value: '3', label: t('admin.analytics.rating_30') },
+              { value: '4', label: t('admin.analytics.rating_40') },
+              { value: '4.5', label: t('admin.analytics.rating_45') },
+            ]}
             className={adminSelect}
-          >
-            <option value="">{t('admin.analytics.rating_all')}</option>
-            <option value="3">{t('admin.analytics.rating_30')}</option>
-            <option value="4">{t('admin.analytics.rating_40')}</option>
-            <option value="4.5">{t('admin.analytics.rating_45')}</option>
-          </select>
-          <Chevron />
+            aria-label={t('admin.analytics.rating_filter')}
+          />
           </span>
         </label>
         <label>
           <span className="mb-1.5 block text-sm text-text-secondary">{t('admin.analytics.sort_filter')}</span>
-          <span className="relative block">
-          <select
+          <span className="block">
+          <Select
             value={sort}
-            onChange={(event) => { setSort(event.target.value as SortValue); setPage(1) }}
+            onChange={(next) => { setSort(next as SortValue); setPage(1) }}
+            options={[
+              { value: 'sold_units_desc', label: t('admin.analytics.sort_sold_desc') },
+              { value: 'revenue_desc', label: t('admin.analytics.sort_revenue_desc') },
+              { value: 'rating_desc', label: t('admin.analytics.sort_rating_desc') },
+              { value: 'review_count_desc', label: t('admin.analytics.sort_review_desc') },
+              { value: 'name_asc', label: t('admin.analytics.sort_name_asc') },
+            ]}
             className={adminSelect}
-          >
-            <option value="sold_units_desc">{t('admin.analytics.sort_sold_desc')}</option>
-            <option value="revenue_desc">{t('admin.analytics.sort_revenue_desc')}</option>
-            <option value="rating_desc">{t('admin.analytics.sort_rating_desc')}</option>
-            <option value="review_count_desc">{t('admin.analytics.sort_review_desc')}</option>
-            <option value="name_asc">{t('admin.analytics.sort_name_asc')}</option>
-          </select>
-          <Chevron />
+            aria-label={t('admin.analytics.sort_filter')}
+          />
           </span>
         </label>
       </div>
@@ -272,16 +272,5 @@ export function AnalyticsProducts() {
         onClose={() => setSelected(null)}
       />
     </div>
-  )
-}
-
-function Chevron() {
-  return (
-    <svg
-      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
-      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
   )
 }

@@ -25,6 +25,7 @@ import { isDraftDirty, normalizeText } from '../../utils/draftComparison'
 import { useDialogTitleId } from '../../components/admin/useDialogTitleId'
 import { DeleteConfirmationModal } from '../../components/admin/DeleteConfirmationModal'
 import { SelectField, TextareaField } from '../../components/admin/AdminFields'
+import { Select } from '../../components/ui/select'
 import {
   adminCard, adminControl, adminDangerOutlineButton, adminPrimaryButton, adminSecondaryButton,
   adminSelect, adminTableHead, adminTableHeadCell, adminTableCell,
@@ -273,30 +274,32 @@ export function AdminUsersPage() {
           </div>
           <label className="relative">
             <span className="sr-only">{t('admin.users.role_filter')}</span>
-            <select
+            <Select
               value={role}
-              onChange={(event) => setSearchParams((current) => withParams(current, { role: event.target.value === 'all' ? '' : event.target.value, page: 1 }))}
+              onChange={(next) => setSearchParams((current) => withParams(current, { role: next === 'all' ? '' : next, page: 1 }))}
+              options={[
+                { value: 'all', label: t('admin.users.all_roles') },
+                { value: 'user', label: t('admin.roles.user') },
+                { value: 'admin', label: t('admin.roles.admin') },
+                { value: 'owner', label: t('admin.roles.owner') },
+              ]}
               className={adminSelect}
-            >
-              <option value="all">{t('admin.users.all_roles')}</option>
-              <option value="user">{t('admin.roles.user')}</option>
-              <option value="admin">{t('admin.roles.admin')}</option>
-              <option value="owner">{t('admin.roles.owner')}</option>
-            </select>
-            <Chevron />
+              aria-label={t('admin.users.role_filter')}
+            />
           </label>
           <label className="relative">
             <span className="sr-only">{t('admin.users.status_filter')}</span>
-            <select
+            <Select
               value={status}
-              onChange={(event) => setSearchParams((current) => withParams(current, { status: event.target.value === 'all' ? '' : event.target.value, page: 1 }))}
+              onChange={(next) => setSearchParams((current) => withParams(current, { status: next === 'all' ? '' : next, page: 1 }))}
+              options={[
+                { value: 'all', label: t('admin.users.all_statuses') },
+                { value: 'active', label: t('admin.status.active') },
+                { value: 'blocked', label: t('admin.status.blocked') },
+              ]}
               className={adminSelect}
-            >
-              <option value="all">{t('admin.users.all_statuses')}</option>
-              <option value="active">{t('admin.status.active')}</option>
-              <option value="blocked">{t('admin.status.blocked')}</option>
-            </select>
-            <Chevron />
+              aria-label={t('admin.users.status_filter')}
+            />
           </label>
         </div>
 
@@ -465,7 +468,7 @@ export function AdminUsersPage() {
                   label={t('admin.users.role_label')}
                   value={roleValue}
                   disabled={session.role !== 'owner' || updateUser.isPending || editing.role === 'owner'}
-                  onChange={(event) => setRoleValue(event.target.value === 'admin' ? 'admin' : 'user')}
+                  onChange={(value) => setRoleValue(value === 'admin' ? 'admin' : 'user')}
                   options={EDIT_ROLE_OPTIONS.map((value) => ({ value, label: t(`admin.roles.${value}`) }))}
                   hint={session.role === 'owner' ? t('admin.users.role_hint') : t('admin.users.role_locked')}
                 />
@@ -475,25 +478,26 @@ export function AdminUsersPage() {
                     {t('admin.users.status_label')}
                   </label>
                   <div className="relative">
-                    <select
+                    <Select
                       id="user-status"
                       value={statusValue}
                       disabled={updateUser.isPending}
-                      onChange={(event) => {
-                        setStatusValue(event.target.value === 'blocked' ? 'blocked' : 'active')
+                      onChange={(next) => {
+                        setStatusValue(next === 'blocked' ? 'blocked' : 'active')
                         setReasonError(null)
                       }}
+                      options={[
+                        { value: 'active', label: t('admin.status.active') },
+                        { value: 'blocked', label: t('admin.status.blocked') },
+                      ]}
                       className={`${adminSelect} pl-10`}
-                    >
-                      <option value="active">{t('admin.status.active')}</option>
-                      <option value="blocked">{t('admin.status.blocked')}</option>
-                    </select>
+                      aria-label={t('admin.users.status_label')}
+                    />
                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
                       {statusValue === 'blocked'
                         ? <span className="text-sm text-danger" aria-hidden="true">⊘</span>
                         : <span className="text-sm text-success" aria-hidden="true">✓</span>}
                     </span>
-                    <Chevron />
                   </div>
                   <p className="mt-1.5 text-xs text-text-muted">{t('admin.users.status_hint')}</p>
                 </div>
@@ -585,16 +589,5 @@ export function AdminUsersPage() {
         onConfirm={() => { if (deleteTarget && !deleteUser.isPending) deleteUser.mutate({ userId: deleteTarget.id, data: { confirm: true } }) }}
       />
     </AdminLayout>
-  )
-}
-
-function Chevron() {
-  return (
-    <svg
-      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
-      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
   )
 }

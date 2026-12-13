@@ -109,6 +109,46 @@ describe('server product page', () => {
     expect(label.querySelector('span')?.className).toContain('bg-text-muted')
     expect((screen.getByRole('button', { name: 'Купить сейчас' }) as HTMLButtonElement).disabled).toBe(true)
   })
+  it('derives the quantity from the live stock when a background refetch lowers it', async () => {
+    // The detail fixture ships `stock_quantity: 5`; the second answer reports 2.
+    const catalogFetch = vi.mocked(fetch)
+    let stock = 5
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const result = await catalogFetch(url)
+      if (url.endsWith('/products/cpu-ryzen-5-7600')) {
+        return new Response(JSON.stringify({ ...await result.json(), stock_quantity: stock }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return result
+    }))
+    const client = createTestQueryClient()
+    render(
+      <MemoryRouter initialEntries={['/products/cpu-ryzen-5-7600']}>
+        <Routes><Route path="/products/:slug" element={<ProductPage />} /></Routes>
+      </MemoryRouter>,
+      { client },
+    )
+
+    // The visitor asks for three of the five available units.
+    const increase = await screen.findByRole('button', { name: 'Увеличить количество: AMD Ryzen 5 7600' })
+    fireEvent.click(increase)
+    fireEvent.click(screen.getByRole('button', { name: 'Увеличить количество: AMD Ryzen 5 7600' }))
+    expect(screen.getByLabelText('Количество: 3')).toBeTruthy()
+
+    // The stock shrinks while the page is open: the displayed quantity follows the
+    // live bound during render, without a state write from an effect.
+    stock = 2
+    await act(async () => { await client.invalidateQueries() })
+    await waitFor(() => expect(screen.getByLabelText('Количество: 2')).toBeTruthy())
+
+    // The bound stays enforced: the quantity can no longer be raised past the stock.
+    const raise = screen.getByRole('button', { name: 'Увеличить количество: AMD Ryzen 5 7600' }) as HTMLButtonElement
+    expect(raise.disabled).toBe(true)
+    fireEvent.click(raise)
+    expect(screen.getByLabelText('Количество: 2')).toBeTruthy()
+    // It can still be lowered, and that stays a real user choice.
+    fireEvent.click(screen.getByRole('button', { name: 'Уменьшить количество: AMD Ryzen 5 7600' }))
+    expect(screen.getByLabelText('Количество: 1')).toBeTruthy()
+  })
   it('replaces the page with the fullscreen 404 when the product does not exist', async () => {
     setup('missing')
     // A missing product detail is a page-blocking 404: the page is replaced instead of

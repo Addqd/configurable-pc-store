@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { act } from 'react'
 import { render } from '../../test-utils'
+import { selectOption } from '../../test-select'
 import i18n from '../../i18n'
 import type { AdminPaginatedEventsOut } from '../../api/generated/model'
 import { AdminEventsPage } from './AdminEventsPage'
@@ -131,9 +132,8 @@ describe('admin event journal', () => {
     fireEvent.change(screen.getByLabelText('Поиск по журналу событий'), { target: { value: 'вход' } })
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('q='))).toBe(true))
 
-    fireEvent.change(screen.getByLabelText('Категория'), { target: { value: 'auth' } })
+    selectOption(screen.getByLabelText('Категория'), 'auth')
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('category=auth'))).toBe(true))
-
     fireEvent.change(screen.getByLabelText('С даты'), { target: { value: '01112026' } })
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('date_from=2026-11-01'))).toBe(true))
 
@@ -302,7 +302,7 @@ describe('admin event journal date fields', () => {
     const fetchMock = setup()
     await screen.findByText('Создал сборку #28')
 
-    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'order' } })
+    selectOption(screen.getAllByRole('combobox')[0], 'order')
     await waitFor(() => expect(locationText()).toContain('category=order'))
     const callsBeforeTyping = eventRequests(fetchMock).length
 

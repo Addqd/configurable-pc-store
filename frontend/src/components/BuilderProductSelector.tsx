@@ -1,6 +1,7 @@
 import { catalogDisplay } from '../i18n/catalogDisplay'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { motion } from 'motion/react'
 import { useBuilderStore, type BuilderCategory } from '../stores/builderStore'
 import { useListProductsApiV1ProductsGet, getProductApiV1ProductsSlugGet } from '../api/generated/client'
 import { productFromSummary, productFromDetail } from '../api/catalogAdapter'
@@ -9,18 +10,47 @@ import { useFormatPrice } from '../utils/useFormatPrice'
 import placeholder from '../assets/placeholder.jpg'
 import { FiX, FiSearch, FiCheck } from 'react-icons/fi'
 import { BuilderSelectorSkeleton } from './skeletons/BuilderSkeletons'
+import { customScrollbarClass } from './ui/custom-scroll-area'
+import { useOverlayMotion } from '../lib/modalMotion'
 
 interface BuilderProductSelectorProps { category: BuilderCategory; onClose: () => void }
 
 export function BuilderProductSelector({ category, onClose }: BuilderProductSelectorProps) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
+  const { enter, exit, shift } = useOverlayMotion()
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const setProduct = useBuilderStore((state) => state.setProduct)
   const selected = useBuilderStore((state) => state.selections[category])
+
+  /**
+   * Monotonic request sequence (#17).
+   *
+   * Every selection and every close bumps it. A response whose id no longer
+   * matches is a stale answer and must not touch the slot: an `AbortController`
+   * alone cannot guarantee that a promise already resolved will not run its
+   * continuation.
+   */
+  const requestSequenceRef = useRef(0)
+  /** Whether this modal is still open; flipped synchronously on every close path. */
+  const openRef = useRef(true)
+
+  /**
+   * The one close path: every exit route goes through it (#17).
+   *
+   * It is declared before the effects that use it — the Escape handler below reads
+   * it while the enclosing render is still initialising — and memoised on the only
+   * dependency it has, so the Escape effect re-subscribes exactly when the parent
+   * hands over a new `onClose`.
+   */
+  const requestClose = useCallback(() => {
+    openRef.current = false
+    requestSequenceRef.current += 1
+    onClose()
+  }, [onClose])
 
   useEffect(() => {
     const focusedBeforeOpen = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -43,7 +73,7 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
       document.removeEventListener('keydown', onKeyDown)
       focusedBeforeOpen?.focus()
     }
-  }, [onClose])
+  }, [requestClose])
 
   const query = search.trim().toLocaleLowerCase('ru-RU')
   const results = useListProductsApiV1ProductsGet({ category, q: query || undefined, page_size: 49, page })
@@ -52,29 +82,17 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
 
   const [error, setError] = useState(false)
   const [selectingProductId, setSelectingProductId] = useState<number | null>(null)
-  /**
-   * Monotonic request sequence (#17).
-   *
-   * Every selection and every close bumps it. A response whose id no longer
-   * matches is a stale answer and must not touch the slot: an `AbortController`
-   * alone cannot guarantee that a promise already resolved will not run its
-   * continuation.
-   */
-  const requestSequenceRef = useRef(0)
-  /** Whether this modal is still open; flipped synchronously on every close path. */
-  const openRef = useRef(true)
 
-  /** The one close path: every exit route goes through it (#17). */
-  const requestClose = () => {
-    openRef.current = false
-    requestSequenceRef.current += 1
-    onClose()
-  }
+  useEffect(() => {
+    // The setup must restore the open flag: React development StrictMode replays
+    // setup → cleanup → setup, and the replay's own cleanup has just cleared it.
+    openRef.current = true
 
-  useEffect(() => () => {
-    // Unmounting invalidates any request that is still in flight.
-    openRef.current = false
-    requestSequenceRef.current += 1
+    return () => {
+      // Unmounting invalidates any request that is still in flight.
+      openRef.current = false
+      requestSequenceRef.current += 1
+    }
   }, [])
 
   const handleSelect = async (product: Product) => {
@@ -100,10 +118,20 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
   }
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto bg-black/60 p-4"
+    <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto p-4"
       onMouseDown={(event) => { if (event.target === event.currentTarget) requestClose() }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="builder-selector-title"
-        className="flex w-full max-w-[720px] max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+      <motion.div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-black/60"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: enter }}
+        exit={{ opacity: 0, transition: exit }}
+      />
+      <motion.div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="builder-selector-title"
+        className="relative flex w-full max-w-[720px] max-h-[calc(100dvh-32px)] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
+        initial={{ opacity: 0, y: shift }}
+        animate={{ opacity: 1, y: 0, transition: enter }}
+        exit={{ opacity: 0, y: shift, transition: exit }}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-4 sm:px-6">
           <h2 id="builder-selector-title" className="text-lg font-bold text-text-primary">{t('builder.components.' + category)}</h2>
           <button type="button" onClick={requestClose} aria-label={t('common.close')} className="rounded-lg p-2 text-text-muted hover:bg-surface-3 hover:text-text-primary"><FiX /></button>
@@ -125,7 +153,7 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
         </div>
         {/* The list has its own fixed desktop height and a permanently scrollable track;
             on short screens it shrinks to remain fully reachable. */}
-        <div data-testid="builder-products-scroll" className="h-[400px] max-h-[calc(100dvh-230px)] min-h-0 shrink overflow-y-scroll overscroll-contain px-4 py-3 sm:px-6 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border-hover [&::-webkit-scrollbar-track]:bg-surface-2" style={{ scrollbarGutter: 'stable' }}>
+        <div data-testid="builder-products-scroll" className={`h-[400px] max-h-[calc(100dvh-230px)] min-h-0 shrink overflow-y-scroll overscroll-contain px-4 py-3 sm:px-6 ${customScrollbarClass}`} style={{ scrollbarGutter: 'stable' }}>
           {error || results.isError ? <p role="alert">{t('common.load_error')}</p> : results.isLoading ? <BuilderSelectorSkeleton /> : filtered.length === 0 ? (
             <div className="py-10 text-center text-sm text-text-muted">
               {t('builder.no_results_default')}
@@ -159,7 +187,7 @@ export function BuilderProductSelector({ category, onClose }: BuilderProductSele
           </div>}
           <button type="button" onClick={requestClose} className="rounded-lg px-4 py-2 text-sm text-text-primary hover:bg-surface-3">{t('builder.cancel')}</button>
         </div>
-      </div>
+      </motion.div>
     </div>
   )
 }

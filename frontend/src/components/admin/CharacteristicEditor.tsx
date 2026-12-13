@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { FiMinus, FiPlus, FiSearch } from 'react-icons/fi'
 import { adminControl } from './adminStyles'
 import { NumericComboBox } from './NumericComboBox'
+import { Select } from '../ui/select'
 import {
   DIMENSION_COUNT,
   DIMENSION_UNIT,
@@ -179,25 +180,22 @@ function SingleOptionSelect({
   const unknown = value !== undefined && !options.some((option) => option.option_id === value)
 
   return (
-    <select
+    <Select
       id={id}
       value={value === undefined ? '' : String(value)}
       disabled={disabled}
-      aria-invalid={invalid}
+      invalid={invalid}
       aria-label={name}
-      onChange={(event) => onChange(event.target.value === '' ? null : Number(event.target.value))}
+      onChange={(next) => onChange(next === '' ? null : Number(next))}
       className={adminControl}
-    >
-      <option value="">{t('admin.form.char_select_clear')}</option>
-      {unknown && (
-        <option value={String(value)}>{t('admin.form.char_option_unknown', { id: value })}</option>
-      )}
-      {options.map((option) => (
-        <option key={option.option_id} value={String(option.option_id)}>
-          {optionLabel(option.value)}
-        </option>
-      ))}
-    </select>
+      options={[
+        { value: '', label: t('admin.form.char_select_clear') },
+        ...(unknown
+          ? [{ value: String(value), label: t('admin.form.char_option_unknown', { id: value }) }]
+          : []),
+        ...options.map((option) => ({ value: String(option.option_id), label: optionLabel(option.value) })),
+      ]}
+    />
   )
 }
 

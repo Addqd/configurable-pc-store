@@ -66,8 +66,11 @@ describe('floating-label control', () => {
         options={[{ value: 'cpu', label: 'Процессор' }]}
       />,
     )
-    const select = container.querySelector('select') as HTMLSelectElement
+    const select = container.querySelector('[role="combobox"]') as HTMLButtonElement
     expect(select.disabled).toBe(true)
     expect(select.classList.contains('pc-field')).toBe(true)
+    // The labelled control is the trigger itself, so the field keeps its name.
+    expect(select.getAttribute('aria-labelledby')).toBeNull()
+    expect(container.querySelector('label')?.getAttribute('for')).toBe('probe-type')
   })
 })

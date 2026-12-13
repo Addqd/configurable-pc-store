@@ -11,6 +11,7 @@ import { LineChart } from './LineChart'
 import { RatingDistributionChart } from './RatingDistribution'
 import { StarsDisplay } from './Stars'
 import { adminCard, adminPrimaryButton, adminSelect } from './adminStyles'
+import { Select } from '../ui/select'
 
 interface ProductStatsDialogProps {
   productId: number | null
@@ -105,17 +106,16 @@ export function ProductStatsDialog({ productId, dateFrom, dateTo, onClose }: Pro
                 </div>
                 <label className="relative">
                   <span className="sr-only">{t('admin.analytics.detail_dynamics')}</span>
-                  <select
+                  <Select
                     value={metric}
-                    onChange={(event) => setMetric(event.target.value as Metric)}
+                    onChange={(next) => setMetric(next as Metric)}
+                    options={[
+                      { value: 'units', label: t('admin.analytics.detail_metric_units') },
+                      { value: 'amount', label: t('admin.analytics.detail_metric_revenue') },
+                    ]}
                     className={`${adminSelect} h-10 w-auto min-w-[180px]`}
-                  >
-                    <option value="units">{t('admin.analytics.detail_metric_units')}</option>
-                    <option value="amount">{t('admin.analytics.detail_metric_revenue')}</option>
-                  </select>
-                  <svg className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
+                    aria-label={t('admin.analytics.detail_dynamics')}
+                  />
                 </label>
               </div>
               <div className="mt-4">

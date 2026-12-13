@@ -6,7 +6,7 @@ import { FiUser, FiBox, FiFileText, FiGrid, FiLogOut, FiHeart } from 'react-icon
 import { HiMiniMoon, HiMiniSun } from 'react-icons/hi2'
 import { Link } from 'react-router'
 import { useState } from 'react'
-import placeholder from '../assets/placeholder.jpg'
+import { UserAvatar } from './UserAvatar'
 
 type User = { name: string; email: string; avatar: string }
 interface ProfileDropdownProps { user?: User | null; onLogout?: () => void | Promise<void>; adminLink?: boolean }
@@ -17,7 +17,6 @@ export function ProfileDropdown({ user, onLogout, adminLink = false }: ProfileDr
   const { isDark, toggle } = useThemeStore()
   const defaultLogout = useAccountStore((s) => s.logout)
   const [logoutError, setLogoutError] = useState(false)
-  const avatarUrl = user?.avatar || placeholder
   const MENU_ITEMS = [
     { labelKey: 'account.title', icon: FiUser, to: '/account' },
     { labelKey: 'orders.title', icon: FiFileText, to: '/account/orders' },
@@ -31,10 +30,7 @@ export function ProfileDropdown({ user, onLogout, adminLink = false }: ProfileDr
       {user && (
         <div className="px-4 py-3 border-b border-border">
           <div className="flex items-center gap-3">
-            <img
-              src={avatarUrl} alt={user.name} onError={(e) => { e.currentTarget.src = placeholder }}
-              className="w-10 h-10 rounded-full shrink-0 object-cover"
-            />
+            <UserAvatar name={user.name} src={user.avatar} size="md" alt={user.name} />
             <div className="min-w-0">
               <p className="text-sm font-medium text-text-primary truncate">{user.name}</p>
               <p className="text-xs text-text-muted truncate">{user.email}</p>

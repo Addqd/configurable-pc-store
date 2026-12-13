@@ -7,8 +7,8 @@ import { notifications } from '../lib/notifications'
 import { knownError } from '../i18n/format'
 import { useGetOrdersApiV1CartOrdersGet, useGetProfileApiV1ProfileGet } from '../api/generated/client'
 import { useUIStore } from '../stores/uiStore'
-import placeholder from '../assets/placeholder.jpg'
 import { FiCamera, FiAlertCircle, FiTrash2, FiShoppingCart, FiMessageSquare, FiEye, FiEyeOff, FiHeart } from 'react-icons/fi'
+import { UserAvatar } from '../components/UserAvatar'
 import { Link } from 'react-router'
 import { AccountSkeleton, AccountStatValueSkeleton } from '../components/skeletons/StoreSkeletons'
 import { isDraftDirty, normalizeText } from '../utils/draftComparison'
@@ -142,7 +142,7 @@ function AccountContent() {
 
   if (!account) {
     return (
-      <div className="pt-24 px-4 bg-surface-2">
+      <div className="pt-24 px-4">
         <div className="mx-auto w-full max-w-[1120px]">
           <BackButton className="mb-5" />
           <div className="max-w-md mx-auto w-full h-fit rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">
@@ -262,15 +262,13 @@ function AccountContent() {
   }
 
   return (
-    <div className="bg-surface-2 px-4 pt-24 pb-12">
+    <div className="px-4 pt-24 pb-12">
       {unsavedDialog}
       <div className="max-w-[1120px] mx-auto space-y-5">
         <BackButton />
         <section className="rounded-xl border border-border bg-surface p-6 sm:p-8 shadow-[0_5px_24px_var(--color-shadow)]">
           <div className="flex flex-col lg:flex-row lg:items-center gap-6">
-            <img src={account.avatar || placeholder} alt={account.displayName}
-              onError={(e) => { e.currentTarget.src = placeholder }}
-              className="w-36 h-36 rounded-full object-cover bg-surface-3 shrink-0" />
+            <UserAvatar name={account.displayName} src={account.avatar} size="lg" alt={account.displayName} />
             <div className="flex-1 min-w-0">
               <h1 className="text-2xl font-bold text-text-primary mb-3">{t('account.title')}</h1>
               <p className="text-xl font-semibold text-text-primary">{account.displayName}</p>
@@ -399,9 +397,9 @@ export function AccountPage() {
   const sessionUnavailable = session === 'unavailable' && accountId === null
   return <StorefrontLayout>
     {waitingForSession
-      ? <div className="bg-surface-2 px-4 pt-24 pb-12"><AccountSkeleton /></div>
+      ? <div className="px-4 pt-24 pb-12"><AccountSkeleton /></div>
       : sessionUnavailable
-        ? <div className="bg-surface-2 px-4 pt-24">
+        ? <div className="px-4 pt-24">
           <div className="mx-auto w-full max-w-[1120px]">
             <BackButton className="mb-5" />
             <div className="mx-auto h-fit w-full max-w-md rounded-2xl border border-border bg-surface p-8 text-center shadow-[0_5px_24px_var(--color-shadow)]">

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AnimatePresence } from 'motion/react'
 import { characteristicLines } from '../i18n/characteristics'
 import { useBuilderStore, type BuilderCategory } from '../stores/builderStore'
 import { useFormatPrice } from '../utils/useFormatPrice'
@@ -78,7 +79,11 @@ export function BuilderComponentRow({ category, conflicts = [] }: BuilderCompone
       </div>
       {conflicts.map((message, index) => <p key={`${message}-${index}`} role="alert" className="mt-1 text-xs text-red-500">{message}</p>)}
       </div>
-      {showSelector && <BuilderProductSelector category={category} onClose={() => setShowSelector(false)} />}
+      {/* The presence host stays mounted: closing the selector runs its exit
+          animation before React removes it. */}
+      <AnimatePresence>
+        {showSelector && <BuilderProductSelector key="builder-product-selector" category={category} onClose={() => setShowSelector(false)} />}
+      </AnimatePresence>
     </>
   )
 }

@@ -1,5 +1,8 @@
-import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
+import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
+import { Select, type SelectOption } from '../ui/select'
 import { adminControl, adminErrorText, adminHint, adminSelect, adminTextarea } from './adminStyles'
+
+export type { SelectOption } from '../ui/select'
 
 interface BaseFieldProps {
   id: string
@@ -47,45 +50,36 @@ export function TextField({ id, label, required, hint, error, className = '', in
   )
 }
 
-export interface SelectOption {
-  value: string
-  label: string
+type SelectFieldProps = BaseFieldProps & {
+  value?: string
+  options: readonly SelectOption[]
+  placeholder?: string
   disabled?: boolean
+  onChange?: (value: string) => void
 }
 
-type SelectFieldProps = BaseFieldProps &
-  Omit<SelectHTMLAttributes<HTMLSelectElement>, 'id' | 'className' | 'children'> & {
-    options: readonly SelectOption[]
-    placeholder?: string
-  }
-
 export function SelectField({
-  id, label, required, hint, error, className = '', options, placeholder, ...props
+  id, label, required, hint, error, className = '', options, placeholder, value = '', disabled, onChange,
 }: SelectFieldProps) {
+  // The placeholder stays an ordinary empty-valued option, exactly as before.
+  const allOptions = placeholder !== undefined
+    ? [{ value: '', label: placeholder }, ...options]
+    : options
+
   return (
     <div className={className}>
       <FieldLabel id={id} label={label} required={required} />
-      <div className="relative">
-        <select
-          id={id}
-          aria-required={requiredAttr(required)}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
-          className={`${adminSelect} ${error ? 'border-danger' : ''}`.trim()}
-          {...props}
-        >
-          {placeholder !== undefined && <option value="">{placeholder}</option>}
-          {options.map((option) => (
-            <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>
-          ))}
-        </select>
-        <svg
-          className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
-          viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"
-        >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </div>
+      <Select
+        id={id}
+        value={value}
+        onChange={(next) => onChange?.(next)}
+        options={allOptions}
+        disabled={disabled}
+        invalid={Boolean(error)}
+        aria-required={requiredAttr(required)}
+        aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
+        className={`${adminSelect} ${error ? 'border-danger' : ''}`.trim()}
+      />
       <FieldMessages id={id} hint={hint} error={error} />
     </div>
   )

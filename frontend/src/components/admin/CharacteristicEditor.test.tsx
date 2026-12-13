@@ -126,6 +126,11 @@ function controlText(input: HTMLInputElement): string {
   return wrapper.textContent ?? ''
 }
 
+/** Labels of the options of the dropdown that is currently open. */
+function optionLabels(): string[] {
+  return screen.getAllByRole('option').map((option) => option.textContent ?? '')
+}
+
 describe('CharacteristicFieldEditor', () => {
   it('renders one integrated ComboBox for an editable numeric field', () => {
     render(<Harness field={NUMERIC_FIELD} />)
@@ -142,30 +147,25 @@ describe('CharacteristicFieldEditor', () => {
 
   it('renders an ordinary dropdown without a search field for a fixed field', () => {
     render(<Harness field={SELECT_FIELD} />)
-    const select = screen.getByLabelText('Шина видеопамяти') as HTMLSelectElement
-    expect(select.tagName).toBe('SELECT')
+    const select = screen.getByLabelText('Шина видеопамяти')
+    expect(select.tagName).toBe('BUTTON')
+    expect(select.getAttribute('role')).toBe('combobox')
     expect(screen.queryByRole('searchbox')).toBeNull()
-    // No combobox input exists: the only control is the ordinary select.
+    // No combobox input exists: the only control is the ordinary dropdown.
     expect(document.querySelectorAll('input[role="combobox"]')).toHaveLength(0)
     expect(document.querySelectorAll('input')).toHaveLength(0)
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      'Снять выбор',
-      '128 бит',
-      '192 бит',
-    ])
+    fireEvent.click(select)
+    expect(optionLabels()).toEqual(['Снять выбор', '128 бит', '192 бит'])
   })
 
   it('renders an ordinary Yes/No dropdown with an unset state', () => {
     render(<Harness field={BOOLEAN_FIELD} />)
-    const select = screen.getByLabelText('Подсветка') as HTMLSelectElement
-    expect(select.tagName).toBe('SELECT')
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      'Снять выбор',
-      'Да',
-      'Нет',
-    ])
-    fireEvent.change(select, { target: { value: '32' } })
-    expect(select.value).toBe('32')
+    const select = screen.getByLabelText('Подсветка')
+    fireEvent.click(select)
+    expect(optionLabels()).toEqual(['Снять выбор', 'Да', 'Нет'])
+    fireEvent.click(screen.getByRole('option', { name: 'Нет' }))
+    expect(select.textContent).toBe('Нет')
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
   })
 
   it('keeps the left column label, its required marker and the unit', () => {
@@ -187,8 +187,9 @@ describe('CharacteristicFieldEditor', () => {
   it('localizes a boolean dropdown for English', async () => {
     await i18n.changeLanguage('en')
     render(<Harness field={BOOLEAN_FIELD} />)
-    const select = screen.getByLabelText('Lighting') as HTMLSelectElement
-    expect([...select.options].map((option) => option.textContent)).toEqual([
+    const select = screen.getByLabelText('Lighting')
+    fireEvent.click(select)
+    expect(optionLabels()).toEqual([
       'Clear the selection',
       'Yes',
       'No',

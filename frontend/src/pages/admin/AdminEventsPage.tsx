@@ -16,6 +16,7 @@ import { DateFilterField } from '../../components/admin/DateFilterField'
 import {
   adminCard, adminControl, adminSelect, adminTableHead, adminTableHeadCell, adminTableCell,
 } from '../../components/admin/adminStyles'
+import { Select } from '../../components/ui/select'
 import {
   eventActorId, eventActorName, eventActorRole, eventCategoryLabel, eventDetailsLine, eventOutcomeLabel,
   eventTypeLabel, formatEventTime,
@@ -135,42 +136,43 @@ export function AdminEventsPage() {
           <div className="grid gap-3 md:grid-cols-3">
             <label className="relative">
               <span className="sr-only">{t('admin.events.category_filter')}</span>
-              <select
+              <Select
                 value={category}
-                onChange={(event) => setSearchParams((current) => withParams(current, { category: event.target.value, page: 1 }))}
+                onChange={(next) => setSearchParams((current) => withParams(current, { category: next, page: 1 }))}
+                options={[
+                  { value: '', label: t('admin.events.all_categories') },
+                  ...(filterOptions.data?.categories ?? CATEGORIES).map((key) => ({ value: key, label: eventCategoryLabel(key) })),
+                ]}
                 className={adminSelect}
-              >
-                <option value="">{t('admin.events.all_categories')}</option>
-                {(filterOptions.data?.categories ?? CATEGORIES).map((key) => (
-                  <option key={key} value={key}>{eventCategoryLabel(key)}</option>
-                ))}
-              </select>
-              <Chevron />
+                aria-label={t('admin.events.category_filter')}
+              />
             </label>
             <label className="relative">
               <span className="sr-only">{t('admin.events.outcome_filter')}</span>
-              <select
+              <Select
                 value={outcome}
-                onChange={(event) => setSearchParams((current) => withParams(current, { outcome: event.target.value, page: 1 }))}
+                onChange={(next) => setSearchParams((current) => withParams(current, { outcome: next, page: 1 }))}
+                options={[
+                  { value: '', label: t('admin.events.all_results') },
+                  { value: 'success', label: t('admin.events.success') },
+                  { value: 'failure', label: t('admin.events.failure') },
+                ]}
                 className={adminSelect}
-              >
-                <option value="">{t('admin.events.all_results')}</option>
-                <option value="success">{t('admin.events.success')}</option>
-                <option value="failure">{t('admin.events.failure')}</option>
-              </select>
-              <Chevron />
+                aria-label={t('admin.events.outcome_filter')}
+              />
             </label>
             <label className="relative">
               <span className="sr-only">{t('admin.events.sort_filter')}</span>
-              <select
+              <Select
                 value={sort}
-                onChange={(event) => setSearchParams((current) => withParams(current, { sort: event.target.value, page: 1 }))}
+                onChange={(next) => setSearchParams((current) => withParams(current, { sort: next, page: 1 }))}
+                options={[
+                  { value: 'occurred_desc', label: t('admin.events.sort_desc') },
+                  { value: 'occurred_asc', label: t('admin.events.sort_asc') },
+                ]}
                 className={adminSelect}
-              >
-                <option value="occurred_desc">{t('admin.events.sort_desc')}</option>
-                <option value="occurred_asc">{t('admin.events.sort_asc')}</option>
-              </select>
-              <Chevron />
+                aria-label={t('admin.events.sort_filter')}
+              />
             </label>
           </div>
 
@@ -301,16 +303,5 @@ export function AdminEventsPage() {
         </div>
       </section>
     </AdminLayout>
-  )
-}
-
-function Chevron() {
-  return (
-    <svg
-      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
-      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"
-    >
-      <path d="m6 9 6 6 6-6" />
-    </svg>
   )
 }

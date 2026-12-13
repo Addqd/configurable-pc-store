@@ -1,0 +1,100 @@
+/* ==========================================================================
+   Shared storefront footer
+   --------------------------------------------------------------------------
+   The `footer` element (classes in `Footer.tsx`) owns the surface, the top
+   hairline and the full viewport width; this file only describes the inner
+   rhythm, the four-column band, the lower row and the scoped typography.
+
+   Nothing here positions the footer: it stays in normal document flow inside the
+   `StorefrontLayout` flex column, has no fixed height and no outer margin, so it
+   reaches the left, right and bottom edges of the viewport on a short page and
+   follows the content on a long one.
+   ========================================================================== */
+.pc-footer {
+  font-family: "Inter Variable", var(--font-sans);
+}
+
+.pc-footer__inner {
+  /* Content never touches the viewport edges; the band itself does. */
+  padding: 32px clamp(24px, 4.3vw, 112px) 22px;
+}
+
+.pc-footer__columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 32px;
+  padding-bottom: 28px;
+}
+
+.pc-footer__column-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+/* Approved footer typography: Tektur for column headings, Inter for everything
+   else. Both faces are loaded from the local Fontsource packages. */
+.pc-footer__column-title {
+  font-family: "Tektur Variable", var(--font-sans);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--color-text-primary);
+}
+
+.pc-footer__list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  list-style: none;
+}
+
+/* Readability of the entries: 15 px Inter on the secondary text token, which
+   keeps the approved contrast in both themes without enlarging the footer. */
+.pc-footer__list :is(a, button) {
+  font-family: "Inter Variable", var(--font-sans);
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+.pc-footer__bottom {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  padding-top: 22px;
+  border-top: 1px solid var(--color-border);
+}
+
+.pc-footer__copyright {
+  font-family: "Inter Variable", var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+@media (max-width: 1023px) {
+  .pc-footer__columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 28px 32px;
+  }
+}
+
+@media (max-width: 639px) {
+  .pc-footer__inner {
+    padding: 28px 20px 20px;
+  }
+
+  .pc-footer__columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pc-footer__bottom {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 20px;
+  }
+}

@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { render } from '../../test-utils'
+import { selectOption } from '../../test-select'
 import { notifications } from '../../lib/notifications'
 import { AdminGate } from '../../admin/access'
 import { AdminUsersPage } from './AdminUsersPage'
@@ -100,7 +101,7 @@ describe('admin users page', () => {
 
     expect(screen.getByRole('heading', { name: 'Изменение пользователя' })).toBeTruthy()
     expect(screen.getByText(/ivan@example\.test · ID 104/)).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('Статус аккаунта'), { target: { value: 'blocked' } })
+    selectOption(screen.getByLabelText('Статус аккаунта'), 'blocked')
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }))
     expect(await screen.findByText('Укажите причину блокировки')).toBeTruthy()
     expect(callsTo(fetchMock, '/api/v1/admin/users/104').some(([, init]) => init.method === 'PATCH')).toBe(false)
@@ -180,7 +181,7 @@ describe('admin users page', () => {
 
     const row = screen.getByText('Иван').closest('tr') as HTMLElement
     fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }))
-    expect((screen.getByLabelText('Роль пользователя') as HTMLSelectElement).disabled).toBe(true)
+    expect((screen.getByLabelText('Роль пользователя') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('Только владелец может изменять роли.')).toBeTruthy()
   })
 })
