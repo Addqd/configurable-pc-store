@@ -91,15 +91,16 @@
 
 ```mermaid
 flowchart TB
-    B["Браузер пользователя"] -->|"http://localhost:80"| N["Frontend · Nginx"]
-    N -->|"Статические файлы"| R["React 19 + TypeScript"]
-    R -->|"/api/v1/*"| N
-    N -->|"Reverse proxy /api"| A["Backend · FastAPI"]
-    A --> S["Сервисы и бизнес-правила"]
-    S --> ORM["SQLAlchemy 2 + psycopg 3"]
-    ORM --> PG[("PostgreSQL 18 · основной источник данных")]
-    S <-->|"Повторные чтения · TTL · инвалидация"| REDIS[("Redis 8 · кэш")]
-    A -->|"Файлы изображений"| MEDIA["backend/media · локальный каталог"]
+    CLIENT["Браузер пользователя"] --> NGINX["Nginx: сайт и обратный прокси"]
+    NGINX --> STATIC["React и TypeScript: файлы интерфейса"]
+    CLIENT --> REQUEST["HTTP-запросы к API магазина"]
+    REQUEST --> NGINX
+    NGINX --> BACKEND["FastAPI: обработка запросов"]
+    BACKEND --> SERVICE["Сервисный слой и бизнес-правила"]
+    SERVICE --> ORM["SQLAlchemy 2 и psycopg 3"]
+    ORM --> DATABASE["PostgreSQL 18: основные данные"]
+    SERVICE --> CACHE["Redis 8: кэш повторных чтений"]
+    BACKEND --> MEDIA["backend/media: загруженные изображения"]
 ```
 
 **Frontend** отвечает за страницы и взаимодействия; **Nginx** отдаёт собранный сайт и направляет запросы `/api` и `/media` к FastAPI. **Backend** проверяет права доступа, обрабатывает запросы и применяет бизнес-правила. **PostgreSQL** хранит основные данные, **Redis** ускоряет повторные чтения, а загруженные изображения находятся в файловой системе, отдельно от БД.
@@ -108,18 +109,17 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    START["Выбор восьми категорий компонентов"] --> SAVE["Можно сохранить текущий вариант"]
-    START --> COMPLETE{"Сборка полная?"}
-    COMPLETE -->|Нет| EDIT["Дополнить или изменить выбор"]
-    COMPLETE -->|Да| CHECK["Запрос проверки к FastAPI"]
+    START["Выбор комплектующих"] --> SAVE["Можно сохранить непустую конфигурацию"]
+    START --> FULL["Проверка заполнения восьми позиций"]
+    FULL --> MISSING["Если сборка неполная: дополнить выбор"]
+    MISSING --> START
+    FULL --> CHECK["Если сборка полная: запрос в FastAPI"]
     CHECK --> RULES["Сравнение нормализованных характеристик"]
-    RULES --> RESULT{"Результат"}
-    RESULT -->|Совместимо| CART["Добавление в корзину с серверной перепроверкой"]
-    RESULT -->|Несовместимо| FIX["Показать конфликты и исправить состав"]
-    RESULT -->|Данных недостаточно| UNKNOWN["Показать неопределённые проверки"]
-    FIX --> EDIT
-    UNKNOWN --> EDIT
-    EDIT --> COMPLETE
+    RULES --> OK["Совместимо: разрешить добавление в корзину"]
+    RULES --> CONFLICT["Несовместимо: показать конфликты"]
+    RULES --> UNKNOWN["Данных недостаточно: показать неопределённость"]
+    CONFLICT --> START
+    UNKNOWN --> START
 ```
 
 **Почему проверка на сервере:** браузер отвечает за удобный выбор, а окончательное решение должно опираться на единые правила и данные каталога. Это позволяет повторять проверку при действиях с корзиной и не доверять одному лишь состоянию интерфейса.
@@ -128,13 +128,14 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    UI["React-компоненты"] --> Z["Zustand · локальное состояние"]
-    UI --> Q["TanStack Query · запросы и серверное состояние"]
-    Q --> CL["Orval · сгенерированный API-клиент"]
-    CL --> VAL["Zod · проверка ответов"]
-    CL --> API["FastAPI · OpenAPI / Pydantic"]
-    API --> SRV["Сервисный слой"]
-    SRV --> DB[("PostgreSQL")]
+    UI["Компоненты React"] --> LOCAL["Zustand: локальное состояние"]
+    UI --> QUERY["TanStack Query: серверные данные"]
+    QUERY --> CLIENT["Orval: сгенерированный API-клиент"]
+    CLIENT --> VALIDATION["Zod: проверка ответов"]
+    CLIENT --> API["FastAPI: HTTP API и Pydantic"]
+    API --> SERVICE["Сервисы и бизнес-правила"]
+    SERVICE --> ORM["SQLAlchemy 2"]
+    ORM --> DATABASE["PostgreSQL"]
 ```
 
 FastAPI формирует OpenAPI-спецификацию, Orval создаёт по ней типизированные запросы и React Query hooks, а Zod используется для проверки полученных данных во время выполнения. **Zustand** хранит клиентское состояние — например, текущий выбор в конструкторе. **TanStack Query** занимается загрузкой, обновлением и повторным использованием серверных данных. Генерируемые файлы находятся в `frontend/src/api/generated/` и не редактируются вручную.
@@ -147,13 +148,14 @@ FastAPI формирует OpenAPI-спецификацию, Orval создаё�
 
 ```mermaid
 flowchart TD
-    REQ["Повторный запрос каталога или аналитики"] --> KEY{"Подходящая запись есть в Redis?"}
-    KEY -->|Да| HIT["Вернуть кэшированный результат"]
-    KEY -->|Нет или Redis недоступен| PG["Прочитать актуальные данные из PostgreSQL"]
-    PG --> OPTIONAL["По возможности сохранить результат с TTL"]
-    OPTIONAL --> OUT["Вернуть ответ пользователю"]
-    HIT --> OUT
-    UPDATE["Изменение данных и успешный COMMIT"] --> INV["Инвалидация зависимого кэша"]
+    REQUEST["Повторяющийся запрос"] --> LOOKUP["Проверка кэша Redis"]
+    LOOKUP --> HIT["Запись найдена: взять готовые данные"]
+    LOOKUP --> MISS["Нет записи или Redis недоступен"]
+    MISS --> DATABASE["Прочитать данные из PostgreSQL"]
+    DATABASE --> STORE["По возможности сохранить ответ с TTL"]
+    STORE --> RESPONSE["Вернуть ответ пользователю"]
+    HIT --> RESPONSE
+    CHANGE["Изменение данных и успешный COMMIT"] --> INVALIDATION["Инвалидация зависимого кэша"]
 ```
 
 Redis снижает нагрузку на PostgreSQL при повторяющихся запросах. В проекте кэшируются подходящие чтения каталога, фильтров, страниц товаров, характеристик, поисковых подсказок, отзывов, избранного, отдельных показателей профиля, аналитики и справочников. Для курсов валют предусмотрено разделяемое кэшированное состояние. Записи имеют ограниченное время жизни; изменение исходных данных сопровождается механизмами инвалидации после успешной транзакции.
@@ -425,15 +427,16 @@ Availability depends on the restored database dump. You can also register a new 
 
 ```mermaid
 flowchart TB
-    B["User's browser"] -->|"http://localhost:80"| N["Frontend · Nginx"]
-    N -->|"Static files"| R["React 19 + TypeScript"]
-    R -->|"/api/v1/*"| N
-    N -->|"Reverse proxy /api"| A["Backend · FastAPI"]
-    A --> S["Services and business rules"]
-    S --> ORM["SQLAlchemy 2 + psycopg 3"]
-    ORM --> PG[("PostgreSQL 18 · source of truth")]
-    S <-->|"Repeated reads · TTL · invalidation"| REDIS[("Redis 8 · cache")]
-    A -->|"Product image files"| MEDIA["backend/media · local directory"]
+    CLIENT["User browser"] --> NGINX["Nginx: web server and reverse proxy"]
+    NGINX --> STATIC["React and TypeScript: frontend assets"]
+    CLIENT --> REQUEST["HTTP requests to the store API"]
+    REQUEST --> NGINX
+    NGINX --> BACKEND["FastAPI: request handling"]
+    BACKEND --> SERVICE["Service layer and business rules"]
+    SERVICE --> ORM["SQLAlchemy 2 and psycopg 3"]
+    ORM --> DATABASE["PostgreSQL 18: primary data"]
+    SERVICE --> CACHE["Redis 8: repeated-read cache"]
+    BACKEND --> MEDIA["backend/media: uploaded images"]
 ```
 
 **Frontend** renders pages and handles user interactions; **Nginx** serves the built application and forwards `/api` and `/media` requests to FastAPI. **Backend** validates permissions, processes requests, and enforces business rules. **PostgreSQL** persists authoritative data, **Redis** accelerates repeated reads, and uploaded image files live outside the database.
@@ -442,18 +445,17 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    START["Choose parts from eight component categories"] --> SAVE["Optionally save the current configuration"]
-    START --> COMPLETE{"All slots filled?"}
-    COMPLETE -->|No| EDIT["Complete or edit the selection"]
-    COMPLETE -->|Yes| CHECK["Request compatibility validation from FastAPI"]
+    START["Choose PC components"] --> SAVE["Optionally save a non-empty configuration"]
+    START --> FULL["Check whether all eight slots are filled"]
+    FULL --> MISSING["Incomplete build: select the missing parts"]
+    MISSING --> START
+    FULL --> CHECK["Complete build: request FastAPI validation"]
     CHECK --> RULES["Compare normalized specifications"]
-    RULES --> RESULT{"Result"}
-    RESULT -->|Compatible| CART["Add to cart with server-side revalidation"]
-    RESULT -->|Incompatible| FIX["Show conflicts and revise components"]
-    RESULT -->|Insufficient data| UNKNOWN["Show unresolved checks"]
-    FIX --> EDIT
-    UNKNOWN --> EDIT
-    EDIT --> COMPLETE
+    RULES --> OK["Compatible: allow adding to cart"]
+    RULES --> CONFLICT["Incompatible: show conflicts"]
+    RULES --> UNKNOWN["Insufficient data: explain uncertainty"]
+    CONFLICT --> START
+    UNKNOWN --> START
 ```
 
 **Why server-side validation:** the browser provides an accessible selection experience, while final decisions must use one authoritative set of catalog data and rules. This also allows the server to repeat validation on cart operations rather than trusting frontend state alone.
@@ -462,13 +464,14 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    UI["React components"] --> Z["Zustand · local state"]
-    UI --> Q["TanStack Query · requests and server state"]
-    Q --> CL["Orval · generated API client"]
-    CL --> VAL["Zod · response validation"]
-    CL --> API["FastAPI · OpenAPI / Pydantic"]
-    API --> SRV["Service layer"]
-    SRV --> DB[("PostgreSQL")]
+    UI["React components"] --> LOCAL["Zustand: local state"]
+    UI --> QUERY["TanStack Query: server data"]
+    QUERY --> CLIENT["Orval: generated API client"]
+    CLIENT --> VALIDATION["Zod: response validation"]
+    CLIENT --> API["FastAPI: HTTP API and Pydantic"]
+    API --> SERVICE["Services and business rules"]
+    SERVICE --> ORM["SQLAlchemy 2"]
+    ORM --> DATABASE["PostgreSQL"]
 ```
 
 FastAPI exposes an OpenAPI specification; Orval uses it to generate typed request functions and React Query hooks; Zod performs runtime validation of API data. **Zustand** holds client-side state, such as the current component selection. **TanStack Query** loads, refreshes, and reuses server data. Generated code is stored under `frontend/src/api/generated/` and is not edited manually.
@@ -481,13 +484,14 @@ The application separates public storefront pages from private account data. Aut
 
 ```mermaid
 flowchart TD
-    REQ["Repeated catalog or analytics request"] --> KEY{"Matching Redis entry?"}
-    KEY -->|Yes| HIT["Return cached result"]
-    KEY -->|No or Redis unavailable| PG["Read current data from PostgreSQL"]
-    PG --> OPTIONAL["Store with a TTL if available"]
-    OPTIONAL --> OUT["Return response"]
-    HIT --> OUT
-    UPDATE["Data change and successful COMMIT"] --> INV["Invalidate dependent cache entries"]
+    REQUEST["Repeated request"] --> LOOKUP["Check the Redis cache"]
+    LOOKUP --> HIT["Entry found: use cached data"]
+    LOOKUP --> MISS["Entry missing or Redis unavailable"]
+    MISS --> DATABASE["Read from PostgreSQL"]
+    DATABASE --> STORE["Cache result with TTL when possible"]
+    STORE --> RESPONSE["Return response"]
+    HIT --> RESPONSE
+    CHANGE["Data update and successful COMMIT"] --> INVALIDATION["Invalidate dependent cache entries"]
 ```
 
 Redis reduces PostgreSQL load for repeated queries. Eligible reads include catalog pages, filters, product details, specifications, suggestions, published reviews, favorites, selected account metrics, administrative analytics, and reference dictionaries. Currency exchange rates also use a shared cached snapshot. Entries expire after a bounded TTL, and changes to source data trigger invalidation mechanisms after successful database transactions.
