@@ -2,7 +2,7 @@
 
 # 🖥️ PC Builder & Store
 
-**Full-stack интернет-магазин комплектующих и готовых ПК с интерактивным 2D-конфигуратором**
+**Full-stack интернет-магазин комплектующих и готовых ПК с интерактивным конструктором**
 
 **React 19 · TypeScript · FastAPI · PostgreSQL 18 · Redis 8 · Docker Compose**
 
@@ -38,7 +38,7 @@
 | **Каталог** | Найти товар по названию, воспользоваться подсказками поиска, отфильтровать предложения по категориям, производителям и характеристикам, отсортировать результаты и перейти между страницами. |
 | **Страница товара** | Посмотреть фотографии, описание, цену, наличие, технические характеристики, рейтинг и отзывы; добавить товар в корзину или воспользоваться действием «Купить сейчас». |
 | **Готовые ПК** | Просмотреть предварительно сформированные конфигурации как товары каталога. |
-| **Конфигуратор ПК** | Выбрать комплектующие для своей сборки, увидеть общую стоимость, запросить проверку совместимости, сохранить конфигурацию и при выполнении условий добавить её в корзину. |
+| **Конструктор** | Выбрать комплектующие для своей сборки, увидеть общую стоимость, запросить проверку совместимости, сохранить конфигурацию и при выполнении условий добавить её в корзину. |
 | **Корзина** | Собрать отдельные товары и комплектации, изменить количество и состав заказа, увидеть сумму и завершить демонстрационное оформление. |
 | **Учётная запись** | Зарегистрироваться, войти по имени пользователя или email, изменить данные и пароль, управлять сохранёнными сборками, избранным и отзывами. |
 | **Мои заказы** | Посмотреть историю оформленных заказов, включая сохранённый состав покупки и цены на момент оформления. |
@@ -47,7 +47,7 @@
 
 ### Как пользоваться конструктором
 
-Конструктор представляет собой **2D-список компонентов**, а не трёхмерную модель системного блока. Пользователь последовательно выбирает процессор, материнскую плату, видеокарту, оперативную память, накопитель, блок питания, корпус и охлаждение. Любую позицию можно заменить или убрать; общая стоимость пересчитывается.
+В конструкторе пользователь последовательно выбирает процессор, материнскую плату, видеокарту, оперативную память, накопитель, блок питания, корпус и охлаждение. Любую позицию можно заменить или убрать; общая стоимость пересчитывается.
 
 Проверка запускается отдельно и выполняется на сервере. Система сопоставляет только характеристики, для которых имеются достоверные данные: например, сокеты CPU и платы, тип оперативной памяти, поддерживаемые форм-факторы, разъёмы и некоторые ограничения питания. **Несовместимость**, **совместимость** и **недостаток данных** различаются; отсутствующие параметры не угадываются. Проверка не гарантирует, что учтены все физические размеры и нюансы конкретной аппаратной конфигурации.
 
@@ -170,7 +170,7 @@ Redis снижает нагрузку на PostgreSQL при повторяющ�
 | **Vite 8**, **@vitejs/plugin-react** | Локальный dev-сервер и production-сборка. |
 | **Tailwind CSS 4**, **@tailwindcss/vite**, **cn** | Стили, дизайн-токены и объединение классов. |
 | **React Router 8** | Переходы между страницами и маршруты личного кабинета и админки. |
-| **Zustand 5** | Состояние клиента, в том числе конфигуратора и пользовательского интерфейса. |
+| **Zustand 5** | Состояние клиента, в том числе конструктора и пользовательского интерфейса. |
 | **TanStack Query 5** | Получение и актуализация серверных данных, локальный кэш запросов. |
 | **Orval 8**, **OpenAPI**, **Zod 4** | Генерация типизированного API-клиента и проверка данных. |
 | **i18next**, **react-i18next** | Русская и английская локализация. |
@@ -332,7 +332,7 @@ configurable-pc-store/
 
 ## Границы поставки и развёртывание
 
-Проект представляет собой **локальную демонстрацию интернет-магазина**: настоящие платежи, доставка, движение реального склада, 3D-представление сборки, публичный маркетплейс сборок и сравнение товаров между собой не реализуются. Все заказы и аналитические показатели являются учебными.
+Проект представляет собой **локальную демонстрацию интернет-магазина**: настоящие платежи, доставка, движение реального склада, публичный маркетплейс сборок и сравнение товаров между собой не реализуются. Все заказы и аналитические показатели являются учебными.
 
 При необходимости приложение **можно адаптировать для VPS**, однако текущая конфигурация Compose предназначена для локального компьютера. Публичный сервер, домен, HTTPS, управление production-секретами, резервное копирование, мониторинг и защита сетевого периметра в неё не включены. Нельзя считать локальные настройки cookies и открываемых портов готовой конфигурацией для интернета.
 
@@ -372,16 +372,16 @@ The project demonstrates the complete data flow from a browser interaction throu
 | **Catalog** | Search by name, use search suggestions, filter by category, manufacturer, and technical characteristics, sort results, and browse pages. |
 | **Product details** | View images, descriptions, prices, availability, technical specifications, ratings, and reviews; add a product to the cart or use Buy Now. |
 | **Prebuilt PCs** | Explore predefined computer configurations presented as catalog products. |
-| **PC builder** | Select parts for a custom configuration, see its total cost, request a compatibility check, save the configuration, and add it to the cart when the requirements are satisfied. |
+| **Builder** | Select parts for a custom configuration, see its total cost, request a compatibility check, save the configuration, and add it to the cart when the requirements are satisfied. |
 | **Shopping cart** | Combine individual products and builds, edit quantities and items, review totals, and complete a simulated checkout. |
 | **Customer account** | Register, sign in with a username or email, update account details and password, and manage saved builds, favorites, and reviews. |
 | **Order history** | Review previous simulated orders, including snapshots of purchased items and prices at checkout. |
 | **Reviews** | Read published reviews, review purchased products, edit or remove your reviews, and see store responses. |
 | **Interface preferences** | Switch between Russian and English, light and dark themes, and the display currencies supported by the interface. |
 
-### Using the PC builder
+### Using the builder
 
-The builder uses a **2D component list**, not a three-dimensional PC model. The user selects a processor, motherboard, graphics card, memory, storage, power supply, case, and cooling system. Parts can be replaced or removed, and the total cost is recalculated.
+In the builder, the user selects a processor, motherboard, graphics card, memory, storage, power supply, case, and cooling system. Parts can be replaced or removed, and the total cost is recalculated.
 
 Compatibility is checked separately on the server. The system compares only specifications backed by structured evidence, such as CPU and motherboard sockets, memory type, supported form factors, connectors, and selected power limits. It distinguishes **compatible**, **incompatible**, and **insufficient information** rather than inventing missing specifications. Not every physical clearance or hardware-specific edge case can be verified.
 
@@ -666,7 +666,7 @@ configurable-pc-store/
 
 ## Distribution scope and hosting
 
-This is a **locally hosted e-commerce demonstration**: real payment processing, delivery, physical warehouse operations, a 3D build view, a public marketplace for user builds, and product-to-product comparison are not part of the application. All orders and analytics are educational sample activity.
+This is a **locally hosted e-commerce demonstration**: real payment processing, delivery, physical warehouse operations, a public marketplace for user builds, and product-to-product comparison are not part of the application. All orders and analytics are educational sample activity.
 
 The project **can be adapted for a VPS**, but the current Compose setup is intended for a local computer. Public hosting, a domain, HTTPS, production secret management, backups, monitoring, and network perimeter security are not included. Do not treat the local cookie and port settings as internet-ready configuration.
 
