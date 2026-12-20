@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { useAIChatStore } from './aiChatStore'
 import { AIChatComposer } from './AIChatComposer'
 import { AIChatHeader } from './AIChatHeader'
 import { AIChatMessages } from './AIChatMessages'
+import { ConfirmDialog } from './AIChatDialogs'
 import type { ChatMode } from './types'
+import '@fontsource-variable/inter/wght.css'
+import '@fontsource-variable/tektur/wght.css'
 import './aiChat.css'
 
 /** Elements that can receive keyboard focus inside the dialog, in DOM order. */
@@ -52,7 +55,6 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
   const cancelRun = useAIChatStore((state) => state.cancelRun)
 
   const panelRef = useRef<HTMLDivElement>(null)
-  const confirmCancelRef = useRef<HTMLButtonElement>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [suggestionFocus, setSuggestionFocus] = useState(0)
   /**
@@ -67,11 +69,6 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
     t('ai_chat.welcome.suggestion2'),
     t('ai_chat.welcome.suggestion3'),
   ]
-
-  useEffect(() => {
-    if (!confirmOpen) return
-    confirmCancelRef.current?.focus({ preventScroll: true })
-  }, [confirmOpen])
 
   // Expanded dialog: scroll lock with a reserved scrollbar gutter (no layout shift)
   // and focus restoration when the dialog is collapsed, closed or unmounted.
@@ -108,10 +105,6 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
 
       if (event.key === 'Escape') {
         event.preventDefault()
-        if (confirmOpen) {
-          setConfirmOpen(false)
-          return
-        }
         if (expanded) collapse()
         else close()
         return
@@ -136,7 +129,7 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
 
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [expanded, confirmOpen, collapse, close])
+  }, [expanded, collapse, close])
 
   const handleSuggestion = useCallback(
     (text: string) => {
@@ -192,42 +185,19 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
         onToggleActivities={toggleActivities}
       />
 
-      <AnimatePresence>
-        {confirmOpen && (
-          <motion.div
-            key="clear-confirm"
-            className="pc-ai-confirm"
-            role="alertdialog"
-            aria-label={t('ai_chat.clear.title')}
-            initial={{ opacity: 0, y: shouldReduceMotion ? 0 : 6 }}
-            animate={{ opacity: 1, y: 0, transition }}
-            exit={{ opacity: 0, y: shouldReduceMotion ? 0 : 6, transition }}
-          >
-            <p className="pc-ai-confirm__text">{t('ai_chat.clear.title')}</p>
-            <p className="pc-ai-confirm__note">{t('ai_chat.clear.note')}</p>
-            <div className="pc-ai-confirm__actions">
-              <button
-                ref={confirmCancelRef}
-                type="button"
-                className="pc-ai-button pc-ai-button--ghost"
-                onClick={() => setConfirmOpen(false)}
-              >
-                {t('ai_chat.clear.cancel')}
-              </button>
-              <button
-                type="button"
-                className="pc-ai-button pc-ai-button--danger"
-                onClick={() => {
-                  clearConversation()
-                  setConfirmOpen(false)
-                }}
-              >
-                {t('ai_chat.clear.confirm')}
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <ConfirmDialog
+        open={confirmOpen}
+        title={t('ai_chat.clear.title')}
+        description={t('ai_chat.clear.note')}
+        cancelLabel={t('ai_chat.clear.cancel')}
+        confirmLabel={t('ai_chat.clear.confirm')}
+        tone="danger"
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => {
+          clearConversation()
+          setConfirmOpen(false)
+        }}
+      />
 
       <AIChatComposer
         // Clearing the conversation starts a new thread: the composer is rebuilt so

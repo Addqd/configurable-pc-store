@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+﻿import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyTarget,
   configuratorProduct,
@@ -116,8 +116,8 @@ describe('deterministic configuration apply', () => {
     )
     const proposal = emptyProposal(
       [
-        { slot: 'cpu', product: card(1, 'cpu') },
-        { slot: 'gpu', product: card(2, 'gpu') },
+        { slot: 'cpu', productId: 1, product: card(1, 'cpu') },
+        { slot: 'gpu', productId: 2, product: card(2, 'gpu') },
       ],
       selectionSignature(useBuilderStore.getState().selections),
     )
@@ -146,7 +146,7 @@ describe('deterministic configuration apply', () => {
     )
     const signature = selectionSignature(useBuilderStore.getState().selections)
     const target = targetFromProposal(
-      emptyProposal([{ slot: 'gpu', product: card(2, 'gpu') }], signature),
+      emptyProposal([{ slot: 'gpu', productId: 2, product: card(2, 'gpu') }], signature),
     )
 
     const first = await applyTarget(target, { validate, requireConfirmation: true })
@@ -195,7 +195,7 @@ describe('deterministic configuration apply', () => {
     useBuilderStore.getState().setProduct('cpu', builderProduct(9, 'cpu'))
     const validate = vi.fn()
     const target = targetFromProposal(
-      emptyProposal([{ slot: 'gpu', product: card(2, 'gpu') }], 'cpu:-|mobo:-|gpu:-|ram:-|storage:-|psu:-|case:-|cooling:-'),
+      emptyProposal([{ slot: 'gpu', productId: 2, product: card(2, 'gpu') }], 'cpu:-|mobo:-|gpu:-|ram:-|storage:-|psu:-|case:-|cooling:-'),
     )
     const result = await applyTarget(target, { validate, requireConfirmation: true })
     expect(result.status).toBe('stale')
@@ -204,7 +204,7 @@ describe('deterministic configuration apply', () => {
 
   it('rejects a backend-invalid or stale validation response', async () => {
     const proposal = emptyProposal(
-      [{ slot: 'gpu', product: card(2, 'gpu') }],
+      [{ slot: 'gpu', productId: 2, product: card(2, 'gpu') }],
       selectionSignature(useBuilderStore.getState().selections),
     )
     const target = targetFromProposal(proposal)
@@ -225,7 +225,7 @@ describe('deterministic configuration apply', () => {
   it('rejects a validation response missing a required product', async () => {
     const target = targetFromProposal(
       emptyProposal(
-        [{ slot: 'gpu', product: card(2, 'gpu') }],
+        [{ slot: 'gpu', productId: 2, product: card(2, 'gpu') }],
         selectionSignature(useBuilderStore.getState().selections),
       ),
     )
@@ -331,6 +331,35 @@ describe('deterministic configuration apply', () => {
     ).toBe('applied')
     expect(useBuilderStore.getState().selections.gpu?.id).toBe(50)
     expect(undoSnapshotCount()).toBe(2)
+  })
+
+  it('preserves existing draft components when proposal references lack presentation metadata', async () => {
+    const existingCpu = builderProduct(1, 'cpu')
+    useBuilderStore.getState().setProduct('cpu', existingCpu)
+    const signature = selectionSignature(useBuilderStore.getState().selections)
+    const proposal: BuildProposalModel = {
+      ...emptyProposal(
+        [
+          { slot: 'cpu', productId: 1, product: null },
+          { slot: 'gpu', productId: 2, product: null },
+        ],
+        signature,
+      ),
+      totalPriceRub: 30000,
+    }
+    const target = targetFromProposal(proposal)
+    expect(target.slots.cpu).toBe(1)
+    expect(target.slots.gpu).toBe(2)
+    expect(target.conflicts.some((conflict) => conflict.slot === 'cpu')).toBe(false)
+
+    const validate = vi.fn(async (_request: ProposalValidationRequestModel) =>
+      validResponse([card(1, 'cpu', 20000), card(2, 'gpu', 10000)], { cpu: 1, gpu: 2 }),
+    )
+    const result = await applyTarget(target, { validate, requireConfirmation: false })
+    expect(result.status).toBe('applied')
+    expect(useBuilderStore.getState().selections.cpu?.id).toBe(1)
+    expect(useBuilderStore.getState().selections.gpu?.id).toBe(2)
+    expect(useBuilderStore.getState().selections.mobo).toBeNull()
   })
 
   it('maps a validated card to a configurator product only for valid data', () => {

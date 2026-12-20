@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LuSparkles } from 'react-icons/lu'
+import { AIAnswerCard } from './AIAnswerCard'
 import { AIBuildCard } from './AIBuildCard'
 import { AIChangeCard } from './AIChangeCard'
 import { AIProductCard } from './AIProductCard'
@@ -212,14 +213,16 @@ function AssistantMessage({
 
   return (
     <div className="pc-ai-message pc-ai-message--assistant">
-      <p className="pc-ai-message__label">
-        <LuSparkles className="pc-ai-message__spark" aria-hidden="true" />
-        <span>{t(running ? 'ai_chat.status.working' : 'ai_chat.name')}</span>
-      </p>
+      {(hasStructured || reports.length > 0) && (
+        <p className="pc-ai-message__label">
+          <LuSparkles className="pc-ai-message__spark" aria-hidden="true" />
+          <span>{t(running ? 'ai_chat.status.working' : 'ai_chat.name')}</span>
+        </p>
+      )}
 
       {activity && !hasStructured && activity}
 
-      {!hasStructured && text.length > 0 && <p className="pc-ai-message__text">{message.text}</p>}
+      {!hasStructured && text.length > 0 && <AIAnswerCard text={message.text} running={running} />}
 
       {proposal && proposal.kind === 'build_proposal' && (
         <AIBuildCard proposal={proposal.proposal} text={message.text}>

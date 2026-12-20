@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ConfirmDialog } from './AIChatDialogs'
 import { applyTarget, type ApplyOutcome, type ApplyTarget } from './applyProposal'
 import { useValidateProposal } from './useValidateProposal'
 import type { Slot } from './types'
@@ -21,6 +22,7 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
   const run = async (requireConfirmation: boolean) => {
     if (busy) return
     const target = makeTarget()
+    if (!requireConfirmation) setPending(null)
     setBusy(true)
     try {
       const result = await applyTarget(target, {
@@ -55,9 +57,22 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
         {busy ? t('ai_chat.apply.applying') : t(labelKey)}
       </button>
 
-      {pending && outcome?.status === 'needs_confirmation' && (
-        <div className="pc-ai-apply__confirm" role="alertdialog" aria-label={t('ai_chat.apply.confirmTitle')}>
-          <p className="pc-ai-apply__confirm-title">{t('ai_chat.apply.confirmTitle')}</p>
+      <ConfirmDialog
+        open={Boolean(pending && outcome?.status === 'needs_confirmation')}
+        title={t('ai_chat.apply.confirmTitle')}
+        description={t('ai_chat.apply.confirmNote')}
+        cancelLabel={t('ai_chat.apply.cancel')}
+        confirmLabel={busy ? t('ai_chat.apply.applying') : t(labelKey)}
+        tone="primary"
+        busy={busy}
+        wide
+        onCancel={() => {
+          setPending(null)
+          setOutcome(null)
+        }}
+        onConfirm={() => void run(false)}
+      >
+        {pending && (
           <ul className="pc-ai-apply__conflicts">
             {pending.conflicts.map((conflict) => (
               <li key={conflict.slot} className="pc-ai-apply__conflict">
@@ -69,35 +84,13 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
                 <span className="pc-ai-apply__conflict-new">
                   {conflict.operation === 'remove'
                     ? t('ai_chat.apply.removed')
-                    : conflict.newProduct?.name ?? t('ai_chat.apply.newValue')}
+                    : conflict.newProduct?.name ?? t('ai_chat.build.productUnavailable')}
                 </span>
               </li>
             ))}
           </ul>
-          <p className="pc-ai-apply__confirm-note">{t('ai_chat.apply.confirmNote')}</p>
-          <div className="pc-ai-apply__confirm-actions">
-            <button
-              type="button"
-              className="pc-ai-button pc-ai-button--ghost"
-              onClick={() => {
-                setPending(null)
-                setOutcome(null)
-              }}
-              disabled={busy}
-            >
-              {t('ai_chat.apply.cancel')}
-            </button>
-            <button
-              type="button"
-              className="pc-ai-button"
-              onClick={() => void run(false)}
-              disabled={busy}
-            >
-              {busy ? t('ai_chat.apply.applying') : t(labelKey)}
-            </button>
-          </div>
-        </div>
-      )}
+        )}
+      </ConfirmDialog>
 
       {outcome?.status === 'applied' && (
         <p className="pc-ai-apply__note" data-tone="success" role="status">
@@ -147,6 +140,8 @@ function reasonKey(reason: string): string {
       return 'slotMismatch'
     case 'duplicate_slot':
       return 'duplicateSlot'
+    case 'duplicate_product':
+      return 'duplicateProduct'
     default:
       return 'generic'
   }

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApplyPanel } from './ApplyPanel'
 import { CompatibilitySummary } from './CompatibilitySummary'
+import { MarkdownContent } from './MarkdownContent'
 import { targetFromChangeSet } from './applyProposal'
 import type { BuildChangeSetModel, Slot } from './types'
 import { useFormatPrice } from '../../utils/useFormatPrice'
@@ -25,31 +26,45 @@ export function AIChangeCard({ changeset, text, children }: AIChangeCardProps) {
     <article className="pc-ai-build pc-ai-changes" data-testid="ai-build-changeset">
       <header className="pc-ai-build__header">
         <h3 className="pc-ai-build__title">{title}</h3>
-        {changeset.reason && <p className="pc-ai-build__text">{changeset.reason}</p>}
-        {showExplanation && <p className="pc-ai-build__text">{explanation}</p>}
+        {changeset.reason && <MarkdownContent content={changeset.reason} className="pc-ai-build__markdown" />}
+        {showExplanation && <MarkdownContent content={explanation} className="pc-ai-build__markdown" />}
       </header>
 
       <ul className="pc-ai-changes__list">
-        {changeset.changes.map((change) => (
-          <li key={change.slot} className="pc-ai-changes__item" data-operation={change.operation}>
-            <span className="pc-ai-changes__slot">{slotLabel(change.slot)}</span>
-            <span className="pc-ai-changes__old">
-              {change.oldProduct?.name ?? t('ai_chat.apply.emptySlot')}
-              {change.oldProduct && (
-                <span className="pc-ai-changes__price">{formatPrice(change.oldProduct.priceRub)}</span>
-              )}
-            </span>
-            <span className="pc-ai-changes__arrow" aria-hidden="true">
-              →
-            </span>
-            <span className="pc-ai-changes__new">
-              {change.newProduct?.name ?? t('ai_chat.apply.removed')}
-              {change.newProduct && (
-                <span className="pc-ai-changes__price">{formatPrice(change.newProduct.priceRub)}</span>
-              )}
-            </span>
-          </li>
-        ))}
+        {changeset.changes.map((change) => {
+          const oldOccupied = change.oldProductId !== null || change.oldProduct !== null
+          const newOccupied = change.newProductId !== null || change.newProduct !== null
+          const oldLabel = change.oldProduct
+            ? change.oldProduct.name
+            : oldOccupied
+              ? t('ai_chat.build.productUnavailable')
+              : t('ai_chat.apply.emptySlot')
+          const newLabel = change.newProduct
+            ? change.newProduct.name
+            : change.operation === 'remove' || !newOccupied
+              ? t('ai_chat.apply.removed')
+              : t('ai_chat.build.productUnavailable')
+          return (
+            <li key={change.slot} className="pc-ai-changes__item" data-operation={change.operation}>
+              <span className="pc-ai-changes__slot">{slotLabel(change.slot)}</span>
+              <span className="pc-ai-changes__old">
+                {oldLabel}
+                {change.oldProduct && (
+                  <span className="pc-ai-changes__price">{formatPrice(change.oldProduct.priceRub)}</span>
+                )}
+              </span>
+              <span className="pc-ai-changes__arrow" aria-hidden="true">
+                →
+              </span>
+              <span className="pc-ai-changes__new">
+                {newLabel}
+                {change.newProduct && (
+                  <span className="pc-ai-changes__price">{formatPrice(change.newProduct.priceRub)}</span>
+                )}
+              </span>
+            </li>
+          )
+        })}
       </ul>
 
       {(changeset.totalBefore !== null || changeset.totalAfter !== null) && (

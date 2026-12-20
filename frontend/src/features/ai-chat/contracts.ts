@@ -133,6 +133,7 @@ export function parseCompatibility(raw: unknown): CompatibilityReportModel | nul
 
 const rawProposedSlotSchema = z.object({
   slot: slotSchema,
+  product_id: z.number().int().nullish(),
   product: rawProductSchema.nullish(),
 })
 
@@ -182,6 +183,7 @@ export function parseBuildProposal(raw: unknown): BuildProposalModel | null {
   const value = parsed.data
   const items: ProposedSlotModel[] = value.items.map((item) => ({
     slot: item.slot as Slot,
+    productId: item.product_id ?? item.product?.product_id ?? null,
     product: item.product ? toProduct(item.product) : null,
   }))
   return {
@@ -227,6 +229,7 @@ export function parseChangeSet(raw: unknown): BuildChangeSetModel | null {
 
 const rawCatalogResultSchema = z.object({
   agent: z.literal('catalog').optional(),
+  invoked: z.boolean().default(true),
   products: z.array(rawProductSchema).default([]),
   notes: z.array(z.string()).default([]),
   error: toolErrorSchema,
@@ -234,6 +237,7 @@ const rawCatalogResultSchema = z.object({
 
 const rawBuilderResultSchema = z.object({
   agent: z.literal('builder').optional(),
+  invoked: z.boolean().default(true),
   build_proposal: rawProposalSchema.nullish(),
   build_changeset: rawChangeSetSchema.nullish(),
   build_review: z.object({ compatibility: rawCompatSchema.nullish() }).nullish(),
@@ -244,6 +248,7 @@ const rawBuilderResultSchema = z.object({
 
 const rawValueResultSchema = z.object({
   agent: z.literal('value').optional(),
+  invoked: z.boolean().default(true),
   product_comparison: z
     .object({ items: z.array(rawProductSchema).default([]) })
     .nullish(),
@@ -253,36 +258,41 @@ const rawValueResultSchema = z.object({
 
 export interface ParsedToolResult {
   failed: boolean
+  /** False when the backend rejected the delegation before invoking a specialist. */
+  invoked: boolean
   results: ChatResult[]
 }
 
 /**
  * Maps a validated `TOOL_CALL_RESULT` payload of a delegation tool into typed
- * UI results. Only specialists actually invoked produce a result block.
+ * UI results. Only specialists actually invoked produce a result block or a
+ * failed activity row.
  */
 export function parseToolResult(toolName: string, content: string, baseId: string): ParsedToolResult {
   let raw: unknown
   try {
     raw = JSON.parse(content)
   } catch {
-    return { failed: true, results: [] }
+    return { failed: true, invoked: true, results: [] }
   }
   if (toolName === 'delegate_to_catalog') {
     const parsed = rawCatalogResultSchema.safeParse(raw)
-    if (!parsed.success) return { failed: true, results: [] }
+    if (!parsed.success) return { failed: true, invoked: true, results: [] }
     const failed = Boolean(parsed.data.error)
     const products = parsed.data.products.map(toProduct)
     return {
       failed,
-      results: products.length ? [{ kind: 'products', id: baseId, products }] : [],
+      invoked: parsed.data.invoked,
+      results: parsed.data.invoked && products.length ? [{ kind: 'products', id: baseId, products }] : [],
     }
   }
   if (toolName === 'delegate_to_builder') {
     const parsed = rawBuilderResultSchema.safeParse(raw)
-    if (!parsed.success) return { failed: true, results: [] }
+    if (!parsed.success) return { failed: true, invoked: true, results: [] }
     const value = parsed.data
     const failed = Boolean(value.error)
     const results: ChatResult[] = []
+    if (!value.invoked) return { failed, invoked: false, results }
     const proposal = value.build_proposal ? parseBuildProposal(value.build_proposal) : null
     const changeset = value.build_changeset ? parseChangeSet(value.build_changeset) : null
     const reviewReport = value.build_review?.compatibility
@@ -298,19 +308,20 @@ export function parseToolResult(toolName: string, content: string, baseId: strin
         report: (reviewReport ?? directReport) as CompatibilityReportModel,
       })
     }
-    return { failed, results }
+    return { failed, invoked: true, results }
   }
   if (toolName === 'delegate_to_value') {
     const parsed = rawValueResultSchema.safeParse(raw)
-    if (!parsed.success) return { failed: true, results: [] }
+    if (!parsed.success) return { failed: true, invoked: true, results: [] }
     const failed = Boolean(parsed.data.error)
     const products = (parsed.data.product_comparison?.items ?? []).map(toProduct)
     return {
       failed,
-      results: products.length ? [{ kind: 'products', id: baseId, products }] : [],
+      invoked: parsed.data.invoked,
+      results: parsed.data.invoked && products.length ? [{ kind: 'products', id: baseId, products }] : [],
     }
   }
-  return { failed: false, results: [] }
+  return { failed: false, invoked: true, results: [] }
 }
 
 /* ── Proposal validation REST contract ───────────────────────────────────── */
@@ -439,10 +450,17 @@ const compatibilityReportModelSchema = z.object({
   source: z.literal('backend'),
 })
 
-const proposedSlotModelSchema = z.object({
-  slot: slotSchema,
-  product: productCardModelSchema.nullable(),
-})
+const proposedSlotModelSchema = z
+  .object({
+    slot: slotSchema,
+    productId: z.number().int().nullable().optional(),
+    product: productCardModelSchema.nullable(),
+  })
+  .transform((item) => ({
+    slot: item.slot,
+    productId: item.productId ?? item.product?.productId ?? null,
+    product: item.product,
+  }))
 
 const buildProposalModelSchema = z.object({
   proposalId: z.string(),

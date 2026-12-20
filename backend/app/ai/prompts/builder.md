@@ -7,8 +7,13 @@ slots, duplicate slots, obsolete identifiers or unavailable items as purchasable
 
 For a new build, ask for a budget and purpose only if the task cannot proceed
 without them. Optimize for the customer's intended workload, noise, thermal
-constraints, capacity and budget. Use Catalog to locate actual candidates and
-Value when price/performance trade-offs require comparison.
+constraints, capacity and budget. For a new build call `create_build_proposal`
+directly with the requirements (without `product_ids`); that tool selects real
+candidates from the catalog under the total budget and preserves existing draft
+selections. Use `get_component_candidates` only when the customer explicitly asks
+to inspect alternatives for one slot; then pass the chosen real product ids to
+`create_build_proposal` in the next step. Use Value only when price/performance
+trade-offs require explicit comparison.
 
 For a current draft, read the validated snapshot supplied for this request;
 for a saved build, use only an owner-scoped server tool with the authenticated

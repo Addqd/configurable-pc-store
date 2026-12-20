@@ -3,19 +3,51 @@
 Every tool is read-only or proposal-only, Pydantic-validated and registered on the
 one agent allowed to use it. Database writes, SQL, shell, HTTP and admin actions are
 never exposed.
+
+Each DB-touching tool opens its own short-lived SQLAlchemy session through
+`UXODeps.session_deps()`; no live Session is shared between concurrent tool calls
+or kept alive after the HTTP endpoint that created the request context returns.
 """
 
 from __future__ import annotations
 
+import logging
 from decimal import Decimal
 from typing import Literal, cast
 
+from pydantic import ValidationError
 from pydantic_ai import Agent, RunContext
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelAuthenticationError,
+    ModelConnectionError,
+    ModelEmptyResponseError,
+    ModelHTTPError,
+    ModelInvalidResponseError,
+    ModelNotFoundError,
+    ModelOverloadedError,
+    ModelQuotaExceededError,
+    ModelRateLimitError,
+    ModelRequestTimeout,
+    ModelSchemaTooComplexError,
+    ModelServerError,
+    ModelTimeoutError,
+    ModelUnavailableError,
+    RunTimedOut,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.models import Model
 from sqlalchemy import select
 
-from app.ai.dependencies import UXODeps
-from app.ai.guards import DelegationBudgetExceeded
+from app.ai.dependencies import ScopedDeps, UXODeps
+from app.ai.guards import (
+    DelegationBudgetExceeded,
+    DelegationRejected,
+    ModelBudgetExceededError,
+    ModelRateLimitExceededError,
+    RateLimitExceededError,
+)
 from app.ai.model import default_model_settings
 from app.ai.prompt_loader import compose_instructions
 from app.ai.schemas import (
@@ -97,27 +129,201 @@ from app.services import catalog as catalog_service
 from app.services import compatibility as compatibility_service
 from app.services.errors import ServiceError
 
+logger = logging.getLogger("app.ai.agents")
 
-def tool_error_from(exc: Exception) -> ToolError:
-    if isinstance(exc, PermissionError):
-        return ToolError(
-            kind="unauthorized", message="РўСЂРµР±СѓРµС‚СЃСЏ Р°РІС‚РѕСЂРёР·Р°С†РёСЏ"
-        )
-    if isinstance(exc, LookupError):
-        return ToolError(kind="not_found", message="Р—Р°РїРёСЃСЊ РЅРµ РЅР°Р№РґРµРЅР°")
-    if isinstance(exc, DelegationBudgetExceeded):
-        return ToolError(
-            kind="budget_exceeded",
-            message="РџСЂРµРІС‹С€РµРЅ Р±СЋРґР¶РµС‚ РґРµР»РµРіРёСЂРѕРІР°РЅРёСЏ",
-        )
-    if isinstance(exc, ServiceError):
-        kind: Literal["unavailable", "validation"] = (
-            "unavailable" if exc.status_code >= 500 else "validation"
-        )
-        return ToolError(kind=kind, message=exc.message[:300])
-    if isinstance(exc, ValueError):
-        return ToolError(kind="validation", message=str(exc)[:300])
-    return ToolError(kind="unknown", message="РћРїРµСЂР°С†РёСЏ РЅРµ РІС‹РїРѕР»РЅРµРЅР°")
+_ERROR_MESSAGES: dict[str, str] = {
+    "unauthorized": "Требуется авторизация",
+    "not_found": "Запись не найдена",
+    "validation": "Некорректные параметры запроса",
+    "schema_error": "Некорректный формат данных от сервиса ИИ",
+    "unavailable": "Сервис ИИ временно недоступен",
+    "budget_exceeded": "Превышен бюджет выполнения запроса",
+    "timeout": "Превышено время ожидания операции",
+    "rate_limited": "Слишком много запросов к сервису ИИ; повторите позже",
+    "provider_error": "Ошибка сервиса ИИ",
+    "rejected": "Повторный вызов специалиста отклонён",
+    "unknown": "Операция не выполнена",
+}
+
+
+def _status_code(exc: BaseException) -> int | None:
+    try:
+        value = getattr(exc, "status_code", None)
+    except Exception:
+        value = None
+    if isinstance(value, int):
+        return value
+    try:
+        response = getattr(exc, "response", None)
+        code = getattr(response, "status_code", None)
+    except Exception:
+        return None
+    return code if isinstance(code, int) else None
+
+
+def classify_exception(exc: BaseException) -> tuple[str, str]:
+    """Map an exception chain to a typed ToolError kind and safe message.
+
+    The whole `__cause__`/`__context__` chain is inspected so wrappers do not hide
+    the underlying timeout/provider/authorization failure. Raw exception text is
+    never returned to the model or UI for provider/internal failures.
+    """
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+
+    kind = "unknown"
+    for error in chain:
+        if isinstance(
+            error, (RunTimedOut, ModelTimeoutError, ModelRequestTimeout, TimeoutError)
+        ):
+            kind = "timeout"
+            break
+        if isinstance(
+            error,
+            (UsageLimitExceeded, ModelQuotaExceededError, ModelBudgetExceededError),
+        ):
+            kind = "budget_exceeded"
+            break
+        if isinstance(
+            error,
+            (RateLimitExceededError, ModelRateLimitError, ModelRateLimitExceededError),
+        ):
+            kind = "rate_limited"
+            break
+        if isinstance(error, DelegationRejected):
+            if error.code == "deadline_exceeded":
+                kind = "timeout"
+            elif error.code == "budget_exceeded":
+                kind = "budget_exceeded"
+            else:
+                kind = "rejected"
+            break
+        if isinstance(error, DelegationBudgetExceeded):
+            kind = "budget_exceeded"
+            break
+        if isinstance(error, PermissionError):
+            kind = "unauthorized"
+            break
+        if isinstance(error, LookupError):
+            kind = "not_found"
+            break
+        if isinstance(error, ServiceError):
+            if error.status_code == 429:
+                kind = "rate_limited"
+            elif error.status_code in (401, 403):
+                kind = "unauthorized"
+            elif error.status_code == 404:
+                kind = "not_found"
+            elif error.status_code in (408, 504):
+                kind = "timeout"
+            elif error.status_code in (400, 409, 413, 422):
+                kind = "validation"
+            else:
+                kind = "unavailable"
+            return kind, error.message[:300]
+        if isinstance(error, ModelHTTPError):
+            status = error.status_code
+            if status in (401, 403):
+                kind = "unauthorized"
+            elif status == 404:
+                kind = "not_found"
+            elif status == 408 or status == 504:
+                kind = "timeout"
+            elif status == 429:
+                kind = "rate_limited"
+            elif status in (400, 422):
+                kind = "provider_error"
+            elif status in (502, 503):
+                kind = "unavailable"
+            else:
+                kind = "provider_error"
+            break
+        if isinstance(error, ModelAuthenticationError):
+            kind = "unauthorized"
+            break
+        if isinstance(error, ModelNotFoundError):
+            kind = "not_found"
+            break
+        if isinstance(
+            error,
+            (
+                ModelInvalidResponseError,
+                ModelEmptyResponseError,
+                ModelSchemaTooComplexError,
+            ),
+        ):
+            kind = "schema_error"
+            break
+        if isinstance(
+            error,
+            (
+                ModelUnavailableError,
+                ModelServerError,
+                ModelConnectionError,
+                ModelOverloadedError,
+            ),
+        ):
+            kind = "unavailable"
+            break
+        if isinstance(error, ModelAPIError):
+            api_status = _status_code(error)
+            if api_status == 429:
+                kind = "rate_limited"
+            elif api_status in (401, 403):
+                kind = "unauthorized"
+            elif api_status in (408, 504):
+                kind = "timeout"
+            else:
+                kind = "provider_error"
+            break
+        if isinstance(error, (ValidationError, UnexpectedModelBehavior)):
+            kind = "schema_error"
+            break
+        if isinstance(error, ValueError):
+            kind = "validation"
+            break
+    message = _ERROR_MESSAGES.get(kind, _ERROR_MESSAGES["unknown"])
+    if kind == "validation" and isinstance(exc, ValueError) and str(exc).strip():
+        message = str(exc).strip()[:300]
+    return kind, message
+
+
+def tool_error_from(
+    exc: Exception,
+    *,
+    run_id: str = "",
+    stage: str = "",
+    target: str | None = None,
+) -> ToolError:
+    kind, message = classify_exception(exc)
+    chain = [type(item).__name__ for item in _exception_chain(exc)]
+    logger.warning(
+        "uxo_tool_error run_id=%s stage=%s target=%s kind=%s error_class=%s status=%s chain=%s",
+        run_id,
+        stage,
+        target or "-",
+        kind,
+        type(exc).__name__,
+        _status_code(exc) or "-",
+        ">".join(chain),
+    )
+    return ToolError(kind=kind, message=message)  # type: ignore[arg-type]
+
+
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    return chain
 
 
 def _empty_snapshot(deps: UXODeps) -> BuildSnapshot:
@@ -131,7 +337,7 @@ def _empty_snapshot(deps: UXODeps) -> BuildSnapshot:
     )
 
 
-# в”Ђв”Ђ Catalog agent tools в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+# --- Catalog agent tools ----------------------------------------------------
 
 
 def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
@@ -142,7 +348,7 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
         instructions=compose_instructions("catalog.md"),
         model_settings=default_model_settings(),
         tool_timeout=20,
-        retries=1,
+        retries=0,
     )
 
     @agent.tool
@@ -169,10 +375,15 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
                 limit=max(1, min(12, int(limit))),
                 sort=sort,
             )
-            page = search_catalog(filters, ctx.deps)
+            with ctx.deps.session_deps() as scoped:
+                page = search_catalog(filters, scoped)
             return CatalogResult(products=page.items, notes=page.notes)
         except Exception as exc:
-            return CatalogResult(error=tool_error_from(exc))
+            return CatalogResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="catalog.search_products"
+                )
+            )
 
     @agent.tool
     def get_product_details(
@@ -182,33 +393,38 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> ProductDetailsResult:
         """Return one real product with its verified stored characteristics."""
         try:
-            detail = None
-            if product_id is not None:
-                detail = catalog_service.get_active_product_by_id(
-                    ctx.deps.db, product_id
-                )
-            elif slug:
-                detail = catalog_service.get_product_by_slug(ctx.deps.db, slug)
-            else:
-                return ProductDetailsResult(
-                    error=ToolError(
-                        kind="validation",
-                        message="РЈРєР°Р¶РёС‚Рµ product_id РёР»Рё slug",
+            with ctx.deps.session_deps() as scoped:
+                detail = None
+                if product_id is not None:
+                    detail = catalog_service.get_active_product_by_id(
+                        scoped.db, product_id
                     )
-                )
-            if detail is None:
-                return ProductDetailsResult(
-                    error=ToolError(
-                        kind="not_found",
-                        message="РўРѕРІР°СЂ РЅРµ РЅР°Р№РґРµРЅ РІ РєР°С‚Р°Р»РѕРіРµ",
+                elif slug:
+                    detail = catalog_service.get_product_by_slug(scoped.db, slug)
+                else:
+                    return ProductDetailsResult(
+                        error=ToolError(
+                            kind="validation",
+                            message="Укажите product_id или slug",
+                        )
                     )
+                if detail is None:
+                    return ProductDetailsResult(
+                        error=ToolError(
+                            kind="not_found",
+                            message="Товар не найден в каталоге",
+                        )
+                    )
+                return ProductDetailsResult(
+                    product=to_product_reference(detail),
+                    specs=extract_verified_specs(detail)[:30],
                 )
-            return ProductDetailsResult(
-                product=to_product_reference(detail),
-                specs=extract_verified_specs(detail)[:30],
-            )
         except Exception as exc:
-            return ProductDetailsResult(error=tool_error_from(exc))
+            return ProductDetailsResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="catalog.product_details"
+                )
+            )
 
     @agent.tool
     def get_category_filters(
@@ -216,10 +432,11 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> CatalogFilterOptions:
         """Return real catalog filter options (categories, types, colors, brands)."""
         try:
-            options = catalog_service.get_filter_options(
-                ctx.deps.db,
-                categories=[category_slug] if category_slug else None,
-            )
+            with ctx.deps.session_deps() as scoped:
+                options = catalog_service.get_filter_options(
+                    scoped.db,
+                    categories=[category_slug] if category_slug else None,
+                )
             return CatalogFilterOptions(
                 category_slug=category_slug,
                 categories=[
@@ -231,19 +448,29 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
                     {"slug": m.slug, "name": m.name} for m in options.manufacturers
                 ][:60],
             )
-        except Exception:
-            return CatalogFilterOptions(category_slug=category_slug)
+        except Exception as exc:
+            return CatalogFilterOptions(
+                category_slug=category_slug,
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="catalog.category_filters"
+                ),
+            )
 
     @agent.tool
     def identify_product(ctx: RunContext[UXODeps], query: str) -> ProductIdentityResult:
         """Resolve an exact product slug, id or unique name; never guesses."""
         try:
-            product = resolve_product_identity(query, ctx.deps)
+            with ctx.deps.session_deps() as scoped:
+                product = resolve_product_identity(query, scoped)
             if product is None:
                 return ProductIdentityResult(found=False)
             return ProductIdentityResult(found=True, product=product)
         except Exception as exc:
-            return ProductIdentityResult(error=tool_error_from(exc))
+            return ProductIdentityResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="catalog.identify_product"
+                )
+            )
 
     @agent.tool
     def get_product_images(
@@ -251,22 +478,25 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> ProductImagesResult:
         """Return the authoritative gallery URLs and cover image of one product."""
         try:
-            detail = catalog_service.get_active_product_by_id(ctx.deps.db, product_id)
-            if detail is None:
+            with ctx.deps.session_deps() as scoped:
+                detail = catalog_service.get_active_product_by_id(scoped.db, product_id)
+                if detail is None:
+                    return ProductImagesResult(
+                        error=ToolError(kind="not_found", message="Товар не найден")
+                    )
                 return ProductImagesResult(
-                    error=ToolError(
-                        kind="not_found", message="РўРѕРІР°СЂ РЅРµ РЅР°Р№РґРµРЅ"
+                    images=ProductImages(
+                        product_id=detail.id,
+                        cover_image_url=detail.cover_image_url,
+                        images=[image.url for image in detail.images][:10],
                     )
                 )
+        except Exception as exc:
             return ProductImagesResult(
-                images=ProductImages(
-                    product_id=detail.id,
-                    cover_image_url=detail.cover_image_url,
-                    images=[image.url for image in detail.images][:10],
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="catalog.product_images"
                 )
             )
-        except Exception as exc:
-            return ProductImagesResult(error=tool_error_from(exc))
 
     @agent.tool
     def get_product_availability(
@@ -274,42 +504,89 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> AvailabilityResult:
         """Read active/stock state of one real catalog product."""
         try:
-            detail = catalog_service.get_active_product_by_id(ctx.deps.db, product_id)
-            if detail is None:
+            with ctx.deps.session_deps() as scoped:
+                detail = catalog_service.get_active_product_by_id(scoped.db, product_id)
+                if detail is None:
+                    return AvailabilityResult(
+                        product_id=product_id,
+                        error=ToolError(kind="not_found", message="Товар не найден"),
+                    )
                 return AvailabilityResult(
-                    product_id=product_id,
-                    error=ToolError(
-                        kind="not_found", message="РўРѕРІР°СЂ РЅРµ РЅР°Р№РґРµРЅ"
+                    product_id=detail.id,
+                    is_active=detail.is_active,
+                    availability=availability_of(
+                        is_active=detail.is_active,
+                        stock_quantity=detail.stock_quantity,
                     ),
+                    stock_quantity=detail.stock_quantity,
                 )
-            return AvailabilityResult(
-                product_id=detail.id,
-                is_active=detail.is_active,
-                availability=availability_of(
-                    is_active=detail.is_active, stock_quantity=detail.stock_quantity
-                ),
-                stock_quantity=detail.stock_quantity,
-            )
         except Exception as exc:
-            return AvailabilityResult(product_id=product_id, error=tool_error_from(exc))
+            return AvailabilityResult(
+                product_id=product_id,
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="catalog.product_availability"
+                ),
+            )
 
     return agent
 
 
-# в”Ђв”Ђ Builder agent tools в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+# --- Builder agent tools ----------------------------------------------------
 
 
-def _products_for_slot(ctx: RunContext[UXODeps], slot: Slot) -> list[ProductReference]:
-    slugs = SLOT_CATEGORY_SLUGS.get(slot, ())
-    collected: dict[int, ProductReference] = {}
-    for slug in slugs:
-        page = search_catalog(
-            CatalogSearchFilters(category_slug=slug, limit=8, sort="price_asc"),
-            ctx.deps,
+def _load_candidate_pools(
+    scoped: ScopedDeps,
+    slots: list[Slot],
+    *,
+    per_slot_limit: int = 8,
+) -> dict[str, list[ProductReference]]:
+    """Load candidate pools with one list query per category + one detail batch.
+
+    Replaces repeated per-slot/per-category detail lookups: summaries are
+    collected for every needed category slug first, then all product details are
+    loaded in one `get_active_products_by_ids` call (with real stock/price).
+    """
+    category_slugs: list[str] = []
+    for slot in slots:
+        for slug in SLOT_CATEGORY_SLUGS.get(slot, (slot,)):
+            if slug not in category_slugs:
+                category_slugs.append(slug)
+    page_size = max(8, min(24, per_slot_limit * 3))
+    ids_by_category: dict[str, list[int]] = {}
+    all_ids: list[int] = []
+    for slug in category_slugs:
+        page = catalog_service.list_products(
+            scoped.db,
+            page=1,
+            page_size=page_size,
+            categories=[slug],
+            sort="price_asc",
         )
-        for product in page.items:
-            collected.setdefault(product.product_id, product)
-    return list(collected.values())
+        ids = [item.id for item in page.items]
+        ids_by_category[slug] = ids
+        for pid in ids:
+            if pid not in all_ids:
+                all_ids.append(pid)
+    if not all_ids:
+        return {slot: [] for slot in slots}
+    details = catalog_service.get_active_products_by_ids(scoped.db, all_ids)
+    refs_by_id = {pid: to_product_reference(detail) for pid, detail in details.items()}
+    pools: dict[str, list[ProductReference]] = {}
+    for slot in slots:
+        collected: list[ProductReference] = []
+        seen: set[int] = set()
+        for slug in SLOT_CATEGORY_SLUGS.get(slot, (slot,)):
+            for pid in ids_by_category.get(slug, []):
+                if pid in seen or pid not in refs_by_id:
+                    continue
+                seen.add(pid)
+                collected.append(refs_by_id[pid])
+                if len(collected) >= per_slot_limit:
+                    break
+            if len(collected) >= per_slot_limit:
+                break
+        pools[slot] = collected
+    return pools
 
 
 def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
@@ -320,7 +597,7 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
         instructions=compose_instructions("builder.md"),
         model_settings=default_model_settings(),
         tool_timeout=25,
-        retries=1,
+        retries=0,
     )
 
     @agent.tool
@@ -334,69 +611,73 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
         """List saved builds of the authenticated customer only."""
         if ctx.deps.user is None:
             return OwnedBuildList(
-                error=ToolError(
-                    kind="unauthorized",
-                    message="РўСЂРµР±СѓРµС‚СЃСЏ Р°РІС‚РѕСЂРёР·Р°С†РёСЏ",
-                )
+                error=ToolError(kind="unauthorized", message="Требуется авторизация")
             )
         try:
-            builds = build_service.list_builds(ctx.deps.db, ctx.deps.user.id)
-            return OwnedBuildList(
-                builds=[
-                    OwnedBuildSummary(
-                        build_id=build.id,
-                        name=build.name,
-                        description=build.description,
-                        version=build.version,
-                        item_count=len(build.items),
-                        updated_at=build.updated_at.isoformat()
-                        if build.updated_at
-                        else None,
-                    )
-                    for build in builds[:5]
-                ]
-            )
+            with ctx.deps.session_deps() as scoped:
+                assert scoped.user is not None
+                builds = build_service.list_builds(scoped.db, scoped.user.id)
+                return OwnedBuildList(
+                    builds=[
+                        OwnedBuildSummary(
+                            build_id=build.id,
+                            name=build.name,
+                            description=build.description,
+                            version=build.version,
+                            item_count=len(build.items),
+                            updated_at=build.updated_at.isoformat()
+                            if build.updated_at
+                            else None,
+                        )
+                        for build in builds[:5]
+                    ]
+                )
         except Exception as exc:
-            return OwnedBuildList(error=tool_error_from(exc))
+            return OwnedBuildList(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="builder.list_saved_builds"
+                )
+            )
 
     @agent.tool
     def get_saved_build(ctx: RunContext[UXODeps], build_id: int) -> SavedBuildResult:
         """Read one owner-scoped saved build; foreign ids reveal nothing."""
         if ctx.deps.user is None:
             return SavedBuildResult(
-                error=ToolError(
-                    kind="unauthorized",
-                    message="РўСЂРµР±СѓРµС‚СЃСЏ Р°РІС‚РѕСЂРёР·Р°С†РёСЏ",
-                )
+                error=ToolError(kind="unauthorized", message="Требуется авторизация")
             )
         try:
-            build = build_service.get_build(ctx.deps.db, build_id, ctx.deps.user.id)
-            if build is None:
+            with ctx.deps.session_deps() as scoped:
+                assert scoped.user is not None
+                build = build_service.get_build(scoped.db, build_id, scoped.user.id)
+                if build is None:
+                    return SavedBuildResult(
+                        error=ToolError(kind="not_found", message="Сборка не найдена")
+                    )
+                rows = scoped.db.scalars(
+                    select(SavedBuildItem)
+                    .where(SavedBuildItem.build_id == build.id)
+                    .order_by(SavedBuildItem.slot)
+                ).all()
+                slots: dict[str, int | None] = {slot: None for slot in VALID_SLOTS}
+                for row in rows:
+                    if row.slot in slots:
+                        slots[row.slot] = row.product_id
                 return SavedBuildResult(
-                    error=ToolError(
-                        kind="not_found", message="РЎР±РѕСЂРєР° РЅРµ РЅР°Р№РґРµРЅР°"
+                    snapshot=BuildSnapshot(
+                        slots=BuildSlots(**slots),
+                        baseline_signature=slots_signature(slots),
+                        editing_build_id=build.id,
+                        owner_scope=f"user:{scoped.user.id}",
+                        source="saved_build",
                     )
                 )
-            rows = ctx.deps.db.scalars(
-                select(SavedBuildItem)
-                .where(SavedBuildItem.build_id == build.id)
-                .order_by(SavedBuildItem.slot)
-            ).all()
-            slots: dict[str, int | None] = {slot: None for slot in VALID_SLOTS}
-            for row in rows:
-                if row.slot in slots:
-                    slots[row.slot] = row.product_id
+        except Exception as exc:
             return SavedBuildResult(
-                snapshot=BuildSnapshot(
-                    slots=BuildSlots(**slots),
-                    baseline_signature=slots_signature(slots),
-                    editing_build_id=build.id,
-                    owner_scope=f"user:{ctx.deps.user.id}",
-                    source="saved_build",
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="builder.get_saved_build"
                 )
             )
-        except Exception as exc:
-            return SavedBuildResult(error=tool_error_from(exc))
 
     @agent.tool
     def check_compatibility(
@@ -409,11 +690,15 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 if entry.slot in selection:
                     raise ValueError(f"Duplicate slot: {entry.slot}")
                 selection[entry.slot] = entry.product_id
-            return CompatibilityToolResult(
-                report=check_build_selection(selection, ctx.deps)
-            )
+            with ctx.deps.session_deps() as scoped:
+                report = check_build_selection(selection, scoped)
+            return CompatibilityToolResult(report=report)
         except Exception as exc:
-            return CompatibilityToolResult(error=tool_error_from(exc))
+            return CompatibilityToolResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="builder.check_compatibility"
+                )
+            )
 
     @agent.tool
     def get_component_candidates(
@@ -422,41 +707,50 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
         """Find real candidate components via Catalog search (never invented)."""
         try:
             budget = requirements.budget_rub
-            if requirements.slot:
-                products = filter_candidates(
-                    _products_for_slot(ctx, requirements.slot),
-                    FilterCriteria(
+            with ctx.deps.session_deps() as scoped:
+                if requirements.slot:
+                    pools = _load_candidate_pools(
+                        scoped,
+                        [requirements.slot],
+                        per_slot_limit=max(6, requirements.limit),
+                    )
+                    products = filter_candidates(
+                        pools.get(requirements.slot, []),
+                        FilterCriteria(
+                            max_price_rub=budget,
+                            in_stock_only=requirements.in_stock_only,
+                        ),
+                    )
+                    ranked = rank_candidates(
+                        products,
+                        RecommendationRequirements(
+                            budget_rub=budget,
+                            category_slug=requirements.category_slug,
+                            in_stock_only=requirements.in_stock_only,
+                        ),
+                    )
+                    return CatalogResult(
+                        products=[item.product for item in ranked.items][
+                            : requirements.limit
+                        ]
+                    )
+                page = search_catalog(
+                    CatalogSearchFilters(
+                        category_slug=requirements.category_slug,
                         max_price_rub=budget,
                         in_stock_only=requirements.in_stock_only,
+                        limit=requirements.limit,
+                        sort="price_asc",
                     ),
+                    scoped,
                 )
-                ranked = rank_candidates(
-                    products,
-                    RecommendationRequirements(
-                        budget_rub=budget,
-                        category_slug=requirements.category_slug,
-                        in_stock_only=requirements.in_stock_only,
-                    ),
-                )
-                return CatalogResult(
-                    products=[item.product for item in ranked.items][
-                        : requirements.limit
-                    ]
-                )
-            category = requirements.category_slug
-            page = search_catalog(
-                CatalogSearchFilters(
-                    category_slug=category,
-                    max_price_rub=budget,
-                    in_stock_only=requirements.in_stock_only,
-                    limit=requirements.limit,
-                    sort="price_asc",
-                ),
-                ctx.deps,
-            )
-            return CatalogResult(products=page.items, notes=page.notes)
+                return CatalogResult(products=page.items, notes=page.notes)
         except Exception as exc:
-            return CatalogResult(error=tool_error_from(exc))
+            return CatalogResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="builder.component_candidates"
+                )
+            )
 
     @agent.tool
     def create_build_proposal(
@@ -464,71 +758,94 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
         requirements: ComponentRequirements,
         product_ids: list[SlotProductId] | None = None,
     ) -> ProposalToolResult:
-        """Create a typed eight-slot proposal from validated real product ids."""
+        """Create a typed eight-slot proposal from validated real product ids.
+
+        When `product_ids` is omitted the tool deterministically selects real
+        catalog candidates for missing slots under the total budget (preserving
+        existing draft selections), so a new-build request can call this tool
+        directly.
+        """
         try:
             baseline = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
-            selections: dict[str, int | None] = {slot: None for slot in VALID_SLOTS}
-            if product_ids:
-                seen: set[str] = set()
-                requested: dict[int, ProductReference] = {}
-                refs = fetch_references(
-                    ctx.deps.db, [entry.product_id for entry in product_ids[:8]]
-                )
-                for entry in product_ids[:8]:
-                    if entry.slot in seen:
-                        raise ValueError(f"Duplicate slot: {entry.slot}")
-                    seen.add(entry.slot)
-                    ref = refs.get(entry.product_id)
-                    if ref is None:
-                        raise ValueError(f"Product {entry.product_id} is not available")
-                    slot_check = compatibility_service.check_slot_compatibility(
-                        ctx.deps.db, entry.product_id, entry.slot
+            selections: dict[str, int | None] = dict(baseline.slots.as_dict())
+            with ctx.deps.session_deps() as scoped:
+                if product_ids:
+                    seen: set[str] = set()
+                    provided_ids: list[int] = []
+                    for entry in product_ids[:8]:
+                        if entry.slot in seen:
+                            raise ValueError(f"Duplicate slot: {entry.slot}")
+                        seen.add(entry.slot)
+                        provided_ids.append(entry.product_id)
+                    provided_refs = fetch_references(scoped.db, provided_ids)
+                    for entry in product_ids[:8]:
+                        ref = provided_refs.get(entry.product_id)
+                        if ref is None:
+                            raise ValueError(
+                                f"Product {entry.product_id} is not available"
+                            )
+                        slot_check = compatibility_service.check_slot_compatibility(
+                            scoped.db, entry.product_id, entry.slot
+                        )
+                        if slot_check.status != "compatible":
+                            raise ValueError(f"{entry.slot}: {slot_check.message}")
+                        selections[entry.slot] = entry.product_id
+                    selected_ids = [
+                        pid for pid in selections.values() if pid is not None
+                    ]
+                    products = fetch_references(
+                        scoped.db, selected_ids, include_inactive=True
                     )
-                    if slot_check.status != "compatible":
-                        raise ValueError(f"{entry.slot}: {slot_check.message}")
-                    selections[entry.slot] = entry.product_id
-                    requested[entry.product_id] = ref
-                proposal = build_proposal_from_selection(
-                    selections,
-                    requested,
-                    baseline=baseline,
-                    proposal_id=f"proposal-{slots_signature(selections)}",
-                    reason=requirements.purpose
-                    or "РџСЂРµРґР»РѕР¶РµРЅРёРµ РЅР° РѕСЃРЅРѕРІРµ РєР°С‚Р°Р»РѕРіР°.",
-                )
-            else:
-                candidates: dict[str, list[ProductReference]] = {}
-                target_slots: list[Slot] = (
-                    [requirements.slot]
-                    if requirements.slot
-                    else [cast(Slot, slot) for slot in VALID_SLOTS]
-                )
-                for slot in target_slots:
-                    if selections.get(slot) is None:
-                        candidates[slot] = _products_for_slot(ctx, slot)
-                requirements = requirements.model_copy(
-                    update={"limit": max(1, min(5, requirements.limit))}
-                )
-                proposal = construct_build(requirements, candidates, baseline=baseline)
-            chosen = {
-                pid
-                for pid in (
-                    slot.product.product_id if slot.product else None
-                    for slot in proposal.items
-                )
-                if pid is not None
-            }
-            if chosen:
+                    proposal = build_proposal_from_selection(
+                        selections,
+                        products,
+                        baseline=baseline,
+                        proposal_id=f"proposal-{slots_signature(selections)}",
+                        reason=requirements.purpose
+                        or "Предложение на основе каталога.",
+                    )
+                else:
+                    existing_ids = [
+                        pid for pid in selections.values() if pid is not None
+                    ]
+                    baseline_products = fetch_references(
+                        scoped.db, existing_ids, include_inactive=True
+                    )
+                    target_slots: list[Slot] = (
+                        [requirements.slot]
+                        if requirements.slot
+                        else [
+                            cast(Slot, slot)
+                            for slot in VALID_SLOTS
+                            if selections.get(slot) is None
+                        ]
+                    )
+                    pools = _load_candidate_pools(
+                        scoped,
+                        target_slots,
+                        per_slot_limit=max(6, min(10, requirements.limit * 2)),
+                    )
+                    proposal = construct_build(
+                        requirements,
+                        pools,
+                        baseline=baseline,
+                        baseline_products=baseline_products,
+                    )
                 selection: dict[str, int] = {
-                    str(entry.slot): entry.product.product_id
-                    for entry in proposal.items
-                    if entry.product is not None
+                    str(item.slot): item.product_id
+                    for item in proposal.items
+                    if item.product_id is not None
                 }
-                report = check_build_selection(selection, ctx.deps)
-                proposal = proposal.model_copy(update={"compatibility": report})
+                if selection:
+                    report = check_build_selection(selection, scoped)
+                    proposal = proposal.model_copy(update={"compatibility": report})
             return ProposalToolResult(build_proposal=proposal)
         except Exception as exc:
-            return ProposalToolResult(error=tool_error_from(exc))
+            return ProposalToolResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="builder.create_build_proposal"
+                )
+            )
 
     @agent.tool
     def create_build_changeset(
@@ -539,40 +856,54 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
         """Create an explicit add/replace/remove change set against the current draft."""
         try:
             if not changes:
-                raise ValueError("РЎРїРёСЃРѕРє РёР·РјРµРЅРµРЅРёР№ РїСѓСЃС‚")
+                raise ValueError("Список изменений пуст")
             baseline = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
-            refs = fetch_references(
-                ctx.deps.db, [entry.product_id for entry in changes[:8]]
-            )
-            candidates: dict[str, ProductReference | None] = {}
-            for entry in changes[:8]:
-                ref = refs.get(entry.product_id)
-                if ref is None:
-                    raise ValueError(f"Product {entry.product_id} is not available")
-                slot_check = compatibility_service.check_slot_compatibility(
-                    ctx.deps.db, entry.product_id, entry.slot
+            with ctx.deps.session_deps() as scoped:
+                baseline_ids = [
+                    pid for pid in baseline.slots.as_dict().values() if pid is not None
+                ]
+                baseline_products = fetch_references(
+                    scoped.db, baseline_ids, include_inactive=True
                 )
-                if slot_check.status != "compatible":
-                    raise ValueError(f"{entry.slot}: {slot_check.message}")
-                candidates[entry.slot] = ref
-            changeset = propose_upgrades(
-                baseline,
-                candidates,
-                proposal_id=f"changeset-{ctx.deps.run_id}",
-                reason=reason[:300],
-            )
-            if changeset.changes:
-                after_slots = baseline.slots.as_dict()
+                refs = fetch_references(
+                    scoped.db, [entry.product_id for entry in changes[:8]]
+                )
+                candidates: dict[str, ProductReference | None] = {}
                 for entry in changes[:8]:
-                    after_slots[entry.slot] = entry.product_id
-                selection = {
-                    slot: pid for slot, pid in after_slots.items() if pid is not None
-                }
-                report = check_build_selection(selection, ctx.deps)
-                changeset = changeset.model_copy(update={"compatibility": report})
+                    ref = refs.get(entry.product_id)
+                    if ref is None:
+                        raise ValueError(f"Product {entry.product_id} is not available")
+                    slot_check = compatibility_service.check_slot_compatibility(
+                        scoped.db, entry.product_id, entry.slot
+                    )
+                    if slot_check.status != "compatible":
+                        raise ValueError(f"{entry.slot}: {slot_check.message}")
+                    candidates[entry.slot] = ref
+                changeset = propose_upgrades(
+                    baseline,
+                    candidates,
+                    proposal_id=f"changeset-{ctx.deps.run_id}",
+                    reason=reason[:300],
+                    baseline_products=baseline_products,
+                )
+                if changeset.changes:
+                    after_slots = baseline.slots.as_dict()
+                    for entry in changes[:8]:
+                        after_slots[entry.slot] = entry.product_id
+                    selection = {
+                        slot: pid
+                        for slot, pid in after_slots.items()
+                        if pid is not None
+                    }
+                    report = check_build_selection(selection, scoped)
+                    changeset = changeset.model_copy(update={"compatibility": report})
             return ChangesetToolResult(build_changeset=changeset)
         except Exception as exc:
-            return ChangesetToolResult(error=tool_error_from(exc))
+            return ChangesetToolResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="builder.create_build_changeset"
+                )
+            )
 
     @agent.tool
     def propose_rollback(
@@ -585,65 +916,74 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 return ChangesetToolResult(
                     error=ToolError(
                         kind="not_found",
-                        message="РќРµС‚ РїСЂРѕРІРµСЂРµРЅРЅРѕРіРѕ РїСЂРµРґС‹РґСѓС‰РµРіРѕ СЃРЅРёРјРєР° РєРѕРЅС„РёРіСѓСЂР°С†РёРё",
+                        message="Нет проверенного предыдущего снимка конфигурации",
+                    )
+                )
+            if (
+                stored_previous.owner_scope
+                and stored_previous.owner_scope != ctx.deps.owner_scope
+            ):
+                return ChangesetToolResult(
+                    error=ToolError(
+                        kind="unauthorized",
+                        message="Снимок принадлежит другой сессии",
                     )
                 )
             current = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
-            changeset = reverse_change_set(
-                stored_previous,
-                current,
-                proposal_id=f"rollback-{ctx.deps.run_id}",
-                reversal_of=previous_snapshot_ref[:80],
-            )
-            if changeset.changes:
-                refs = fetch_references(
-                    ctx.deps.db,
-                    [
-                        change.new_product_id
-                        for change in changeset.changes
-                        if change.new_product_id is not None
-                    ],
-                )
-                changeset = changeset.model_copy(
-                    update={
-                        "changes": [
-                            change.model_copy(
-                                update={
-                                    "new_product": refs.get(change.new_product_id)
-                                    if change.new_product_id
-                                    else None
-                                }
-                            )
-                            for change in changeset.changes
-                        ]
-                    }
-                )
-                selection = {
-                    slot: pid
-                    for slot, pid in stored_previous.slots.as_dict().items()
+            with ctx.deps.session_deps() as scoped:
+                current_ids = [
+                    pid for pid in current.slots.as_dict().values() if pid is not None
+                ]
+                previous_ids = [
+                    pid
+                    for pid in stored_previous.slots.as_dict().values()
                     if pid is not None
-                }
-                report = check_build_selection(selection, ctx.deps)
-                changeset = changeset.model_copy(update={"compatibility": report})
+                ]
+                current_products = fetch_references(
+                    scoped.db, current_ids, include_inactive=True
+                )
+                previous_products = fetch_references(
+                    scoped.db, previous_ids, include_inactive=True
+                )
+                changeset = reverse_change_set(
+                    stored_previous,
+                    current,
+                    current_products=current_products,
+                    previous_products=previous_products,
+                    proposal_id=f"rollback-{ctx.deps.run_id}",
+                    reversal_of=previous_snapshot_ref[:80],
+                )
+                if changeset.changes:
+                    selection = {
+                        slot: pid
+                        for slot, pid in stored_previous.slots.as_dict().items()
+                        if pid is not None
+                    }
+                    report = check_build_selection(selection, scoped)
+                    changeset = changeset.model_copy(update={"compatibility": report})
             return ChangesetToolResult(build_changeset=changeset)
         except Exception as exc:
-            return ChangesetToolResult(error=tool_error_from(exc))
+            return ChangesetToolResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="builder.propose_rollback"
+                )
+            )
 
     return agent
 
 
-# в”Ђв”Ђ Value agent tools в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+# --- Value agent tools ------------------------------------------------------
 
 
 def _load_references(
-    ctx: RunContext[UXODeps], product_ids: list[int]
+    scoped: ScopedDeps, product_ids: list[int]
 ) -> list[ProductReference]:
     unique = list(
         dict.fromkeys(
             pid for pid in product_ids[:8] if isinstance(pid, int) and pid > 0
         )
     )
-    refs = fetch_references(ctx.deps.db, unique)
+    refs = fetch_references(scoped.db, unique)
     return [refs[pid] for pid in unique if pid in refs]
 
 
@@ -655,7 +995,7 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
         instructions=compose_instructions("value.md"),
         model_settings=default_model_settings(),
         tool_timeout=15,
-        retries=1,
+        retries=0,
     )
 
     @agent.tool
@@ -663,25 +1003,33 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
         ctx: RunContext[UXODeps], product_ids: list[int]
     ) -> PriceSnapshot:
         """Return current confirmed RUB prices for real catalog product ids."""
-        refs = _load_references(ctx, product_ids)
-        if not refs:
+        try:
+            with ctx.deps.session_deps() as scoped:
+                refs = _load_references(scoped, product_ids)
+            if not refs:
+                return PriceSnapshot(
+                    error=ToolError(
+                        kind="not_found",
+                        message="Товары не найдены в каталоге",
+                    )
+                )
             return PriceSnapshot(
-                error=ToolError(
-                    kind="not_found",
-                    message="РўРѕРІР°СЂС‹ РЅРµ РЅР°Р№РґРµРЅС‹ РІ РєР°С‚Р°Р»РѕРіРµ",
+                prices=[
+                    PriceEntry(
+                        product_id=ref.product_id,
+                        name=ref.name,
+                        price_rub=ref.price_rub,
+                        availability=ref.availability,
+                    )
+                    for ref in refs
+                ]
+            )
+        except Exception as exc:
+            return PriceSnapshot(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="value.get_current_prices"
                 )
             )
-        return PriceSnapshot(
-            prices=[
-                PriceEntry(
-                    product_id=ref.product_id,
-                    name=ref.name,
-                    price_rub=ref.price_rub,
-                    availability=ref.availability,
-                )
-                for ref in refs
-            ]
-        )
 
     @agent.tool
     def compare_products(
@@ -690,29 +1038,37 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
         criteria: ValueCriteria,
     ) -> ProductComparisonResult:
         """Compare verified prices of real products; no invented benchmarks."""
-        refs = _load_references(ctx, product_ids)
-        if not refs:
+        try:
+            with ctx.deps.session_deps() as scoped:
+                refs = _load_references(scoped, product_ids)
+            if not refs:
+                return ProductComparisonResult(
+                    error=ToolError(
+                        kind="not_found",
+                        message="Товары не найдены в каталоге",
+                    )
+                )
+            comparison = compare_verified_prices(refs)
+            summary: list[str] = []
+            for entry in comparison.entries[:6]:
+                summary.append(
+                    f"{entry.name}: {entry.price_rub} ₽ ({entry.availability})"
+                )
+            if comparison.spread_rub is not None:
+                summary.append(
+                    f"Разница между крайними ценами: {comparison.spread_rub} ₽"
+                )
             return ProductComparisonResult(
-                error=ToolError(
-                    kind="not_found",
-                    message="РўРѕРІР°СЂС‹ РЅРµ РЅР°Р№РґРµРЅС‹ РІ РєР°С‚Р°Р»РѕРіРµ",
+                comparison=ProductComparison(
+                    items=refs[:6], comparison=comparison, summary=summary[:6]
                 )
             )
-        comparison = compare_verified_prices(refs)
-        summary: list[str] = []
-        for entry in comparison.entries[:6]:
-            summary.append(
-                f"{entry.name}: {entry.price_rub} в‚Ѕ ({entry.availability})"
+        except Exception as exc:
+            return ProductComparisonResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="value.compare_products"
+                )
             )
-        if comparison.spread_rub is not None:
-            summary.append(
-                f"Р Р°Р·РЅРёС†Р° РјРµР¶РґСѓ РєСЂР°Р№РЅРёРјРё С†РµРЅР°РјРё: {comparison.spread_rub} в‚Ѕ"
-            )
-        return ProductComparisonResult(
-            comparison=ProductComparison(
-                items=refs[:6], comparison=comparison, summary=summary[:6]
-            )
-        )
 
     @agent.tool
     def compare_configurations(
@@ -722,8 +1078,9 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
     ) -> BuildPriceComparisonResult:
         """Compare the real total prices of two eight-slot selections."""
         try:
-            ids = [entry.product_id for entry in a + b][:16]
-            refs = fetch_references(ctx.deps.db, ids)
+            with ctx.deps.session_deps() as scoped:
+                ids = [entry.product_id for entry in a + b][:16]
+                refs = fetch_references(scoped.db, ids)
             if len({entry.slot for entry in a}) != len(a) or len(
                 {entry.slot for entry in b}
             ) != len(b):
@@ -749,7 +1106,11 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
                 )
             )
         except Exception as exc:
-            return BuildPriceComparisonResult(error=tool_error_from(exc))
+            return BuildPriceComparisonResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="value.compare_configurations"
+                )
+            )
 
     @agent.tool
     def calculate_price_difference(
@@ -764,12 +1125,11 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
     ) -> BudgetAssessmentResult:
         """Assess the exact total of selected products against a RUB budget."""
         try:
-            refs = _load_references(ctx, product_ids)
+            with ctx.deps.session_deps() as scoped:
+                refs = _load_references(scoped, product_ids)
             if not refs:
                 return BudgetAssessmentResult(
-                    error=ToolError(
-                        kind="not_found", message="РўРѕРІР°СЂС‹ РЅРµ РЅР°Р№РґРµРЅС‹"
-                    )
+                    error=ToolError(kind="not_found", message="Товары не найдены")
                 )
             total = sum((ref.price_rub for ref in refs), Decimal(0))
             remaining = (budget_rub - total).quantize(Decimal("0.01"))
@@ -792,7 +1152,11 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
                 )
             )
         except Exception as exc:
-            return BudgetAssessmentResult(error=tool_error_from(exc))
+            return BudgetAssessmentResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="value.evaluate_budget"
+                )
+            )
 
     return agent
 
@@ -806,6 +1170,7 @@ __all__ = [
     "build_builder_agent",
     "build_catalog_agent",
     "build_value_agent",
+    "classify_exception",
     "compare_verified_prices",
     "evaluate_upgrade",
     "optimize_within_budget",

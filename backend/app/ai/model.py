@@ -51,7 +51,11 @@ class CountingModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
         attempt = ModelRequestGate.consume()
-        logger.info("uxo_model_request attempt=%d stream=false", attempt)
+        logger.info(
+            "uxo_model_request attempt=%d stream=false temp_used=%d",
+            attempt,
+            ModelRequestGate.temporary_used(),
+        )
         return await self.wrapped.request(
             messages, model_settings, model_request_parameters
         )
@@ -65,7 +69,11 @@ class CountingModel(WrapperModel):
         run_context: RunContext[Any] | None = None,
     ) -> AsyncGenerator[Any]:
         attempt = ModelRequestGate.consume()
-        logger.info("uxo_model_request attempt=%d stream=true", attempt)
+        logger.info(
+            "uxo_model_request attempt=%d stream=true temp_used=%d",
+            attempt,
+            ModelRequestGate.temporary_used(),
+        )
         async with self.wrapped.request_stream(
             messages, model_settings, model_request_parameters, run_context
         ) as stream:
@@ -82,7 +90,9 @@ def _build_model(api_key: str, model_name: str) -> Model:
 def get_deepseek_model() -> Model:
     """Return the one shared DeepSeek model, or fail closed when unconfigured."""
     settings = get_settings()
-    ModelRequestGate.configure(settings.ai_model_request_cap)
+    ModelRequestGate.configure_production(
+        settings.ai_model_requests_per_window, settings.ai_model_window_seconds
+    )
     if (
         settings.deepseek_api_key is None
         or not settings.deepseek_api_key.get_secret_value().strip()
@@ -95,11 +105,12 @@ def get_deepseek_model() -> Model:
 
 
 def default_model_settings() -> DeepSeekSettings:
-    """Thinking is disabled so structured output / forced tool choice stays reliable."""
+    """Thinking disabled; bounded per-attempt timeout; no hidden SDK retries."""
     settings = get_settings()
     return OpenAIChatModelSettings(
         thinking=False,
-        timeout=settings.ai_run_timeout_seconds,
+        timeout=min(settings.ai_run_timeout_seconds, 25.0),
+        max_retries=0,
     )
 
 

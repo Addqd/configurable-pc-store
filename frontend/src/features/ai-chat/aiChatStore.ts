@@ -520,6 +520,16 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         })
         break
       }
+      case 'activity_removed': {
+        set({
+          messages: replaceMessage(state.messages, messageId, (message) =>
+            patchActivities(message, (activities) =>
+              activities.filter((activity) => activity.id !== event.activityId),
+            ),
+          ),
+        })
+        break
+      }
       case 'text_delta': {
         set({
           messages: replaceMessage(state.messages, messageId, (message) => ({

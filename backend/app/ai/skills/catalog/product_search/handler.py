@@ -87,10 +87,15 @@ def reference_from_summary(summary: ProductSummaryOut) -> ProductReference:
 
 
 def fetch_references(
-    db: Any, product_ids: Sequence[int]
+    db: Any, product_ids: Sequence[int], *, include_inactive: bool = False
 ) -> dict[int, ProductReference]:
-    """Batch-read active products as validated references."""
-    details = catalog_service.get_active_products_by_ids(db, list(product_ids))
+    """Batch-read products as validated references (active-only by default)."""
+    if include_inactive:
+        details = catalog_service.get_products_by_ids(
+            db, list(product_ids), include_inactive=True
+        )
+    else:
+        details = catalog_service.get_active_products_by_ids(db, list(product_ids))
     return {pid: to_product_reference(detail) for pid, detail in details.items()}
 
 

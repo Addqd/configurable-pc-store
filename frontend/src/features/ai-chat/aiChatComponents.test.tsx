@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AIProductCard } from './AIProductCard'
+import { AIAnswerCard } from './AIAnswerCard'
 import { AIBuildCard } from './AIBuildCard'
 import { AIChangeCard } from './AIChangeCard'
 import { CompatibilitySummary } from './CompatibilitySummary'
@@ -30,14 +31,14 @@ const proposal: BuildProposalModel = {
   title: 'Предложенная конфигурация',
   reason: 'Подбор по бюджету.',
   items: [
-    { slot: 'cpu', product: null },
-    { slot: 'mobo', product: null },
-    { slot: 'gpu', product },
-    { slot: 'ram', product: null },
-    { slot: 'storage', product: null },
-    { slot: 'psu', product: null },
-    { slot: 'case', product: null },
-    { slot: 'cooling', product: null },
+    { slot: 'cpu', productId: null, product: null },
+    { slot: 'mobo', productId: null, product: null },
+    { slot: 'gpu', productId: 15, product },
+    { slot: 'ram', productId: null, product: null },
+    { slot: 'storage', productId: null, product: null },
+    { slot: 'psu', productId: null, product: null },
+    { slot: 'case', productId: null, product: null },
+    { slot: 'cooling', productId: null, product: null },
   ],
   missingSlots: ['cpu', 'mobo', 'ram', 'storage', 'psu', 'case', 'cooling'],
   totalPriceRub: 74990,
@@ -146,6 +147,35 @@ describe('AI build proposal card', () => {
     )
     expect(screen.getByText('Неизвестно')).toBeTruthy()
     expect(screen.queryByText('Совместимо')).toBeNull()
+  })
+
+  it('shows unavailable metadata as occupied, never as an empty slot or removal', () => {
+    const proposalWithIdOnly: BuildProposalModel = {
+      ...proposal,
+      items: proposal.items.map((item) =>
+        item.slot === 'gpu' ? { slot: 'gpu', productId: 15, product: null } : item,
+      ),
+    }
+    renderWithProviders(<AIBuildCard proposal={proposalWithIdOnly} />)
+    const gpuRow = screen.getByText('Видеокарта').closest('li')
+    expect(gpuRow?.textContent).toContain('Товар недоступен')
+    expect(gpuRow?.textContent).not.toContain('Не выбран')
+    expect(screen.getAllByText('Не выбран')).toHaveLength(7)
+    expect(screen.getByRole('button', { name: 'Применить конфигурацию' })).toBeTruthy()
+  })
+})
+
+describe('AI answer card', () => {
+  it('renders identity, card surface and safe Markdown body', () => {
+    const { container } = renderWithProviders(
+      <AIAnswerCard text={'Для 1440p важнее **видеокарта**.\n\n- Процессор\n- Память'} />,
+    )
+    const card = screen.getByTestId('ai-answer-card')
+    expect(card.className).toContain('pc-ai-answer')
+    expect(screen.getByText('PC Builder AI')).toBeTruthy()
+    expect(container.querySelector('strong')?.textContent).toBe('видеокарта')
+    expect(container.querySelectorAll('.pc-ai-md__ul li')).toHaveLength(2)
+    expect(card.textContent).not.toContain('**')
   })
 })
 

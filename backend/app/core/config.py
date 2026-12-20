@@ -55,7 +55,10 @@ class AppSettings(BaseSettings):
     ai_run_tool_call_limit: int = Field(default=12, ge=1, le=40)
     ai_run_timeout_seconds: float = Field(default=60.0, ge=5.0, le=180.0)
     ai_max_delegations_per_run: int = Field(default=4, ge=1, le=6)
-    ai_model_request_cap: int = Field(default=100, ge=1, le=10000)
+    # Production sliding-window limit for real provider requests. It recovers
+    # automatically with time; it is never a permanent process-lifetime lockout.
+    ai_model_requests_per_window: int = Field(default=120, ge=1, le=10000)
+    ai_model_window_seconds: float = Field(default=60.0, ge=1.0, le=3600.0)
     ai_guest_requests_per_minute: int = Field(default=6, ge=1, le=120)
     ai_user_requests_per_minute: int = Field(default=20, ge=1, le=240)
 

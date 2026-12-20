@@ -173,13 +173,23 @@ export function createAguiAdapter(): AgentAdapter {
               content,
               `${runId}-${event.toolCallId}`,
             )
-            emitSafe(
-              parsed.failed
-                ? { type: 'activity_failed', runId, activityId: call.activityId }
-                : { type: 'activity_completed', runId, activityId: call.activityId },
-            )
-            for (const result of parsed.results) {
-              emitSafe({ type: 'result', runId, result })
+            if (!parsed.invoked) {
+              // Rejected delegation: the specialist was never invoked, so remove
+              // the optimistic activity row instead of showing a duplicate failure.
+              emitSafe({
+                type: 'activity_removed',
+                runId,
+                activityId: call.activityId,
+              })
+            } else {
+              emitSafe(
+                parsed.failed
+                  ? { type: 'activity_failed', runId, activityId: call.activityId }
+                  : { type: 'activity_completed', runId, activityId: call.activityId },
+              )
+              for (const result of parsed.results) {
+                emitSafe({ type: 'result', runId, result })
+              }
             }
           },
           onTextMessageContentEvent({ event }) {

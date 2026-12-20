@@ -1,7 +1,16 @@
-"""Request-scoped dependencies handed to PydanticAI agents via `RunContext`."""
+"""Request-scoped dependencies handed to PydanticAI agents via `RunContext`.
+
+`UXODeps` deliberately carries **no** live SQLAlchemy `Session`. Streamed agent
+execution outlives the FastAPI endpoint that created the request context, and
+synchronous specialist tools may execute concurrently; each tool invocation opens
+its own short-lived session from the process-wide `sessionmaker` and closes it in
+a `finally` block.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -9,15 +18,62 @@ from sqlalchemy.orm import Session
 
 from app.ai.guards import RunBudget
 from app.ai.schemas import BuildDraftInput, BuildSnapshot, ChatRequestContext
-from app.models import User
+
+SessionFactory = Callable[[], Session]
+
+
+def default_session_factory() -> Session:
+    """Create a new session from the existing approved application factory."""
+    from app.db.session import SessionLocal
+
+    return SessionLocal()
+
+
+def get_ai_session_factory() -> SessionFactory:
+    """FastAPI dependency seam so isolated tests can override the factory."""
+    return default_session_factory
+
+
+@dataclass(frozen=True)
+class UserIdentity:
+    """Minimal verified identity kept after the auth request session closes."""
+
+    id: int
+    role: str = "user"
+
+
+@dataclass
+class ScopedDeps:
+    """One tool invocation's dependency view with its own live session."""
+
+    parent: UXODeps
+    db: Session
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.parent, name)
+
+    @property
+    def user(self) -> UserIdentity | None:
+        return self.parent.user
+
+    @property
+    def user_id(self) -> int | None:
+        return self.parent.user_id
+
+    @property
+    def is_authenticated(self) -> bool:
+        return self.parent.is_authenticated
+
+    @property
+    def owner_scope(self) -> str:
+        return self.parent.owner_scope
 
 
 @dataclass
 class UXODeps:
     """Server-verified request context. Never serialized into a model prompt."""
 
-    db: Session
-    user: User | None
+    user: UserIdentity | None
     locale: str
     thread_id: str
     run_id: str
@@ -26,11 +82,16 @@ class UXODeps:
     draft_snapshot: BuildSnapshot | None = None
     previous_snapshot: BuildSnapshot | None = None
     budget: RunBudget = field(default_factory=RunBudget)
+    session_factory: SessionFactory = default_session_factory
     request_audit: dict[str, Any] = field(default_factory=dict)
 
     @property
-    def account_id(self) -> int | None:
+    def user_id(self) -> int | None:
         return self.user.id if self.user is not None else None
+
+    @property
+    def account_id(self) -> int | None:
+        return self.user_id
 
     @property
     def owner_scope(self) -> str:
@@ -39,3 +100,21 @@ class UXODeps:
     @property
     def is_authenticated(self) -> bool:
         return self.user is not None
+
+    @contextmanager
+    def db_session(self) -> Iterator[Session]:
+        """Short-lived session owned by exactly one tool invocation."""
+        session = self.session_factory()
+        try:
+            yield session
+        except Exception:
+            with suppress(Exception):
+                session.rollback()
+            raise
+        finally:
+            session.close()
+
+    @contextmanager
+    def session_deps(self) -> Iterator[ScopedDeps]:
+        with self.db_session() as session:
+            yield ScopedDeps(parent=self, db=session)

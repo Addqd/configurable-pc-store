@@ -19,10 +19,11 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.requests import Request
 
-from app.ai.dependencies import UXODeps
+from app.ai.dependencies import UserIdentity, UXODeps
 from app.ai.guards import (
-    DelegationBudgetExceeded,
+    DelegationRejected,
     ModelBudgetExceededError,
+    ModelRateLimitExceededError,
     ModelRequestGate,
     RateLimitExceededError,
     RunBudget,
@@ -48,15 +49,19 @@ from app.ai.stream_events import (
     products_from_blocks,
 )
 from app.services.errors import ServiceUnavailableError
-from tests.ai.fakes import product
+from tests.ai.fakes import RecordingSessionFactory, product
 
 _MISSING = object()
 
 
 def _deps(user=None, draft=None, previous=None) -> UXODeps:
+    identity = (
+        UserIdentity(id=user.id, role=getattr(user, "role", "user"))
+        if user is not None
+        else None
+    )
     return UXODeps(
-        db=SimpleNamespace(),
-        user=user,
+        user=identity,
         locale="ru",
         thread_id="t1",
         run_id="r1",
@@ -66,6 +71,7 @@ def _deps(user=None, draft=None, previous=None) -> UXODeps:
         draft_snapshot=draft,
         previous_snapshot=previous,
         budget=RunBudget(max_delegations=2, timeout_seconds=60),
+        session_factory=RecordingSessionFactory(),
     )
 
 
@@ -96,7 +102,8 @@ def test_model_factory_fails_closed_without_key(monkeypatch) -> None:
     fake_settings = SimpleNamespace(
         deepseek_api_key=None,
         deepseek_model="deepseek-flash",
-        ai_model_request_cap=100,
+        ai_model_requests_per_window=120,
+        ai_model_window_seconds=60.0,
     )
     monkeypatch.setattr(model_module, "get_settings", lambda: fake_settings)
     model_module.clear_model_cache()
@@ -104,16 +111,28 @@ def test_model_factory_fails_closed_without_key(monkeypatch) -> None:
         model_module.get_deepseek_model()
 
 
-def test_model_request_gate_enforces_cap() -> None:
+def test_model_request_gate_enforces_window_and_separate_test_budget() -> None:
     ModelRequestGate.reset()
-    ModelRequestGate.configure(2)
-    assert ModelRequestGate.consume() == 1
-    assert ModelRequestGate.consume() == 2
+    ModelRequestGate.configure_production(2, 60.0)
+    assert ModelRequestGate.consume(now=100.0) == 1
+    assert ModelRequestGate.consume(now=101.0) == 2
+    with pytest.raises(ModelRateLimitExceededError):
+        ModelRequestGate.consume(now=102.0)
+    # Production window recovers with time: never a permanent lifetime lockout.
+    assert ModelRequestGate.consume(now=161.0) == 3
+    assert ModelRequestGate.attempted() == 3
+
+    # Temporary live-test budget is explicit, separate, and does not arm itself.
+    ModelRequestGate.configure_production(100, 60.0)
+    ModelRequestGate.arm_temporary_budget(2)
+    ModelRequestGate.consume(now=200.0)
+    ModelRequestGate.consume(now=201.0)
     with pytest.raises(ModelBudgetExceededError):
-        ModelRequestGate.consume()
-    assert ModelRequestGate.attempted() == 2
+        ModelRequestGate.consume(now=202.0)
+    assert ModelRequestGate.temporary_used() == 2
+    ModelRequestGate.clear_temporary_budget()
+    assert ModelRequestGate.consume(now=203.0) == 6
     ModelRequestGate.reset()
-    ModelRequestGate.configure(100)
 
 
 def test_rate_limiter_and_text_guards() -> None:
@@ -129,12 +148,68 @@ def test_rate_limiter_and_text_guards() -> None:
 
 def test_run_budget_timeout_and_loops() -> None:
     budget = RunBudget(max_delegations=2, timeout_seconds=0)
-    with pytest.raises(DelegationBudgetExceeded):
-        budget.consume_delegation("catalog")
+    with pytest.raises(DelegationRejected) as expired:
+        budget.reserve_delegation("catalog")
+    assert expired.value.code == "deadline_exceeded"
+
     fresh = RunBudget(max_delegations=5, timeout_seconds=60)
-    fresh.consume_delegation("catalog")
-    with pytest.raises(DelegationBudgetExceeded):
-        fresh.consume_delegation("catalog")
+    fresh.reserve_delegation("catalog")
+    with pytest.raises(DelegationRejected) as duplicate:
+        fresh.reserve_delegation("catalog")
+    assert duplicate.value.code == "already_attempted"
+    fresh.complete_delegation("catalog", success=False)
+    with pytest.raises(DelegationRejected) as failed:
+        fresh.reserve_delegation("catalog")
+    assert failed.value.code == "already_failed"
+    fresh.reserve_delegation("builder")
+    fresh.complete_delegation("builder", success=True)
+    with pytest.raises(DelegationRejected) as succeeded:
+        fresh.reserve_delegation("builder")
+    assert succeeded.value.code == "already_attempted"
+
+
+def test_tool_error_classification_and_clean_russian_messages() -> None:
+    from pydantic_ai.exceptions import ModelHTTPError, RunTimedOut, UsageLimitExceeded
+
+    from app.ai.agents import tool_error_from
+
+    assert tool_error_from(PermissionError("x")) == tool_error_from(
+        PermissionError("y")
+    )
+    assert tool_error_from(PermissionError("x")).kind == "unauthorized"
+    assert tool_error_from(PermissionError("x")).message == "Требуется авторизация"
+    assert tool_error_from(TimeoutError("x")).kind == "timeout"
+    assert (
+        tool_error_from(TimeoutError("x")).message
+        == "Превышено время ожидания операции"
+    )
+    assert tool_error_from(RunTimedOut("x")).kind == "timeout"
+    assert tool_error_from(UsageLimitExceeded("x")).kind == "budget_exceeded"
+    assert (
+        tool_error_from(UsageLimitExceeded("x")).message
+        == "Превышен бюджет выполнения запроса"
+    )
+    assert (
+        tool_error_from(ModelHTTPError(429, "deepseek", body=None)).kind
+        == "rate_limited"
+    )
+    assert (
+        tool_error_from(ModelHTTPError(503, "deepseek", body=None)).kind
+        == "unavailable"
+    )
+    assert (
+        tool_error_from(ModelHTTPError(401, "deepseek", body=None)).kind
+        == "unauthorized"
+    )
+    assert tool_error_from(ValueError("bad input")).kind == "validation"
+    for error in (PermissionError("x"), TimeoutError("x"), ValueError("x")):
+        message = tool_error_from(error).message
+        assert "Рў" not in message and "Рћ" not in message
+    assert tool_error_from(DelegationRejected("already_failed", "x")).kind == "rejected"
+    assert (
+        tool_error_from(DelegationRejected("budget_exceeded", "x")).kind
+        == "budget_exceeded"
+    )
 
 
 def test_agent_tool_registration_boundaries() -> None:

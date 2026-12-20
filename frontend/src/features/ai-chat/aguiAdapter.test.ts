@@ -180,6 +180,69 @@ describe('AG-UI adapter', () => {
     expect(events.some((event) => event.type === 'result')).toBe(false)
   })
 
+  it('removes the optimistic activity for a rejected duplicate delegation', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          sse([
+            { type: 'RUN_STARTED', threadId: 'thread-1', runId: 'run-1', protocolVersion: '1.0' },
+            { type: 'TOOL_CALL_START', toolCallId: 'call-1', toolCallName: 'delegate_to_catalog' },
+            { type: 'TOOL_CALL_END', toolCallId: 'call-1' },
+            {
+              type: 'TOOL_CALL_RESULT',
+              messageId: 'tool-1',
+              toolCallId: 'call-1',
+              content: JSON.stringify({ agent: 'catalog', products: [], notes: [], error: null }),
+            },
+            { type: 'TOOL_CALL_START', toolCallId: 'call-2', toolCallName: 'delegate_to_catalog' },
+            { type: 'TOOL_CALL_END', toolCallId: 'call-2' },
+            {
+              type: 'TOOL_CALL_RESULT',
+              messageId: 'tool-2',
+              toolCallId: 'call-2',
+              content: JSON.stringify({
+                agent: 'catalog',
+                invoked: false,
+                products: [],
+                notes: [],
+                error: { kind: 'rejected', message: 'Повторный вызов специалиста отклонён' },
+              }),
+            },
+            { type: 'RUN_FINISHED', threadId: 'thread-1', runId: 'run-1' },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+      ),
+    )
+    const events: AgentUiEvent[] = []
+    await createAguiAdapter().run(baseRequest, {
+      signal: new AbortController().signal,
+      emit: (event) => events.push(event),
+    })
+    expect(events).toContainEqual({
+      type: 'activity_started',
+      runId: 'run-1',
+      activityId: 'run-1-call-2',
+      agent: 'catalog',
+    })
+    expect(events).toContainEqual({
+      type: 'activity_removed',
+      runId: 'run-1',
+      activityId: 'run-1-call-2',
+    })
+    expect(events).not.toContainEqual({
+      type: 'activity_failed',
+      runId: 'run-1',
+      activityId: 'run-1-call-2',
+    })
+    expect(events).toContainEqual({
+      type: 'activity_completed',
+      runId: 'run-1',
+      activityId: 'run-1-call-1',
+    })
+  })
+
   it('maps HTTP 503 to an explicit unavailable failure', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })))
     const events: AgentUiEvent[] = []

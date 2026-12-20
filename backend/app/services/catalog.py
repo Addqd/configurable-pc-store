@@ -944,3 +944,50 @@ def get_active_products_by_ids(
         )
         for product in products
     }
+
+
+def get_products_by_ids(
+    db: Session,
+    product_ids: Sequence[int],
+    *,
+    include_inactive: bool = False,
+) -> dict[int, ProductDetailOut]:
+    """Read-only batch details for already-selected configuration product ids.
+
+    `include_inactive=True` is reserved for hydrating an existing draft/saved
+    selection where a deactivated component must stay visible as unavailable and
+    never be silently treated as an empty slot. Public catalog reads keep using
+    `get_active_products_by_ids` / `_base_stmt()`.
+    """
+    if not include_inactive:
+        return get_active_products_by_ids(db, product_ids)
+    wanted = sorted({int(pid) for pid in product_ids if int(pid) > 0})
+    if not wanted:
+        return {}
+    products = list(
+        db.scalars(
+            select(Product)
+            .where(Product.id.in_(wanted))
+            .options(
+                joinedload(Product.product_type).joinedload(ProductType.category),
+                joinedload(Product.manufacturer),
+                selectinload(Product.images),
+            )
+        ).all()
+    )
+    if not products:
+        return {}
+    ratings = _ratings(db, [product.id for product in products])
+    definitions = spec_service.cached_definitions(
+        db, [product.product_type.category.id for product in products]
+    )
+    values = spec_service.load_values(db, [product.id for product in products])
+    return {
+        product.id: _detail(
+            product,
+            ratings.get(product.id, (0.0, 0)),
+            definitions.get(product.product_type.category.id, []),
+            values.get(product.id, {}),
+        )
+        for product in products
+    }

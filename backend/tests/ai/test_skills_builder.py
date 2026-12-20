@@ -46,12 +46,92 @@ def test_construct_build_preserves_baseline_selection() -> None:
     baseline = snapshot({"cpu": 99})
     candidates = {
         "cpu": [product(1, category="cpu", price="1000")],
-        "gpu": [product(2, category="gpu")],
+        "gpu": [product(2, category="gpu", price="50000")],
     }
     proposal = construct_build(ComponentRequirements(), candidates, baseline=baseline)
     cpu = next(item for item in proposal.items if item.slot == "cpu")
-    assert cpu.product is None  # existing selection was not replaced
+    assert cpu.product_id == 99  # existing selection was not replaced or dropped
+    assert cpu.product is None  # metadata only if not hydrated by the caller
     assert proposal.baseline_signature == baseline.baseline_signature
+
+
+def test_construct_build_hydrates_existing_products_and_total() -> None:
+    baseline = snapshot({"cpu": 99})
+    existing = product(99, category="cpu", price="12000")
+    candidates = {
+        "cpu": [product(1, category="cpu", price="1000")],
+        "gpu": [product(2, category="gpu", price="50000")],
+    }
+    proposal = construct_build(
+        ComponentRequirements(budget_rub=Decimal(100000)),
+        candidates,
+        baseline=baseline,
+        baseline_products={99: existing},
+    )
+    cpu = next(item for item in proposal.items if item.slot == "cpu")
+    gpu = next(item for item in proposal.items if item.slot == "gpu")
+    assert cpu.product_id == 99 and cpu.product == existing
+    assert gpu.product_id == 2 and gpu.product is not None
+    assert proposal.total_price_rub == Decimal(62000)
+    assert "cpu" not in proposal.missing_slots
+
+
+def test_construct_build_total_budget_is_not_per_slot() -> None:
+    slots = [
+        "cpu",
+        "mobo",
+        "gpu",
+        "ram",
+        "storage",
+        "psu",
+        "case",
+        "cooling",
+    ]
+    candidates = {
+        slot: [product(i + 10, category=slot, price="30000")]
+        for i, slot in enumerate(slots)
+    }
+    proposal = construct_build(
+        ComponentRequirements(budget_rub=Decimal(100000)), candidates
+    )
+    assert proposal.total_price_rub <= Decimal(100000)
+    selected = [item for item in proposal.items if item.product_id is not None]
+    assert 1 <= len(selected) < 8
+    assert len(proposal.missing_slots) == 8 - len(selected)
+    assert "Бюджет не покрывает" in proposal.reason
+
+
+def test_construct_build_budget_includes_existing_selection() -> None:
+    baseline = snapshot({"cpu": 99})
+    existing = product(99, category="cpu", price="95000")
+    candidates = {
+        "gpu": [product(2, category="gpu", price="10000")],
+    }
+    proposal = construct_build(
+        ComponentRequirements(budget_rub=Decimal(100000)),
+        candidates,
+        baseline=baseline,
+        baseline_products={99: existing},
+    )
+    assert proposal.total_price_rub == Decimal(95000)
+    assert (
+        next(item for item in proposal.items if item.slot == "gpu").product_id is None
+    )
+    assert "gpu" in proposal.missing_slots
+
+
+def test_construct_build_unknown_baseline_price_does_not_add_above_budget() -> None:
+    baseline = snapshot({"cpu": 99})
+    proposal = construct_build(
+        ComponentRequirements(budget_rub=Decimal(50000)),
+        {"gpu": [product(2, category="gpu", price="10000")]},
+        baseline=baseline,
+    )
+    assert next(item for item in proposal.items if item.slot == "cpu").product_id == 99
+    assert (
+        next(item for item in proposal.items if item.slot == "gpu").product_id is None
+    )
+    assert "Стоимость уже выбранных деталей неизвестна" in proposal.reason
 
 
 def test_construct_build_respects_budget_and_stock() -> None:
@@ -252,6 +332,41 @@ def test_build_review_saved_build_requires_owner(monkeypatch) -> None:
         review_build(snapshot({"cpu": 1}), deps(user=user(7))).snapshot.source
         == "current_draft"
     )
+
+
+def test_build_upgrade_hydrates_old_and_new_products_and_totals() -> None:
+    baseline = snapshot({"cpu": 1, "gpu": 2})
+    old_cpu = product(1, category="cpu", price="20000")
+    old_gpu = product(2, category="gpu", price="30000")
+    new_gpu = product(9, category="gpu", price="50000")
+    change_set = propose_upgrades(
+        baseline,
+        {"gpu": new_gpu},
+        baseline_products={1: old_cpu, 2: old_gpu},
+    )
+    change = change_set.changes[0]
+    assert change.slot == "gpu" and change.operation == "replace"
+    assert change.old_product == old_gpu
+    assert change.new_product == new_gpu
+    assert change_set.total_before == Decimal(50000)
+    assert change_set.total_after == Decimal(70000)
+
+
+def test_build_rollback_hydrates_old_and_new_products() -> None:
+    current = snapshot({"cpu": 1, "gpu": 9})
+    previous = snapshot({"cpu": 1, "gpu": 2})
+    cpu = product(1, category="cpu", price="20000")
+    old_gpu = product(2, category="gpu", price="30000")
+    current_gpu = product(9, category="gpu", price="50000")
+    change_set = reverse_change_set(
+        previous,
+        current,
+        current_products={1: cpu, 9: current_gpu},
+        previous_products={1: cpu, 2: old_gpu},
+    )
+    change = change_set.changes[0]
+    assert change.old_product == current_gpu
+    assert change.new_product == old_gpu
 
 
 def test_construct_build_unknown_category_candidate_stays_missing() -> None:

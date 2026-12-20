@@ -488,3 +488,25 @@ describe('AI chat store — presentation state', () => {
     expect(useAIChatStore.getState().send({ text: 'Сборка' })).toBeNull()
   })
 })
+
+describe('AI chat store — rejected delegation activity', () => {
+  it('removes a rejected duplicate activity without adding a second failure row', async () => {
+    setAgentAdapter(
+      scriptedAdapter(async (request, { emit }) => {
+        emit({ type: 'run_started', runId: request.runId })
+        emit({ type: 'activity_started', runId: request.runId, activityId: 'a1', agent: 'catalog' })
+        emit({ type: 'activity_failed', runId: request.runId, activityId: 'a1' })
+        emit({ type: 'activity_started', runId: request.runId, activityId: 'a2', agent: 'catalog' })
+        emit({ type: 'activity_removed', runId: request.runId, activityId: 'a2' })
+        emit({ type: 'text_delta', runId: request.runId, delta: 'Готово' })
+        emit({ type: 'run_finished', runId: request.runId })
+      }),
+    )
+    useAIChatStore.getState().send({ text: 'найди видеокарту' })
+    await flush()
+    expect(useAIChatStore.getState().messages[1].activities).toEqual([
+      { id: 'a1', agent: 'catalog', state: 'failed' },
+    ])
+    expect(useAIChatStore.getState().messages[1].text).toBe('Готово')
+  })
+})

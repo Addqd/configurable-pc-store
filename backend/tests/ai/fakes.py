@@ -91,3 +91,37 @@ class FakeDb:
 
 def user(user_id: int) -> Any:
     return SimpleNamespace(id=user_id)
+
+
+class FakeSession:
+    """Tracked stand-in for one short-lived SQLAlchemy session."""
+
+    def __init__(self, session_id: int = 1) -> None:
+        self.session_id = session_id
+        self.closed = False
+        self.rolled_back = False
+        self.used_after_close = False
+
+    def rollback(self) -> None:
+        self.rolled_back = True
+
+    def close(self) -> None:
+        self.closed = True
+
+    def __getattr__(self, name: str) -> Any:
+        if self.closed:
+            self.used_after_close = True
+            raise RuntimeError("session used after close")
+        raise AttributeError(name)
+
+
+class RecordingSessionFactory:
+    """Session factory that returns a fresh tracked session for every call."""
+
+    def __init__(self) -> None:
+        self.sessions: list[FakeSession] = []
+
+    def __call__(self) -> FakeSession:
+        session = FakeSession(len(self.sessions) + 1)
+        self.sessions.append(session)
+        return session

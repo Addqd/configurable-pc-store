@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai.guards import DelegationBudgetExceeded, RunBudget
+from app.ai.guards import DelegationBudgetExceeded, DelegationRejected, RunBudget
 from app.ai.schemas import SpecialistId
 
 
@@ -19,10 +19,17 @@ class SpecialistResults:
 
 
 def ensure_delegation_allowed(budget: RunBudget, target: SpecialistId) -> None:
-    """Consume one delegation slot or raise `DelegationBudgetExceeded`."""
+    """Reserve one specialist invocation or raise `DelegationRejected`."""
     if target not in ("catalog", "builder", "value"):
-        raise DelegationBudgetExceeded("Unknown specialist")
-    budget.consume_delegation(target)
+        raise DelegationRejected("invalid_target", "Unknown specialist")
+    budget.reserve_delegation(target)
+
+
+def complete_delegation(
+    budget: RunBudget, target: SpecialistId, *, success: bool
+) -> None:
+    """Mark a previously reserved specialist invocation as succeeded/failed."""
+    budget.complete_delegation(target, success=success)
 
 
 async def execute_plan(
@@ -45,6 +52,7 @@ async def execute_plan(
             continue
         delegate = delegates.get(target)
         if delegate is None:
+            budget.complete_delegation(target, success=False)
             result.errors[target] = "Specialist is not registered"
             continue
         try:
@@ -52,8 +60,10 @@ async def execute_plan(
             if inspect.isawaitable(value):
                 value = await value
         except Exception as exc:
+            budget.complete_delegation(target, success=False)
             result.errors[target] = type(exc).__name__
             continue
+        budget.complete_delegation(target, success=True)
         result.results[target] = value
         result.invoked.append(target)
     return result

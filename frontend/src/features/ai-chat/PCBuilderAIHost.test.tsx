@@ -346,6 +346,33 @@ describe('PC Builder AI host — conversation', () => {
     await waitFor(() => expect(useAIChatStore.getState().messages).toHaveLength(0))
     expect(await screen.findByText('Чем помочь со сборкой?')).toBeTruthy()
   })
+
+  it('renders clear confirmation as a compact centered modal with safe cancel, Escape and focus restore', async () => {
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+    await sendMessage('Сборка')
+    await screen.findByText('Предложенная конфигурация')
+    const clearButton = screen.getByLabelText('Очистить историю диалога')
+    clearButton.focus()
+    fireEvent.click(clearButton)
+
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.className).toContain('max-w-sm')
+    expect(dialog.className).toContain('rounded-xl')
+    expect(dialog.className).toContain('bg-surface')
+    expect(dialog.parentElement?.className).toContain('fixed inset-0 z-[130]')
+    expect(dialog.parentElement?.className).toContain('items-center justify-center')
+    // Cancel is the safe default and receives focus first.
+    expect(document.activeElement?.textContent).toContain('Отмена')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(useAIChatStore.getState().messages).toHaveLength(2)
+    await waitFor(() => expect(document.activeElement).toBe(clearButton))
+    // The chat panel itself stayed open; Escape cancelled only the dialog.
+    expect(panel()).not.toBeNull()
+  })
 })
 
 describe('PC Builder AI host — attachments', () => {
@@ -563,7 +590,9 @@ describe('PC Builder AI host — deterministic apply and rollback', () => {
         baselineSignature: selectionSignature(useBuilderStore.getState().selections),
         applyMode: 'review_replacements',
         items: DEMO_BUILD.items.map((item) =>
-          item.slot === 'gpu' ? { slot: 'gpu', product: DEMO_PRODUCTS[1] } : item,
+          item.slot === 'gpu'
+            ? { slot: 'gpu', productId: DEMO_PRODUCTS[1].productId, product: DEMO_PRODUCTS[1] }
+            : item,
         ),
       })),
     )
@@ -673,6 +702,7 @@ describe('PC Builder AI host — deterministic apply and rollback', () => {
     const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Применить изменения' }))
     expect(await screen.findByText(/Конфигурация применена в конструктор/)).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(useBuilderStore.getState().selections.gpu?.id).toBe(9002)
     expect(latestAppliedSnapshot()?.slots.gpu).toBe(8001)
 

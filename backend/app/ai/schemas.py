@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.build import VALID_SLOTS, Slot
 
@@ -106,6 +106,7 @@ class CatalogFilterOptions(StrictModel):
     types: list[dict[str, str]] = Field(default_factory=list, max_length=60)
     colors: list[str] = Field(default_factory=list, max_length=40)
     manufacturers: list[dict[str, str]] = Field(default_factory=list, max_length=60)
+    error: ToolError | None = None
 
 
 class ToolError(StrictModel):
@@ -113,8 +114,13 @@ class ToolError(StrictModel):
         "unauthorized",
         "not_found",
         "validation",
+        "schema_error",
         "unavailable",
         "budget_exceeded",
+        "timeout",
+        "rate_limited",
+        "provider_error",
+        "rejected",
         "unknown",
     ]
     message: str = Field(max_length=300)
@@ -211,7 +217,23 @@ class CompatibilityReport(StrictModel):
 
 class ProposedSlot(StrictModel):
     slot: Slot
+    # The id is authoritative even when presentation metadata is unavailable; a
+    # null product with a non-null id must never be interpreted as an empty slot.
+    product_id: int | None = None
     product: ProductReference | None = None
+
+    @model_validator(mode="after")
+    def _consistent_product_id(self) -> ProposedSlot:
+        if self.product is not None:
+            if (
+                self.product_id is not None
+                and self.product_id != self.product.product_id
+            ):
+                raise ValueError("product_id does not match product.product_id")
+            self.product_id = self.product.product_id
+        if self.product_id is not None and self.product_id <= 0:
+            raise ValueError("product_id must be positive")
+        return self
 
 
 class BuildProposal(StrictModel):
@@ -501,6 +523,7 @@ class ValueTask(StrictModel):
 
 class CatalogResult(StrictModel):
     agent: Literal["catalog"] = "catalog"
+    invoked: bool = True
     products: list[ProductReference] = Field(default_factory=list, max_length=12)
     notes: list[str] = Field(default_factory=list, max_length=6)
     error: ToolError | None = None
@@ -577,6 +600,7 @@ class ReviewToolResult(StrictModel):
 
 class BuilderResult(StrictModel):
     agent: Literal["builder"] = "builder"
+    invoked: bool = True
     build_proposal: BuildProposal | None = None
     build_changeset: BuildChangeSet | None = None
     build_review: BuildReview | None = None
@@ -609,6 +633,7 @@ class BudgetAssessmentResult(StrictModel):
 
 class ValueResult(StrictModel):
     agent: Literal["value"] = "value"
+    invoked: bool = True
     price_snapshot: PriceSnapshot | None = None
     product_comparison: ProductComparison | None = None
     build_price_comparison: BuildPriceComparison | None = None

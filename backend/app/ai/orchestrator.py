@@ -2,7 +2,17 @@
 
 The orchestrator talks directly to the customer and delegates selectively through
 four model-visible tools. Specialists are real PydanticAI agents using the same
-DeepSeek model, the same request dependencies and tight per-call usage limits.
+DeepSeek model and the same request dependencies.
+
+Timeout hierarchy (verified against PydanticAI 2.83 semantics):
+* the outer `dispatch_request(timeout=...)` bounds the whole run (default 60 s);
+* an orchestrator delegation tool has `tool_timeout=40` s;
+* a nested specialist run receives `timeout = min(remaining - reserve, 35)` s;
+* specialist tools have 20/25/15 s per-tool timeouts;
+* each provider attempt has `timeout=min(run_timeout, 25)` s and no SDK retries.
+
+A rejected delegation returns `invoked=False`, so the UI never renders a second
+meaningless failed-specialist row for an attempt that never started.
 """
 
 from __future__ import annotations
@@ -21,6 +31,7 @@ from app.ai.agents import (
     tool_error_from,
 )
 from app.ai.dependencies import UXODeps
+from app.ai.guards import DelegationRejected
 from app.ai.model import default_model_settings, get_deepseek_model
 from app.ai.prompt_loader import compose_instructions
 from app.ai.schemas import (
@@ -33,8 +44,8 @@ from app.ai.schemas import (
     ValueResult,
     ValueTask,
 )
-from app.ai.skills.catalog.product_search.handler import fetch_references
 from app.ai.skills.orchestrator.agent_coordination.handler import (
+    complete_delegation,
     ensure_delegation_allowed,
 )
 from app.ai.skills.orchestrator.intent_routing.handler import classify_intent
@@ -44,6 +55,9 @@ from app.ai.skills.orchestrator.store_consultation.handler import (
 from app.schemas.build import VALID_SLOTS
 
 SPECIALIST_USAGE = UsageLimits(request_limit=4, tool_calls_limit=6)
+ORCHESTRATOR_TOOL_TIMEOUT = 40.0
+MAX_NESTED_RUN_SECONDS = 35.0
+NESTED_RESERVE_SECONDS = 5.0
 logger = logging.getLogger("app.ai.orchestrator")
 
 
@@ -81,7 +95,25 @@ def _dynamic_instructions(ctx: RunContext[UXODeps]) -> str:
         f"{'yes — image analysis is NOT supported, say so honestly' if deps.request_context.has_image_attachment else 'no'}\n"
         f"- routing hint (not binding): intent={decision.intent}, "
         f"suggested_plan={[s for s in decision.plan]}\n"
-        "Answer in the customer's language and use only tools for live data."
+        "Answer in the customer's language and use only tools for live data. "
+        "Never repeat a failed or already completed specialist delegation in the same run."
+    )
+
+
+def _nested_timeout(ctx: RunContext[UXODeps]) -> float:
+    """Total deadline passed to one nested specialist run."""
+    remaining = ctx.deps.budget.remaining()
+    return max(1.0, min(remaining - NESTED_RESERVE_SECONDS, MAX_NESTED_RUN_SECONDS))
+
+
+def _delegation_prompt(
+    target: str, task: CatalogTask | BuilderTask | ValueTask, locale: str
+) -> str:
+    return (
+        f"Customer request for the {target} specialist.\n"
+        f"Task: {task.goal}\n"
+        f"Structured task: {task.model_dump_json()}\n"
+        f"Reply language: {locale}"
     )
 
 
@@ -100,7 +132,7 @@ def build_orchestrator(
             _dynamic_instructions,
         ],
         model_settings=default_model_settings(),
-        tool_timeout=40,
+        tool_timeout=ORCHESTRATOR_TOOL_TIMEOUT,
         retries=0,
     )
 
@@ -117,29 +149,49 @@ def build_orchestrator(
         """Delegate verified catalog product lookup to the Catalog specialist."""
         try:
             ensure_delegation_allowed(ctx.deps.budget, "catalog")
+        except DelegationRejected as exc:
+            logger.warning(
+                "uxo_delegation_rejected run_id=%s target=catalog code=%s",
+                ctx.deps.run_id,
+                exc.code,
+            )
+            return CatalogResult(invoked=False, error=tool_error_from(exc))
         except Exception as exc:
-            return CatalogResult(error=tool_error_from(exc))
-        prompt = (
-            "Customer request for the Catalog specialist.\n"
-            f"Task: {task.goal}\n"
-            f"Structured task: {task.model_dump_json()}\n"
-            f"Reply language: {ctx.deps.locale}"
-        )
+            return CatalogResult(invoked=False, error=tool_error_from(exc))
         try:
             result = await catalog.run(
-                prompt, deps=ctx.deps, usage_limits=SPECIALIST_USAGE
+                _delegation_prompt("Catalog", task, ctx.deps.locale),
+                deps=ctx.deps,
+                usage_limits=SPECIALIST_USAGE,
+                timeout=_nested_timeout(ctx),
             )
             output = result.output
             if output.error is not None:
+                complete_delegation(ctx.deps.budget, "catalog", success=False)
                 logger.warning(
-                    "uxo_delegate_error target=catalog kind=%s", output.error.kind
+                    "uxo_delegate_error run_id=%s target=catalog kind=%s elapsed=%.2f",
+                    ctx.deps.run_id,
+                    output.error.kind,
+                    ctx.deps.budget.elapsed(),
                 )
+            else:
+                complete_delegation(ctx.deps.budget, "catalog", success=True)
             return output
         except Exception as exc:
-            logger.warning(
-                "uxo_delegate_failed target=catalog error_class=%s", type(exc).__name__
+            complete_delegation(ctx.deps.budget, "catalog", success=False)
+            error = tool_error_from(
+                exc,
+                run_id=ctx.deps.run_id,
+                stage="delegate_to_catalog",
+                target="catalog",
             )
-            return CatalogResult(error=tool_error_from(exc))
+            logger.warning(
+                "uxo_delegate_failed run_id=%s target=catalog kind=%s elapsed=%.2f",
+                ctx.deps.run_id,
+                error.kind,
+                ctx.deps.budget.elapsed(),
+            )
+            return CatalogResult(invoked=True, error=error)
 
     @orchestrator.tool
     async def delegate_to_builder(
@@ -148,29 +200,49 @@ def build_orchestrator(
         """Delegate build creation/review/upgrade/rollback to the Builder specialist."""
         try:
             ensure_delegation_allowed(ctx.deps.budget, "builder")
+        except DelegationRejected as exc:
+            logger.warning(
+                "uxo_delegation_rejected run_id=%s target=builder code=%s",
+                ctx.deps.run_id,
+                exc.code,
+            )
+            return BuilderResult(invoked=False, error=tool_error_from(exc))
         except Exception as exc:
-            return BuilderResult(error=tool_error_from(exc))
-        prompt = (
-            "Customer request for the Builder specialist.\n"
-            f"Task: {task.goal}\n"
-            f"Structured task: {task.model_dump_json()}\n"
-            f"Reply language: {ctx.deps.locale}"
-        )
+            return BuilderResult(invoked=False, error=tool_error_from(exc))
         try:
             result = await builder.run(
-                prompt, deps=ctx.deps, usage_limits=SPECIALIST_USAGE
+                _delegation_prompt("Builder", task, ctx.deps.locale),
+                deps=ctx.deps,
+                usage_limits=SPECIALIST_USAGE,
+                timeout=_nested_timeout(ctx),
             )
             output = result.output
             if output.error is not None:
+                complete_delegation(ctx.deps.budget, "builder", success=False)
                 logger.warning(
-                    "uxo_delegate_error target=builder kind=%s", output.error.kind
+                    "uxo_delegate_error run_id=%s target=builder kind=%s elapsed=%.2f",
+                    ctx.deps.run_id,
+                    output.error.kind,
+                    ctx.deps.budget.elapsed(),
                 )
+            else:
+                complete_delegation(ctx.deps.budget, "builder", success=True)
             return output
         except Exception as exc:
-            logger.warning(
-                "uxo_delegate_failed target=builder error_class=%s", type(exc).__name__
+            complete_delegation(ctx.deps.budget, "builder", success=False)
+            error = tool_error_from(
+                exc,
+                run_id=ctx.deps.run_id,
+                stage="delegate_to_builder",
+                target="builder",
             )
-            return BuilderResult(error=tool_error_from(exc))
+            logger.warning(
+                "uxo_delegate_failed run_id=%s target=builder kind=%s elapsed=%.2f",
+                ctx.deps.run_id,
+                error.kind,
+                ctx.deps.budget.elapsed(),
+            )
+            return BuilderResult(invoked=True, error=error)
 
     @orchestrator.tool
     async def delegate_to_value(
@@ -179,29 +251,49 @@ def build_orchestrator(
         """Delegate quantitative price/budget assessment to the Value specialist."""
         try:
             ensure_delegation_allowed(ctx.deps.budget, "value")
+        except DelegationRejected as exc:
+            logger.warning(
+                "uxo_delegation_rejected run_id=%s target=value code=%s",
+                ctx.deps.run_id,
+                exc.code,
+            )
+            return ValueResult(invoked=False, error=tool_error_from(exc))
         except Exception as exc:
-            return ValueResult(error=tool_error_from(exc))
-        prompt = (
-            "Customer request for the Value specialist.\n"
-            f"Task: {task.goal}\n"
-            f"Structured task: {task.model_dump_json()}\n"
-            f"Reply language: {ctx.deps.locale}"
-        )
+            return ValueResult(invoked=False, error=tool_error_from(exc))
         try:
             result = await value.run(
-                prompt, deps=ctx.deps, usage_limits=SPECIALIST_USAGE
+                _delegation_prompt("Value", task, ctx.deps.locale),
+                deps=ctx.deps,
+                usage_limits=SPECIALIST_USAGE,
+                timeout=_nested_timeout(ctx),
             )
             output = result.output
             if output.error is not None:
+                complete_delegation(ctx.deps.budget, "value", success=False)
                 logger.warning(
-                    "uxo_delegate_error target=value kind=%s", output.error.kind
+                    "uxo_delegate_error run_id=%s target=value kind=%s elapsed=%.2f",
+                    ctx.deps.run_id,
+                    output.error.kind,
+                    ctx.deps.budget.elapsed(),
                 )
+            else:
+                complete_delegation(ctx.deps.budget, "value", success=True)
             return output
         except Exception as exc:
-            logger.warning(
-                "uxo_delegate_failed target=value error_class=%s", type(exc).__name__
+            complete_delegation(ctx.deps.budget, "value", success=False)
+            error = tool_error_from(
+                exc,
+                run_id=ctx.deps.run_id,
+                stage="delegate_to_value",
+                target="value",
             )
-            return ValueResult(error=tool_error_from(exc))
+            logger.warning(
+                "uxo_delegate_failed run_id=%s target=value kind=%s elapsed=%.2f",
+                ctx.deps.run_id,
+                error.kind,
+                ctx.deps.budget.elapsed(),
+            )
+            return ValueResult(invoked=True, error=error)
 
     return orchestrator
 
@@ -233,6 +325,5 @@ __all__ = [
     "ToolError",
     "clear_agent_cache",
     "create_agent_suite",
-    "fetch_references",
     "get_agent_suite",
 ]

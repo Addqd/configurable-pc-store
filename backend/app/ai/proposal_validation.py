@@ -21,10 +21,7 @@ from app.ai.schemas import (
     slots_signature,
 )
 from app.ai.skills.builder.compatibility_analysis.handler import check_build_selection
-from app.ai.skills.catalog.product_search.handler import (
-    fetch_references,
-    to_product_reference,
-)
+from app.ai.skills.catalog.product_search.handler import to_product_reference
 from app.schemas.build import VALID_SLOTS, Slot
 from app.services import catalog as catalog_service
 from app.services import compatibility as compatibility_service
@@ -106,9 +103,12 @@ def validate_proposal(
 
     ids = [item.product_id for item in request.items]
     details = catalog_service.get_active_products_by_ids(db, ids)
-    references = fetch_references(db, ids)
     products: list[ProductReference] = []
+    seen_products: set[int] = set()
     for item in request.items:
+        if item.product_id in seen_products:
+            reasons.append(f"duplicate_product:{item.product_id}")
+        seen_products.add(item.product_id)
         detail = details.get(item.product_id)
         if detail is None:
             reasons.append(f"unavailable_product:{item.product_id}")
@@ -122,9 +122,7 @@ def validate_proposal(
         )
         if slot_check.status != "compatible":
             reasons.append(f"slot_mismatch:{item.slot}:{item.product_id}")
-        ref = references.get(item.product_id)
-        if ref is not None:
-            products.append(ref)
+        products.append(to_product_reference(detail))
 
     signature = slots_signature(selections)
     selection = {slot: pid for slot, pid in selections.items() if pid is not None}

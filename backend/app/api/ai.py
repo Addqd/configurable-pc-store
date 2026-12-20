@@ -16,7 +16,12 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response
 
-from app.ai.dependencies import UXODeps
+from app.ai.dependencies import (
+    SessionFactory,
+    UserIdentity,
+    UXODeps,
+    get_ai_session_factory,
+)
 from app.ai.guards import RunBudget, chat_rate_limiter, clean_text
 from app.ai.orchestrator import get_agent_suite
 from app.ai.proposal_validation import build_draft_snapshot, validate_proposal
@@ -90,8 +95,15 @@ async def chat(
     request: Request,
     user: OptionalUserDep,
     db: Annotated[Session, Depends(get_db_session, scope="function")],
+    session_factory: Annotated[SessionFactory, Depends(get_ai_session_factory)],
 ) -> Response:
-    """Stream the real PydanticAI UXO orchestrator over the AG-UI protocol."""
+    """Stream the real PydanticAI UXO orchestrator over the AG-UI protocol.
+
+    The request-scoped `db` session is used only for synchronous pre-stream
+    validation (auth dependency + draft snapshot). It is closed before the
+    streamed response is consumed; streamed specialist tools acquire their own
+    short-lived sessions through `session_factory`.
+    """
     settings = get_settings()
     key, limit = _rate_limit_key(request, user)
     chat_rate_limiter.check(key, limit)
@@ -163,8 +175,7 @@ async def chat(
         db, forwarded.previous_snapshot, owner_scope=owner_scope, source="proposed"
     )
     deps = UXODeps(
-        db=db,
-        user=user,
+        user=UserIdentity(id=user.id, role=user.role) if user is not None else None,
         locale=bounded.locale,
         thread_id=thread_id,
         run_id=run_id,
@@ -176,6 +187,7 @@ async def chat(
             max_delegations=settings.ai_max_delegations_per_run,
             timeout_seconds=settings.ai_run_timeout_seconds,
         ),
+        session_factory=session_factory,
     )
 
     # Rebuild a bounded, tool-free AG-UI input for the adapter.
@@ -224,7 +236,7 @@ async def chat(
                 request_limit=settings.ai_run_request_limit,
                 tool_calls_limit=settings.ai_run_tool_call_limit,
             ),
-            timeout=settings.ai_run_timeout_seconds,
+            timeout=deps.budget.remaining(),
             manage_message_history="client",
         )
     except ServiceUnavailableError:

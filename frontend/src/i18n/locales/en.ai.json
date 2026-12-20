@@ -78,7 +78,8 @@
     "build": {
       "title": "Proposed configuration",
       "total": "Total",
-      "slotEmpty": "Not selected"
+      "slotEmpty": "Not selected",
+      "productUnavailable": "Product unavailable"
     },
     "changes": {
       "title": "Proposed changes",
@@ -127,6 +128,7 @@
         "outOfStock": "The product is out of stock.",
         "slotMismatch": "The product does not match the selected slot.",
         "duplicateSlot": "The slot is specified twice.",
+        "duplicateProduct": "The same product is specified in two slots.",
         "generic": "The proposal is invalid."
       }
     },

@@ -91,7 +91,10 @@ export function targetFromProposal(proposal: BuildProposalModel): ApplyTarget {
   for (const slot of BUILDER_SLOTS) slots[slot] = null
   const incoming = new Map<number, ProductCardModel>()
   for (const item of proposal.items) {
-    slots[item.slot] = item.product?.productId ?? null
+    // The explicit product id is authoritative even when presentation metadata
+    // is unavailable; a null product with a non-null id is NOT a removal.
+    const nextId = item.productId ?? item.product?.productId ?? null
+    slots[item.slot] = nextId
     if (item.product) incoming.set(item.product.productId, item.product)
   }
   const selections = useBuilderStore.getState().selections

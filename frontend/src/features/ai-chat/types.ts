@@ -89,6 +89,8 @@ export interface CompatibilityReportModel {
 
 export interface ProposedSlotModel {
   slot: Slot
+  /** Authoritative product id even when presentation metadata is unavailable. */
+  productId: number | null
   product: ProductCardModel | null
 }
 
@@ -164,6 +166,7 @@ export type AgentUiEvent =
   | { type: 'activity_started'; runId: string; activityId: string; agent: AgentId }
   | { type: 'activity_completed'; runId: string; activityId: string }
   | { type: 'activity_failed'; runId: string; activityId: string }
+  | { type: 'activity_removed'; runId: string; activityId: string }
   | { type: 'text_delta'; runId: string; delta: string }
   | { type: 'result'; runId: string; result: ChatResult }
   | { type: 'run_finished'; runId: string }
