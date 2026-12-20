@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { PCBuilderAIHost } from './PCBuilderAIHost'
 import { AI_CHAT_STORAGE_KEY, resetAIChatStore, setAgentAdapter, useAIChatStore } from './aiChatStore'
 import { resetAttachmentRegistry } from './attachments'
 import { createMockAgentAdapter } from './mockAdapter'
+import { DEMO_BUILD, DEMO_PRODUCTS, DEMO_WORKSTATION_PRODUCTS } from './mockFixtures'
+import { clearUndoSnapshots, latestAppliedSnapshot, undoSnapshotCount } from './undoProposal'
+import type { AgentAdapter, BuildChangeSetModel, BuildProposalModel } from './types'
 import { useAccountStore } from '../../stores/accountStore'
-import { useBuilderStore } from '../../stores/builderStore'
+import { selectionSignature, useBuilderStore } from '../../stores/builderStore'
 import { notifications } from '../../lib/notifications'
 
 const FAST = { stageDelayMs: 0, chunkDelayMs: 0 }
@@ -61,6 +64,8 @@ beforeEach(() => {
   sessionStorage.clear()
   resetAIChatStore()
   resetAttachmentRegistry()
+  clearUndoSnapshots()
+  useBuilderStore.getState().clearAll()
   setGuest()
   setAgentAdapter(createMockAgentAdapter(FAST))
   document.body.style.overflow = ''
@@ -71,6 +76,9 @@ afterEach(() => {
   cleanup()
   resetAIChatStore()
   resetAttachmentRegistry()
+  clearUndoSnapshots()
+  useBuilderStore.getState().clearAll()
+  vi.unstubAllGlobals()
   sessionStorage.clear()
   document.body.style.overflow = ''
   document.documentElement.style.scrollbarGutter = ''
@@ -203,34 +211,36 @@ describe('PC Builder AI host — conversation', () => {
     expect(useAIChatStore.getState().pendingRunId).toBe(runAfterFirstClick)
   })
 
-  it('answers each starter with its own demonstration scenario', async () => {
+  it('answers each starter with its own scenario and does not use demo UI', async () => {
     setAgentAdapter(createMockAgentAdapter(FAST))
     renderHost()
     openChat()
     await waitFor(() => expect(panel()).not.toBeNull())
 
-    // 1. gaming build → build card
+    // 1. gaming build → full build proposal visible by default
     fireEvent.click(screen.getByText('Подбери игровой ПК до 150 000 ₽ для 1440p'))
-    expect(await screen.findByText('Вариант сборки подготовлен')).toBeTruthy()
+    expect(await screen.findByText('Предложенная конфигурация')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Применить конфигурацию' })).toBeTruthy()
+    expect(screen.queryByText('Посмотреть вариант')).toBeNull()
+    expect(screen.queryByText(/Демонстрационные данные/)).toBeNull()
     await waitFor(() => expect(useAIChatStore.getState().pendingRunId).toBeNull())
 
     // 2. comparison → no configuration card at all
     useAIChatStore.getState().clearConversation()
     await waitFor(() => expect(screen.getByText('Чем помочь со сборкой?')).toBeTruthy())
     fireEvent.click(screen.getByText('Что важнее для 1440p: процессор или видеокарта?'))
-    expect(await screen.findByText(/Это демонстрационное сравнение/)).toBeTruthy()
-    expect(screen.queryByText('Вариант сборки подготовлен')).toBeNull()
+    expect(await screen.findByText(/видеокарта обычно сильнее влияет/)).toBeTruthy()
+    expect(screen.queryByText('Предложенная конфигурация')).toBeNull()
     expect(screen.queryByText('Посмотреть вариант')).toBeNull()
     await waitFor(() => expect(useAIChatStore.getState().pendingRunId).toBeNull())
 
-    // 3. quiet workstation → its own build, not the gaming one
+    // 3. quiet workstation → its own real-shaped fixture products
     useAIChatStore.getState().clearConversation()
     await waitFor(() => expect(screen.getByText('Чем помочь со сборкой?')).toBeTruthy())
     fireEvent.click(screen.getByText('Собери тихую конфигурацию для работы'))
-    expect(await screen.findByText('Вариант тихой сборки подготовлен')).toBeTruthy()
-    expect(screen.queryByText('Вариант сборки подготовлен')).toBeNull()
-    expect(await screen.findByText('Demo CPU X16-7950')).toBeTruthy()
-    expect(screen.getByText(/Demo SSD 2 TB NVMe Gen4/)).toBeTruthy()
+    expect(await screen.findByText('Test CPU X16-7950')).toBeTruthy()
+    expect(screen.getByText('Test SSD 2 TB NVMe Gen4')).toBeTruthy()
+    expect(screen.queryByText('Test CPU X8-7800X3D')).toBeNull()
   })
 
   it('sends on Enter, keeps Shift+Enter for a newline and shows the mock activity', async () => {
@@ -250,28 +260,28 @@ describe('PC Builder AI host — conversation', () => {
     // While the run is active the composer offers cancellation instead of sending.
     expect(screen.getByLabelText('Остановить ответ')).toBeTruthy()
 
-    expect(await screen.findByText('Вариант сборки подготовлен', {}, { timeout: 4000 })).toBeTruthy()
+    expect(await screen.findByText('Предложенная конфигурация', {}, { timeout: 4000 })).toBeTruthy()
     await waitFor(() => expect(screen.getByText('Что сделали агенты')).toBeTruthy(), { timeout: 4000 })
   })
 
-  it('renders the completed answer with the configuration, the agents and the demo products', async () => {
+  it('renders the completed answer with the real-shaped configuration, agents and products', async () => {
     renderHost()
     openChat()
     await waitFor(() => expect(panel()).not.toBeNull())
     await sendMessage('Подбери игровой ПК до 150 000 ₽ для 1440p')
 
-    expect(await screen.findByText('Вариант сборки подготовлен')).toBeTruthy()
+    expect(await screen.findByText('Предложенная конфигурация')).toBeTruthy()
     expect(await screen.findByText(/Подобрала комплектующие в рамках бюджета/)).toBeTruthy()
-    expect(screen.getByText('Процессор', { selector: 'dt' })).toBeTruthy()
-    expect(screen.getByText('Проверена')).toBeTruthy()
+    expect(screen.getAllByText('Процессор').length).toBeGreaterThan(0)
+    expect(screen.getByText('Совместимо')).toBeTruthy()
     expect(await screen.findByText('Что сделали агенты')).toBeTruthy()
     expect(screen.getByText('Catalog Agent - Завершено')).toBeTruthy()
     expect(screen.getByText('Builder Agent - Завершено')).toBeTruthy()
     expect(screen.getByText('Value Agent - Завершено')).toBeTruthy()
     expect(screen.getByText('Подходящие комплектующие')).toBeTruthy()
-    expect(screen.getByText('Demo GPU RTX-D 4070 Super')).toBeTruthy()
-    expect(screen.getAllByText('Демонстрационные данные: цены, наличие и совместимость не проверяются.').length)
-      .toBeGreaterThan(0)
+    expect(screen.getAllByText('Test GPU RTX-D 4070 Super').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Демонстрационные данные/)).toBeNull()
+    expect(screen.getByText('Применить конфигурацию')).toBeTruthy()
   })
 
   it('lets the visitor fold the finished agent activity away and open it again', async () => {
@@ -326,7 +336,7 @@ describe('PC Builder AI host — conversation', () => {
     openChat()
     await waitFor(() => expect(panel()).not.toBeNull())
     await sendMessage('Сборка')
-    await screen.findByText('Вариант сборки подготовлен')
+    await screen.findByText('Предложенная конфигурация')
 
     fireEvent.click(screen.getByLabelText('Очистить историю диалога'))
     expect(await screen.findByText('Очистить историю диалога?')).toBeTruthy()
@@ -397,31 +407,327 @@ describe('PC Builder AI host — attachments', () => {
   })
 })
 
-describe('PC Builder AI host — results never touch the builder', () => {
-  it('opens the demonstration preview and leaves the builder store untouched', async () => {
-    const builderBefore = JSON.stringify(useBuilderStore.getState())
+describe('PC Builder AI host — deterministic apply and rollback', () => {
+  const products = [...DEMO_PRODUCTS, ...DEMO_WORKSTATION_PRODUCTS]
+  const rawProduct = (id: number) => {
+    if (id === 8001) {
+      return {
+        product_id: 8001,
+        slug: 'old-gpu',
+        name: 'Old GPU 8001',
+        category_slug: 'gpu',
+        category_name: 'Видеокарты',
+        product_type_name: 'Видеокарта',
+        manufacturer_name: 'OldBrand',
+        image_url: '/old.jpg',
+        price_rub: '10000.00',
+        short_specs: ['8 ГБ'],
+        is_active: true,
+        availability: 'in_stock',
+        stock_quantity: 1,
+        product_url: '/products/old-gpu',
+      }
+    }
+    const ref = products.find((item) => item.productId === id)
+    if (!ref) throw new Error(`unknown fixture product ${id}`)
+    return {
+      product_id: ref.productId,
+      slug: ref.slug,
+      name: ref.name,
+      category_slug: ref.categorySlug,
+      category_name: ref.categoryName,
+      product_type_name: ref.productTypeName,
+      manufacturer_name: ref.manufacturerName,
+      image_url: ref.imageUrl,
+      price_rub: String(ref.priceRub),
+      short_specs: ref.shortSpecs,
+      is_active: ref.isActive,
+      availability: ref.availability,
+      stock_quantity: ref.stockQuantity,
+      product_url: ref.productUrl,
+    }
+  }
+  const slotsResponse = (items: Array<{ slot: string; product_id: number }>) => {
+    const slots: Record<string, number | null> = {
+      cpu: null, mobo: null, gpu: null, ram: null, storage: null, psu: null, case: null, cooling: null,
+    }
+    for (const item of items) slots[item.slot] = item.product_id
+    return slots
+  }
+  function mockValidationFetch(overrides: { valid?: boolean; reasons?: string[]; stale?: boolean } = {}) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (!url.includes('/api/v1/ai/proposals/validate')) throw new Error(`Unexpected fetch: ${url}`)
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        items: Array<{ slot: string; product_id: number }>
+      }
+      return new Response(
+        JSON.stringify({
+          valid: overrides.valid ?? true,
+          reasons: overrides.reasons ?? [],
+          slots: slotsResponse(body.items),
+          signature: 'test-signature',
+          total_price_rub: '122470.00',
+          compatibility: {
+            overall_status: 'unknown',
+            items: [],
+            checked_product_ids: body.items.map((item) => item.product_id),
+            source: 'backend',
+          },
+          products: body.items.map((item) => rawProduct(item.product_id)),
+          stale: overrides.stale ?? false,
+          price_changed: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+  const oldGpu = {
+    id: 8001,
+    slug: 'old-gpu',
+    name: 'Old GPU 8001',
+    price: 10000,
+    image: '/old.jpg',
+    category: 'Видеокарты',
+    type: 'Видеокарта',
+    manufacturer: 'OldBrand',
+    rating: 0,
+    reviewCount: 0,
+    addedAt: '',
+    specs: ['8 ГБ'],
+    shortSpecs: ['8 ГБ'],
+  }
+  function emitProposalAdapter(makeProposal: () => BuildProposalModel): AgentAdapter {
+    return {
+      id: 'test-proposal-adapter',
+      async run(request, context) {
+        context.emit({ type: 'run_started', runId: request.runId })
+        context.emit({
+          type: 'result',
+          runId: request.runId,
+          result: { kind: 'build_proposal', id: `${request.runId}-p`, proposal: makeProposal() },
+        })
+        context.emit({ type: 'text_delta', runId: request.runId, delta: 'Готово' })
+        context.emit({ type: 'run_finished', runId: request.runId })
+      },
+    }
+  }
+  function emitChangesetAdapter(make: () => BuildChangeSetModel): AgentAdapter {
+    return {
+      id: 'test-changeset-adapter',
+      async run(request, context) {
+        context.emit({ type: 'run_started', runId: request.runId })
+        context.emit({
+          type: 'result',
+          runId: request.runId,
+          result: { kind: 'build_changeset', id: `${request.runId}-c`, changeset: make() },
+        })
+        context.emit({ type: 'run_finished', runId: request.runId })
+      },
+    }
+  }
+
+  it('applies a validated configuration atomically without auto-saving', async () => {
+    const fetchMock = mockValidationFetch()
+    setAgentAdapter(createMockAgentAdapter(FAST))
     renderHost()
     openChat()
     await waitFor(() => expect(panel()).not.toBeNull())
-    await sendMessage('Сборка')
-    await screen.findByText('Вариант сборки подготовлен')
+    await sendMessage('Подбери игровой ПК')
+    await screen.findByText('Предложенная конфигурация')
 
-    const trigger = screen.getByRole('button', { name: 'Посмотреть вариант' })
-    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Применить конфигурацию' }))
+    expect(await screen.findByText(/Конфигурация применена в конструктор/)).toBeTruthy()
 
-    expect(await screen.findByText('Демонстрационный вариант сборки')).toBeTruthy()
-    expect(screen.getByText('Итого')).toBeTruthy()
+    const selections = useBuilderStore.getState().selections
+    expect(selections.cpu?.id).toBe(9001)
+    expect(selections.gpu?.id).toBe(9002)
+    expect(selections.ram?.id).toBe(9003)
+    expect(useBuilderStore.getState().editingBuildId).toBeNull()
+    expect(undoSnapshotCount()).toBe(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>
+    expect(body.baseline_signature).toBe(body.current_signature)
+    expect(body.expected_total_rub).toBe(122470)
+  })
+
+  it('requires explicit confirmation before overwriting a populated slot', async () => {
+    mockValidationFetch()
+    useBuilderStore.getState().setProduct('gpu', oldGpu)
+    setAgentAdapter(
+      emitProposalAdapter(() => ({
+        ...DEMO_BUILD,
+        baselineSignature: selectionSignature(useBuilderStore.getState().selections),
+        applyMode: 'review_replacements',
+        items: DEMO_BUILD.items.map((item) =>
+          item.slot === 'gpu' ? { slot: 'gpu', product: DEMO_PRODUCTS[1] } : item,
+        ),
+      })),
+    )
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+    await sendMessage('Замени видеокарту')
+    await screen.findByText('Предложенная конфигурация')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Применить конфигурацию' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.textContent).toContain('Old GPU 8001')
+    expect(dialog.textContent).toContain('Test GPU RTX-D 4070 Super')
+    // Nothing was overwritten yet.
+    expect(useBuilderStore.getState().selections.gpu?.id).toBe(8001)
+    expect(undoSnapshotCount()).toBe(0)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Применить конфигурацию' }))
+    expect(await screen.findByText(/Конфигурация применена в конструктор/)).toBeTruthy()
+    expect(useBuilderStore.getState().selections.gpu?.id).toBe(9002)
+    // The replaced selection is preserved as the pre-apply snapshot.
+    expect(latestAppliedSnapshot()?.slots.gpu).toBe(8001)
+  })
+
+  it('rejects a stale proposal when the draft changed during generation', async () => {
+    const fetchMock = mockValidationFetch()
+    useBuilderStore.getState().setProduct('gpu', oldGpu)
+    let capturedSignature = ''
+    setAgentAdapter(
+      emitProposalAdapter(() => {
+        capturedSignature = selectionSignature(useBuilderStore.getState().selections)
+        return {
+          ...DEMO_BUILD,
+          baselineSignature: capturedSignature,
+          applyMode: 'review_replacements',
+        }
+      }),
+    )
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+    await sendMessage('Подбери сборку')
+    await screen.findByText('Предложенная конфигурация')
+
+    // The draft changes after the proposal was generated.
+    useBuilderStore.getState().removeProduct('gpu')
+    fireEvent.click(screen.getByRole('button', { name: 'Применить конфигурацию' }))
     expect(
-      screen.getByText('Применение подсказок ИИ к реальному конфигуратору появится после подключения backend.'),
+      await screen.findByText('Черновик изменился, пока готовился ответ. Попросите собрать предложение заново.'),
     ).toBeTruthy()
-    expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    expect(JSON.stringify(useBuilderStore.getState())).toBe(builderBefore)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(useBuilderStore.getState().selections.gpu).toBeNull()
+    expect(undoSnapshotCount()).toBe(0)
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Понятно' }))
-    await waitFor(() => expect(screen.queryByText('Демонстрационный вариант сборки')).toBeNull())
-    expect(JSON.stringify(useBuilderStore.getState())).toBe(builderBefore)
+  it('shows backend rejection reasons and applies nothing', async () => {
+    mockValidationFetch({ valid: false, reasons: ['price_changed'] })
+    setAgentAdapter(createMockAgentAdapter(FAST))
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+    await sendMessage('Подбери игровой ПК')
+    await screen.findByText('Предложенная конфигурация')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Применить конфигурацию' }))
+    expect(await screen.findByText('Предложение не прошло проверку:')).toBeTruthy()
+    expect(screen.getByText('Цена изменилась — предложение нужно обновить.')).toBeTruthy()
+    expect(useBuilderStore.getState().selections.gpu).toBeNull()
+    expect(undoSnapshotCount()).toBe(0)
+  })
+
+  it('applies a change set and restores the exact previous state on rollback', async () => {
+    mockValidationFetch()
+    useBuilderStore.getState().setProduct('gpu', oldGpu)
+    const newGpu = DEMO_PRODUCTS[1]
+    setAgentAdapter(
+      emitChangesetAdapter(() => ({
+        proposalId: 'change-1',
+        title: 'Замена видеокарты',
+        reason: '',
+        baselineSignature: selectionSignature(useBuilderStore.getState().selections),
+        changes: [
+          {
+            slot: 'gpu',
+            operation: 'replace',
+            oldProductId: 8001,
+            newProductId: 9002,
+            oldProduct: oldGpuCard,
+            newProduct: newGpu,
+            reason: '',
+          },
+        ],
+        totalBefore: 10000,
+        totalAfter: newGpu.priceRub,
+        compatibility: null,
+        reversalOf: null,
+        applyMode: 'review_replacements',
+      })),
+    )
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+    await sendMessage('Замени видеокарту')
+    await screen.findByText('Замена видеокарты')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Применить изменения' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Применить изменения' }))
+    expect(await screen.findByText(/Конфигурация применена в конструктор/)).toBeTruthy()
+    expect(useBuilderStore.getState().selections.gpu?.id).toBe(9002)
+    expect(latestAppliedSnapshot()?.slots.gpu).toBe(8001)
+
+    // The rollback proposal (computed from the real previous snapshot) restores 8001.
+    setAgentAdapter(
+      emitChangesetAdapter(() => ({
+        proposalId: 'rollback-1',
+        title: 'Возврат к предыдущей конфигурации',
+        reason: '',
+        baselineSignature: selectionSignature(useBuilderStore.getState().selections),
+        changes: [
+          {
+            slot: 'gpu',
+            operation: 'replace',
+            oldProductId: 9002,
+            newProductId: 8001,
+            oldProduct: newGpu,
+            newProduct: oldGpuCard,
+            reason: '',
+          },
+        ],
+        totalBefore: newGpu.priceRub,
+        totalAfter: 10000,
+        compatibility: null,
+        reversalOf: 'change-1',
+        applyMode: 'review_replacements',
+      })),
+    )
+    await sendMessage('верни всё как было')
+    await screen.findByText('Возврат к предыдущей конфигурации')
+    const changesetCards = screen.getAllByTestId('ai-build-changeset')
+    const rollbackCard = changesetCards[changesetCards.length - 1]
+    fireEvent.click(within(rollbackCard).getByRole('button', { name: 'Применить изменения' }))
+    const rollbackDialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(rollbackDialog).getByRole('button', { name: 'Применить изменения' }))
+    await waitFor(() => expect(useBuilderStore.getState().selections.gpu?.id).toBe(8001))
   })
 })
+
+const oldGpuCard = {
+  productId: 8001,
+  slug: 'old-gpu',
+  name: 'Old GPU 8001',
+  categorySlug: 'gpu',
+  categoryName: 'Видеокарты',
+  productTypeName: 'Видеокарта',
+  manufacturerName: 'OldBrand',
+  imageUrl: '/old.jpg',
+  priceRub: 10000,
+  shortSpecs: ['8 ГБ'],
+  isActive: true,
+  availability: 'in_stock' as const,
+  stockQuantity: 1,
+  productUrl: '/products/old-gpu',
+}
 
 describe('PC Builder AI host — launcher and focus behaviour', () => {
   it('shows only the robot icon, with an accessible name and tooltip', () => {
@@ -433,19 +739,14 @@ describe('PC Builder AI host — launcher and focus behaviour', () => {
     expect(button.querySelector('svg')).not.toBeNull()
   })
 
-  it('does not steal the keyboard while a response streams and the preview is open', async () => {
+  it('keeps the keyboard in the composer while a response streams', async () => {
+    setAgentAdapter(createMockAgentAdapter({ stageDelayMs: 30, chunkDelayMs: 5 }))
     renderHost()
     openChat()
     await waitFor(() => expect(panel()).not.toBeNull())
-    await sendMessage('Сборка')
-    await screen.findByText('Вариант сборки подготовлен')
+    await sendMessage('Подбери сборку')
+    await screen.findByText('Предложенная конфигурация', {}, { timeout: 4000 })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Посмотреть вариант' }))
-    await screen.findByText('Демонстрационный вариант сборки')
-    // The preview focuses itself once, when it appears.
-    expect(document.activeElement?.className).toContain('pc-ai-preview')
-
-    // Typing re-renders the panel: the keyboard must stay in the composer.
     input().focus()
     fireEvent.change(input(), { target: { value: 'печатаю' } })
     fireEvent.change(input(), { target: { value: 'печатаю дальше' } })
@@ -507,7 +808,7 @@ describe('PC Builder AI host — session isolation in the UI', () => {
     openChat()
     await waitFor(() => expect(panel()).not.toBeNull())
     await sendMessage('Сборка для Алисы')
-    await screen.findByText('Вариант сборки подготовлен')
+    await screen.findByText('Предложенная конфигурация')
     const stored = sessionStorage.getItem(AI_CHAT_STORAGE_KEY)
     expect(stored).toContain('alice')
 

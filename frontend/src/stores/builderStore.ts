@@ -83,6 +83,14 @@ interface BuilderState {
   claimDraft: (accountId: string | null) => void
   /** Restore a saved configuration; its verification always starts from idle. */
   openSavedBuild: (selections: BuilderSelections, buildId: number) => void
+  /**
+   * Atomic application of a server-validated AI proposal/change set.
+   *
+   * One `set` replaces all eight slots without touching `editingBuildId` or
+   * `draftOwnerAccountId`; the previous verification is reset because the
+   * configuration changed. Never saves to PostgreSQL.
+   */
+  applyConfiguration: (selections: BuilderSelections) => void
   /** Allocates the identity of a new attempt and marks it as the pending one. */
   startVerification: (signature: string) => number
   /** Applies a response only for the still pending attempt it belongs to. */
@@ -97,7 +105,7 @@ interface BuilderState {
 let lastVerificationRequestId = 0
 
 /** A product is only restored when it still has the shape the configurator reads. */
-function restoredProduct(value: unknown): Product | null {
+export function restoredProduct(value: unknown): Product | null {
   if (!value || typeof value !== 'object') return null
   const product = value as Record<string, unknown>
   if (typeof product.id !== 'number' || !Number.isFinite(product.id)) return null
@@ -156,6 +164,7 @@ export const useBuilderStore = create<BuilderState>()(persist((set, get) => ({
   startNewBuild: () => set({ selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null }),
   claimDraft: accountId => set(state => (state.draftOwnerAccountId === accountId ? state : { ...state, draftOwnerAccountId: accountId })),
   openSavedBuild: (selections, buildId) => set({ selections, editingBuildId: buildId, verification: null }),
+  applyConfiguration: selections => set({ selections, verification: null }),
   startVerification: signature => {
     lastVerificationRequestId += 1
     const requestId = lastVerificationRequestId

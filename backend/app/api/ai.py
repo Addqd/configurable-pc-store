@@ -1,0 +1,259 @@
+"""UXO AI HTTP endpoints: AG-UI streaming chat and deterministic proposal validation."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import time
+from typing import Annotated, Any
+
+from ag_ui.core import AssistantMessage, RunAgentInput, UserMessage
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import ValidationError
+from pydantic_ai import UsageLimits
+from pydantic_ai.ui.ag_ui import AGUIAdapter
+from sqlalchemy.orm import Session
+from starlette.requests import Request as StarletteRequest
+from starlette.responses import Response
+
+from app.ai.dependencies import UXODeps
+from app.ai.guards import RunBudget, chat_rate_limiter, clean_text
+from app.ai.orchestrator import get_agent_suite
+from app.ai.proposal_validation import build_draft_snapshot, validate_proposal
+from app.ai.schemas import (
+    ChatRequestContext,
+    ForwardedProps,
+    ProposalValidationRequest,
+    ProposalValidationResponse,
+)
+from app.ai.skills.orchestrator.conversation_management.handler import prepare_context
+from app.api.deps import OptionalUserDep
+from app.core.security import get_settings
+from app.db.session import get_db_session
+from app.services.errors import (
+    InvalidInputError,
+    PayloadTooLargeError,
+    ServiceUnavailableError,
+)
+
+logger = logging.getLogger("app.ai")
+
+router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
+
+MAX_BODY_BYTES = 200_000
+
+
+def _receive(body: bytes):
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return receive
+
+
+def _rate_limit_key(request: Request, user: Any | None) -> tuple[str, int]:
+    settings = get_settings()
+    if user is not None:
+        return f"user:{user.id}", settings.ai_user_requests_per_minute
+    fingerprint = request.headers.get("user-agent", "")[:200]
+    host = request.client.host if request.client else "unknown"
+    digest = hashlib.sha256(f"{host}|{fingerprint}".encode()).hexdigest()[:24]
+    return f"guest:{digest}", settings.ai_guest_requests_per_minute
+
+
+def _extract_text_and_images(message: Any) -> tuple[str, bool]:
+    content = getattr(message, "content", None)
+    if isinstance(content, str):
+        return content, False
+    if not isinstance(content, list):
+        return "", False
+    texts: list[str] = []
+    has_image = False
+    for part in content:
+        part_type = getattr(part, "type", None)
+        if isinstance(part, dict):
+            part_type = part.get("type")
+        if part_type == "text":
+            value = (
+                part.get("text")
+                if isinstance(part, dict)
+                else getattr(part, "text", "")
+            )
+            if isinstance(value, str):
+                texts.append(value)
+        elif part_type in ("image", "binary"):
+            has_image = True
+    return "\n".join(texts), has_image
+
+
+@router.post("/chat")
+async def chat(
+    request: Request,
+    user: OptionalUserDep,
+    db: Annotated[Session, Depends(get_db_session, scope="function")],
+) -> Response:
+    """Stream the real PydanticAI UXO orchestrator over the AG-UI protocol."""
+    settings = get_settings()
+    key, limit = _rate_limit_key(request, user)
+    chat_rate_limiter.check(key, limit)
+
+    body = await request.body()
+    if len(body) > MAX_BODY_BYTES:
+        raise PayloadTooLargeError("AI request body is too large")
+    try:
+        run_input: RunAgentInput = AGUIAdapter.build_run_input(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid AG-UI run input",
+        ) from exc
+
+    raw_forwarded = run_input.forwarded_props or {}
+    try:
+        forwarded = ForwardedProps.model_validate(raw_forwarded)
+    except ValidationError as exc:
+        raise InvalidInputError("Invalid request context") from exc
+
+    thread_id = clean_text(run_input.thread_id, 128) or "thread"
+    run_id = clean_text(run_input.run_id, 128) or "run"
+
+    # Extract plain text only; binary/attachment content is never forwarded.
+    text_messages: list[tuple[str, str]] = []
+    has_image = False
+    for message in run_input.messages:
+        role = getattr(message, "role", None)
+        if role not in ("user", "assistant"):
+            continue
+        text, images = _extract_text_and_images(message)
+        has_image = has_image or images
+        cleaned = clean_text(text, 8000)
+        if cleaned:
+            text_messages.append((str(role), cleaned))
+
+    if not text_messages or text_messages[-1][0] != "user":
+        raise InvalidInputError("A user message is required")
+    has_image = has_image or forwarded.has_image_attachment
+
+    current_text = text_messages[-1][1]
+    history = [
+        {"role": role, "content": content} for role, content in text_messages[:-1]
+    ]
+
+    owner_scope = f"user:{user.id}" if user is not None else "guest"
+    context = ChatRequestContext(
+        locale=forwarded.locale,
+        thread_id=thread_id,
+        run_id=run_id,
+        user_id=user.id if user is not None else None,
+        owner_scope=owner_scope,
+        draft=forwarded.draft,
+        message=current_text[:4000],
+        has_image_attachment=has_image,
+    )
+    bounded = prepare_context(
+        history,
+        context,
+        max_messages=settings.ai_max_history_messages,
+        max_chars=max(4000, settings.ai_max_history_messages * 2000),
+    )
+
+    draft_snapshot = build_draft_snapshot(
+        db, forwarded.draft, owner_scope=owner_scope, source="current_draft"
+    )
+    previous_snapshot = build_draft_snapshot(
+        db, forwarded.previous_snapshot, owner_scope=owner_scope, source="proposed"
+    )
+    deps = UXODeps(
+        db=db,
+        user=user,
+        locale=bounded.locale,
+        thread_id=thread_id,
+        run_id=run_id,
+        request_context=context,
+        draft_input=forwarded.draft,
+        draft_snapshot=draft_snapshot,
+        previous_snapshot=previous_snapshot,
+        budget=RunBudget(
+            max_delegations=settings.ai_max_delegations_per_run,
+            timeout_seconds=settings.ai_run_timeout_seconds,
+        ),
+    )
+
+    # Rebuild a bounded, tool-free AG-UI input for the adapter.
+    sanitized_messages: list[Any] = []
+    for index, turn in enumerate(bounded.history):
+        model = UserMessage if turn.role == "user" else AssistantMessage
+        sanitized_messages.append(model(id=f"history-{index}", content=turn.content))
+    sanitized_messages.append(
+        UserMessage(id="current-user-message", content=bounded.message)
+    )
+    sanitized_input = run_input.model_copy(
+        update={
+            "thread_id": thread_id,
+            "run_id": run_id,
+            "messages": sanitized_messages,
+            "tools": [],
+            "context": [],
+            "state": {},
+            "forwarded_props": {},
+        }
+    )
+    sanitized_body = sanitized_input.model_dump_json(by_alias=True).encode("utf-8")
+    inner_request = StarletteRequest(
+        scope=request.scope, receive=_receive(sanitized_body)
+    )
+
+    try:
+        suite = get_agent_suite()
+    except ServiceUnavailableError as exc:
+        raise ServiceUnavailableError("AI service is not configured") from exc
+
+    started = time.monotonic()
+    logger.info(
+        "uxo_chat_start run_id=%s scope=%s locale=%s history=%d",
+        run_id,
+        owner_scope,
+        bounded.locale,
+        len(bounded.history),
+    )
+    try:
+        response = await AGUIAdapter.dispatch_request(
+            inner_request,
+            agent=suite.orchestrator,
+            deps=deps,
+            usage_limits=UsageLimits(
+                request_limit=settings.ai_run_request_limit,
+                tool_calls_limit=settings.ai_run_tool_call_limit,
+            ),
+            timeout=settings.ai_run_timeout_seconds,
+            manage_message_history="client",
+        )
+    except ServiceUnavailableError:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "uxo_chat_failed run_id=%s error_class=%s elapsed=%.2f",
+            run_id,
+            type(exc).__name__,
+            time.monotonic() - started,
+        )
+        raise ServiceUnavailableError("AI service is temporarily unavailable") from exc
+    logger.info(
+        "uxo_chat_dispatched run_id=%s elapsed=%.2f", run_id, time.monotonic() - started
+    )
+    return response
+
+
+@router.post("/proposals/validate", response_model=ProposalValidationResponse)
+def validate_proposal_endpoint(
+    body: ProposalValidationRequest,
+    request: Request,
+    user: OptionalUserDep,
+    db: Annotated[Session, Depends(get_db_session, scope="function")],
+) -> ProposalValidationResponse:
+    """Read-only deterministic validation of a proposed configuration."""
+    key, limit = _rate_limit_key(request, user)
+    chat_rate_limiter.check(key, limit)
+    return validate_proposal(db, body)
+
+
+__all__ = ["router"]

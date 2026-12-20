@@ -51,12 +51,14 @@ describe('mock agent adapter — demonstration scenarios', () => {
 
     expect(events[0]).toEqual({ type: 'run_started', runId: 'run-1', agents: ['catalog', 'value'] })
     const results = events.filter((event) => event.type === 'result')
-    expect(results.some((event) => event.type === 'result' && event.result.kind === 'build')).toBe(false)
+    expect(
+      results.some((event) => event.type === 'result' && event.result.kind === 'build_proposal'),
+    ).toBe(false)
     const text = events
       .filter((event) => event.type === 'text_delta')
       .map((event) => (event.type === 'text_delta' ? event.delta : ''))
       .join('')
-    expect(text).toContain('демонстрационное сравнение')
+    expect(text).toContain('видеокарта обычно сильнее влияет')
   })
 
   it('answers the quiet workstation prompt with its own build', async () => {
@@ -69,17 +71,20 @@ describe('mock agent adapter — demonstration scenarios', () => {
 
     expect(events[0]).toEqual({ type: 'run_started', runId: 'run-1', agents: [...DEMO_STAGES] })
     const build = events.find(
-      (event) => event.type === 'result' && event.result.kind === 'build',
+      (event) => event.type === 'result' && event.result.kind === 'build_proposal',
     )
-    expect(build && build.type === 'result' && build.result.kind === 'build' && build.result.build).toEqual(
-      DEMO_WORKSTATION_BUILD,
-    )
-    expect(DEMO_WORKSTATION_BUILD.id).not.toBe(DEMO_BUILD.id)
+    expect(
+      build &&
+        build.type === 'result' &&
+        build.result.kind === 'build_proposal' &&
+        build.result.proposal,
+    ).toEqual(DEMO_WORKSTATION_BUILD)
+    expect(DEMO_WORKSTATION_BUILD.proposalId).not.toBe(DEMO_BUILD.proposalId)
     const text = events
       .filter((event) => event.type === 'text_delta')
       .map((event) => (event.type === 'text_delta' ? event.delta : ''))
       .join('')
-    expect(text).toContain('тихой рабочей сборки')
+    expect(text).toContain('Тихая рабочая сборка')
   })
 
   it('still returns the gaming build for the gaming prompt', async () => {
@@ -90,11 +95,14 @@ describe('mock agent adapter — demonstration scenarios', () => {
       { signal: new AbortController().signal, emit: (event) => events.push(event) },
     )
     const build = events.find(
-      (event) => event.type === 'result' && event.result.kind === 'build',
+      (event) => event.type === 'result' && event.result.kind === 'build_proposal',
     )
-    expect(build && build.type === 'result' && build.result.kind === 'build' && build.result.build).toEqual(
-      DEMO_BUILD,
-    )
+    expect(
+      build &&
+        build.type === 'result' &&
+        build.result.kind === 'build_proposal' &&
+        build.result.proposal,
+    ).toEqual(DEMO_BUILD)
   })
 })
 

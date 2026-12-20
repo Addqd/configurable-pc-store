@@ -80,7 +80,7 @@ function planFor(scenario: DemoScenario, runId: string): ScenarioPlan {
   const products = scenario === 'quiet-workstation' ? DEMO_WORKSTATION_PRODUCTS : DEMO_PRODUCTS
   return {
     stages,
-    resultsBeforeText: [{ kind: 'build', id: `${runId}-build`, build }],
+    resultsBeforeText: [{ kind: 'build_proposal', id: `${runId}-build`, proposal: build }],
     resultsAfterText: [{ kind: 'products', id: `${runId}-products`, products: [...products] }],
     text,
   }

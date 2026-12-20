@@ -43,6 +43,22 @@ class AppSettings(BaseSettings):
     # request path against this root and rejects anything that escapes it.
     media_root: Path = _ROOT_DIR / "backend" / "media"
 
+    # UXO (PC Builder AI) model configuration. The API key is a secret and is
+    # never logged, serialized into prompts or sent to the browser. The model
+    # name defaults to the approved `deepseek-flash`.
+    deepseek_api_key: SecretStr | None = None
+    deepseek_model: str = "deepseek-flash"
+    # Bounded agent budgets: history, model requests per run, specialist
+    # delegations, tool calls, timeouts and process-wide rate limits.
+    ai_max_history_messages: int = Field(default=12, ge=2, le=40)
+    ai_run_request_limit: int = Field(default=6, ge=1, le=20)
+    ai_run_tool_call_limit: int = Field(default=12, ge=1, le=40)
+    ai_run_timeout_seconds: float = Field(default=60.0, ge=5.0, le=180.0)
+    ai_max_delegations_per_run: int = Field(default=4, ge=1, le=6)
+    ai_model_request_cap: int = Field(default=100, ge=1, le=10000)
+    ai_guest_requests_per_minute: int = Field(default=6, ge=1, le=120)
+    ai_user_requests_per_minute: int = Field(default=20, ge=1, le=240)
+
     @model_validator(mode="after")
     def validate_cookie_security(self) -> AppSettings:
         if self.cookie_samesite == "none" and not self.cookie_secure:

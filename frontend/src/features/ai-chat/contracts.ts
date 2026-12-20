@@ -1,0 +1,488 @@
+import { z } from 'zod'
+import {
+  BUILDER_SLOTS,
+  type ApplyMode,
+  type Availability,
+  type BuildChangeModel,
+  type BuildChangeSetModel,
+  type BuildProposalModel,
+  type ChatResult,
+  type CompatibilityDetail,
+  type CompatibilityItem,
+  type CompatibilityOverall,
+  type CompatibilityReportModel,
+  type ProductCardModel,
+  type ProposedSlotModel,
+  type RunDraftSnapshot,
+  type Slot,
+} from './types'
+
+/**
+ * Zod contracts for untrusted AG-UI tool payloads and the AI REST endpoints.
+ * Every value rendered by the chat comes through these schemas; a malformed
+ * payload is dropped instead of being shown as invented data.
+ */
+
+const slotSchema = z.enum(BUILDER_SLOTS)
+
+const moneySchema = z
+  .union([z.string(), z.number()])
+  .transform((value) => (typeof value === 'number' ? value : Number(value)))
+  .refine((value) => Number.isFinite(value) && value >= 0)
+
+const availabilitySchema = z.enum(['in_stock', 'out_of_stock', 'unknown'])
+const compatibilityOverallSchema = z.enum(['compatible', 'incompatible', 'unknown'])
+const applyModeSchema = z.enum(['fill_empty', 'review_replacements', 'replace_all_with_confirmation'])
+const operationSchema = z.enum(['add', 'replace', 'remove'])
+
+const rawProductSchema = z.object({
+  product_id: z.number().int().positive(),
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  category_slug: z.string().min(1),
+  category_name: z.string().nullish(),
+  product_type_name: z.string().nullish(),
+  manufacturer_name: z.string().nullish(),
+  image_url: z.string(),
+  price_rub: moneySchema,
+  short_specs: z.array(z.string()).nullish(),
+  is_active: z.boolean(),
+  availability: availabilitySchema.catch('unknown'),
+  stock_quantity: z.number().int().nullish(),
+  product_url: z.string(),
+})
+
+function toProduct(raw: z.infer<typeof rawProductSchema>): ProductCardModel {
+  return {
+    productId: raw.product_id,
+    slug: raw.slug,
+    name: raw.name,
+    categorySlug: raw.category_slug,
+    categoryName: raw.category_name ?? null,
+    productTypeName: raw.product_type_name ?? null,
+    manufacturerName: raw.manufacturer_name ?? null,
+    imageUrl: raw.image_url,
+    priceRub: raw.price_rub,
+    shortSpecs: (raw.short_specs ?? []).filter((item) => typeof item === 'string' && item.trim()),
+    isActive: raw.is_active,
+    availability: raw.availability as Availability,
+    stockQuantity: raw.stock_quantity ?? null,
+    productUrl: raw.product_url,
+  }
+}
+
+const rawCompatDetailSchema = z.object({
+  slot: z.string().nullish(),
+  product_id: z.union([z.string(), z.number()]).nullish(),
+  product_name: z.string().nullish(),
+  code: z.string().nullish(),
+  name: z.string().nullish(),
+  unit: z.string().nullish(),
+  display_value: z.string().nullish(),
+})
+
+const rawCompatItemSchema = z.object({
+  check: z.string(),
+  slot: z.string().nullish(),
+  product_id: z.number().int().nullish(),
+  product_name: z.string().nullish(),
+  status: compatibilityOverallSchema,
+  message: z.string().nullish(),
+  details: z.array(rawCompatDetailSchema).nullish(),
+})
+
+const rawCompatSchema = z.object({
+  overall_status: compatibilityOverallSchema,
+  items: z.array(rawCompatItemSchema).nullish(),
+  checked_product_ids: z.array(z.number().int()).nullish(),
+  source: z.literal('backend').catch('backend'),
+})
+
+export function parseCompatibility(raw: unknown): CompatibilityReportModel | null {
+  const parsed = rawCompatSchema.safeParse(raw)
+  if (!parsed.success) return null
+  const value = parsed.data
+  const details = (entry: z.infer<typeof rawCompatDetailSchema>): CompatibilityDetail => ({
+    slot: entry.slot ?? null,
+    productId:
+      entry.product_id === null || entry.product_id === undefined
+        ? null
+        : Number(entry.product_id),
+    productName: entry.product_name ?? null,
+    code: entry.code ?? null,
+    name: entry.name ?? null,
+    unit: entry.unit ?? null,
+    displayValue: entry.display_value ?? null,
+  })
+  const items: CompatibilityItem[] = (value.items ?? []).map((item) => ({
+    check: item.check,
+    slot: item.slot ?? null,
+    productId: item.product_id ?? null,
+    productName: item.product_name ?? null,
+    status: item.status as CompatibilityOverall,
+    message: item.message ?? null,
+    details: (item.details ?? []).map(details),
+  }))
+  return {
+    overallStatus: value.overall_status as CompatibilityOverall,
+    items,
+    checkedProductIds: value.checked_product_ids ?? [],
+    source: 'backend',
+  }
+}
+
+const rawProposedSlotSchema = z.object({
+  slot: slotSchema,
+  product: rawProductSchema.nullish(),
+})
+
+const rawProposalSchema = z.object({
+  proposal_id: z.string().min(1),
+  title: z.string(),
+  reason: z.string().default(''),
+  items: z.array(rawProposedSlotSchema),
+  missing_slots: z.array(slotSchema).nullish(),
+  total_price_rub: moneySchema,
+  compatibility: rawCompatSchema.nullish(),
+  baseline_signature: z.string(),
+  apply_mode: applyModeSchema,
+  editing_build_id: z.number().int().nullish(),
+})
+
+const rawChangeSchema = z.object({
+  slot: slotSchema,
+  operation: operationSchema,
+  old_product_id: z.number().int().nullish(),
+  new_product_id: z.number().int().nullish(),
+  old_product: rawProductSchema.nullish(),
+  new_product: rawProductSchema.nullish(),
+  reason: z.string().default(''),
+})
+
+const rawChangeSetSchema = z.object({
+  proposal_id: z.string().min(1),
+  title: z.string(),
+  reason: z.string().default(''),
+  baseline_signature: z.string(),
+  changes: z.array(rawChangeSchema),
+  total_before: moneySchema.nullish(),
+  total_after: moneySchema.nullish(),
+  compatibility: rawCompatSchema.nullish(),
+  reversal_of: z.string().nullish(),
+  apply_mode: applyModeSchema.default('review_replacements'),
+})
+
+const toolErrorSchema = z
+  .object({ kind: z.string(), message: z.string() })
+  .nullish()
+
+export function parseBuildProposal(raw: unknown): BuildProposalModel | null {
+  const parsed = rawProposalSchema.safeParse(raw)
+  if (!parsed.success) return null
+  const value = parsed.data
+  const items: ProposedSlotModel[] = value.items.map((item) => ({
+    slot: item.slot as Slot,
+    product: item.product ? toProduct(item.product) : null,
+  }))
+  return {
+    proposalId: value.proposal_id,
+    title: value.title,
+    reason: value.reason,
+    items,
+    missingSlots: (value.missing_slots ?? []) as Slot[],
+    totalPriceRub: value.total_price_rub,
+    compatibility: parseCompatibility(value.compatibility),
+    baselineSignature: value.baseline_signature,
+    applyMode: value.apply_mode as ApplyMode,
+    editingBuildId: value.editing_build_id ?? null,
+  }
+}
+
+export function parseChangeSet(raw: unknown): BuildChangeSetModel | null {
+  const parsed = rawChangeSetSchema.safeParse(raw)
+  if (!parsed.success) return null
+  const value = parsed.data
+  const changes: BuildChangeModel[] = value.changes.map((change) => ({
+    slot: change.slot as Slot,
+    operation: change.operation,
+    oldProductId: change.old_product_id ?? null,
+    newProductId: change.new_product_id ?? null,
+    oldProduct: change.old_product ? toProduct(change.old_product) : null,
+    newProduct: change.new_product ? toProduct(change.new_product) : null,
+    reason: change.reason,
+  }))
+  return {
+    proposalId: value.proposal_id,
+    title: value.title,
+    reason: value.reason,
+    baselineSignature: value.baseline_signature,
+    changes,
+    totalBefore: value.total_before ?? null,
+    totalAfter: value.total_after ?? null,
+    compatibility: parseCompatibility(value.compatibility),
+    reversalOf: value.reversal_of ?? null,
+    applyMode: value.apply_mode as ApplyMode,
+  }
+}
+
+const rawCatalogResultSchema = z.object({
+  agent: z.literal('catalog').optional(),
+  products: z.array(rawProductSchema).default([]),
+  notes: z.array(z.string()).default([]),
+  error: toolErrorSchema,
+})
+
+const rawBuilderResultSchema = z.object({
+  agent: z.literal('builder').optional(),
+  build_proposal: rawProposalSchema.nullish(),
+  build_changeset: rawChangeSetSchema.nullish(),
+  build_review: z.object({ compatibility: rawCompatSchema.nullish() }).nullish(),
+  compatibility: rawCompatSchema.nullish(),
+  notes: z.array(z.string()).default([]),
+  error: toolErrorSchema,
+})
+
+const rawValueResultSchema = z.object({
+  agent: z.literal('value').optional(),
+  product_comparison: z
+    .object({ items: z.array(rawProductSchema).default([]) })
+    .nullish(),
+  notes: z.array(z.string()).default([]),
+  error: toolErrorSchema,
+})
+
+export interface ParsedToolResult {
+  failed: boolean
+  results: ChatResult[]
+}
+
+/**
+ * Maps a validated `TOOL_CALL_RESULT` payload of a delegation tool into typed
+ * UI results. Only specialists actually invoked produce a result block.
+ */
+export function parseToolResult(toolName: string, content: string, baseId: string): ParsedToolResult {
+  let raw: unknown
+  try {
+    raw = JSON.parse(content)
+  } catch {
+    return { failed: true, results: [] }
+  }
+  if (toolName === 'delegate_to_catalog') {
+    const parsed = rawCatalogResultSchema.safeParse(raw)
+    if (!parsed.success) return { failed: true, results: [] }
+    const failed = Boolean(parsed.data.error)
+    const products = parsed.data.products.map(toProduct)
+    return {
+      failed,
+      results: products.length ? [{ kind: 'products', id: baseId, products }] : [],
+    }
+  }
+  if (toolName === 'delegate_to_builder') {
+    const parsed = rawBuilderResultSchema.safeParse(raw)
+    if (!parsed.success) return { failed: true, results: [] }
+    const value = parsed.data
+    const failed = Boolean(value.error)
+    const results: ChatResult[] = []
+    const proposal = value.build_proposal ? parseBuildProposal(value.build_proposal) : null
+    const changeset = value.build_changeset ? parseChangeSet(value.build_changeset) : null
+    const reviewReport = value.build_review?.compatibility
+      ? parseCompatibility(value.build_review.compatibility)
+      : null
+    const directReport = value.compatibility ? parseCompatibility(value.compatibility) : null
+    if (proposal) results.push({ kind: 'build_proposal', id: baseId, proposal })
+    else if (changeset) results.push({ kind: 'build_changeset', id: baseId, changeset })
+    else if (reviewReport ?? directReport) {
+      results.push({
+        kind: 'compatibility_report',
+        id: baseId,
+        report: (reviewReport ?? directReport) as CompatibilityReportModel,
+      })
+    }
+    return { failed, results }
+  }
+  if (toolName === 'delegate_to_value') {
+    const parsed = rawValueResultSchema.safeParse(raw)
+    if (!parsed.success) return { failed: true, results: [] }
+    const failed = Boolean(parsed.data.error)
+    const products = (parsed.data.product_comparison?.items ?? []).map(toProduct)
+    return {
+      failed,
+      results: products.length ? [{ kind: 'products', id: baseId, products }] : [],
+    }
+  }
+  return { failed: false, results: [] }
+}
+
+/* ── Proposal validation REST contract ───────────────────────────────────── */
+
+export interface ProposalValidationRequestModel {
+  items: Array<{ slot: Slot; product_id: number }>
+  baseline_signature?: string
+  current_signature?: string
+  proposal_id?: string
+  expected_total_rub?: number
+}
+
+const rawSlotsSchema = z.object({
+  cpu: z.number().int().nullish(),
+  mobo: z.number().int().nullish(),
+  gpu: z.number().int().nullish(),
+  ram: z.number().int().nullish(),
+  storage: z.number().int().nullish(),
+  psu: z.number().int().nullish(),
+  case: z.number().int().nullish(),
+  cooling: z.number().int().nullish(),
+})
+
+const rawValidationResponseSchema = z.object({
+  valid: z.boolean(),
+  reasons: z.array(z.string()).default([]),
+  slots: rawSlotsSchema,
+  signature: z.string(),
+  total_price_rub: moneySchema,
+  compatibility: rawCompatSchema,
+  products: z.array(rawProductSchema).default([]),
+  stale: z.boolean().default(false),
+  price_changed: z.boolean().default(false),
+})
+
+export interface ProposalValidationResponseModel {
+  valid: boolean
+  reasons: string[]
+  slots: BuildValidationSlots
+  signature: string
+  totalPriceRub: number
+  compatibility: CompatibilityReportModel
+  products: ProductCardModel[]
+  stale: boolean
+  priceChanged: boolean
+}
+
+export type BuildValidationSlots = Record<Slot, number | null>
+
+export const proposalValidationResponseSchema = rawValidationResponseSchema.transform(
+  (value): ProposalValidationResponseModel => {
+    const slots = {} as BuildValidationSlots
+    for (const slot of BUILDER_SLOTS) {
+      slots[slot] = value.slots[slot] ?? null
+    }
+    return {
+      valid: value.valid,
+      reasons: value.reasons,
+      slots,
+      signature: value.signature,
+      totalPriceRub: value.total_price_rub,
+      compatibility:
+        parseCompatibility(value.compatibility) ?? {
+          overallStatus: 'unknown',
+          items: [],
+          checkedProductIds: [],
+          source: 'backend',
+        },
+      products: value.products.map(toProduct),
+      stale: value.stale,
+      priceChanged: value.price_changed,
+    }
+  },
+)
+
+/** Raw draft snapshot from validated builder selections (ids only). */
+export function emptyDraftSnapshot(): RunDraftSnapshot {
+  const slots = {} as Record<Slot, number | null>
+  for (const slot of BUILDER_SLOTS) slots[slot] = null
+  return { slots, editing_build_id: null }
+}
+
+/* ── UI model snapshot schema (sessionStorage is untrusted input) ─────────── */
+
+const productCardModelSchema = z.object({
+  productId: z.number().int().positive(),
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  categorySlug: z.string(),
+  categoryName: z.string().nullable(),
+  productTypeName: z.string().nullable(),
+  manufacturerName: z.string().nullable(),
+  imageUrl: z.string(),
+  priceRub: z.number(),
+  shortSpecs: z.array(z.string()),
+  isActive: z.boolean(),
+  availability: availabilitySchema,
+  stockQuantity: z.number().int().nullable(),
+  productUrl: z.string(),
+})
+
+const compatibilityDetailModelSchema = z.object({
+  slot: z.string().nullable(),
+  productId: z.number().nullable(),
+  productName: z.string().nullable(),
+  code: z.string().nullable(),
+  name: z.string().nullable(),
+  unit: z.string().nullable(),
+  displayValue: z.string().nullable(),
+})
+
+const compatibilityItemModelSchema = z.object({
+  check: z.string(),
+  slot: z.string().nullable(),
+  productId: z.number().nullable(),
+  productName: z.string().nullable(),
+  status: compatibilityOverallSchema,
+  message: z.string().nullable(),
+  details: z.array(compatibilityDetailModelSchema),
+})
+
+const compatibilityReportModelSchema = z.object({
+  overallStatus: compatibilityOverallSchema,
+  items: z.array(compatibilityItemModelSchema),
+  checkedProductIds: z.array(z.number().int()),
+  source: z.literal('backend'),
+})
+
+const proposedSlotModelSchema = z.object({
+  slot: slotSchema,
+  product: productCardModelSchema.nullable(),
+})
+
+const buildProposalModelSchema = z.object({
+  proposalId: z.string(),
+  title: z.string(),
+  reason: z.string(),
+  items: z.array(proposedSlotModelSchema),
+  missingSlots: z.array(slotSchema),
+  totalPriceRub: z.number(),
+  compatibility: compatibilityReportModelSchema.nullable(),
+  baselineSignature: z.string(),
+  applyMode: applyModeSchema,
+  editingBuildId: z.number().int().nullable(),
+})
+
+const buildChangeModelSchema = z.object({
+  slot: slotSchema,
+  operation: operationSchema,
+  oldProductId: z.number().int().nullable(),
+  newProductId: z.number().int().nullable(),
+  oldProduct: productCardModelSchema.nullable(),
+  newProduct: productCardModelSchema.nullable(),
+  reason: z.string(),
+})
+
+const buildChangeSetModelSchema = z.object({
+  proposalId: z.string(),
+  title: z.string(),
+  reason: z.string(),
+  baselineSignature: z.string(),
+  changes: z.array(buildChangeModelSchema),
+  totalBefore: z.number().nullable(),
+  totalAfter: z.number().nullable(),
+  compatibility: compatibilityReportModelSchema.nullable(),
+  reversalOf: z.string().nullable(),
+  applyMode: applyModeSchema,
+})
+
+export const chatResultSnapshotSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('products'), id: z.string(), products: z.array(productCardModelSchema) }),
+  z.object({ kind: z.literal('build_proposal'), id: z.string(), proposal: buildProposalModelSchema }),
+  z.object({ kind: z.literal('build_changeset'), id: z.string(), changeset: buildChangeSetModelSchema }),
+  z.object({ kind: z.literal('compatibility_report'), id: z.string(), report: compatibilityReportModelSchema }),
+])

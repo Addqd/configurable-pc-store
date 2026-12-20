@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LuSparkles } from 'react-icons/lu'
 import { AIBuildCard } from './AIBuildCard'
-import { AIBuildPreview } from './AIBuildPreview'
+import { AIChangeCard } from './AIChangeCard'
 import { AIProductCard } from './AIProductCard'
 import { AgentActivity } from './AgentActivity'
+import { CompatibilitySummary } from './CompatibilitySummary'
 import { getAttachmentPreviewUrl } from './attachments'
-import type { ChatMessage, ChatMode, DemoBuild } from './types'
+import type { ChatMessage, ChatMode, ProductCardModel } from './types'
 
 interface AIChatMessagesProps {
   messages: readonly ChatMessage[]
@@ -45,25 +46,17 @@ export function AIChatMessages({
 
   /**
    * Follows the bottom at most once per frame and only while the view is pinned.
-   * Coalescing matters while an answer streams: a burst of text deltas then costs a
-   * single scroll per painted frame instead of one forced layout per token.
    */
   const followBottom = useCallback(() => {
     if (frameRef.current !== null) return
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = null
       const element = scrollerRef.current
-      // The visitor may have scrolled away between the schedule and this frame.
       if (!element || !pinnedRef.current) return
       element.scrollTop = element.scrollHeight
     })
   }, [])
 
-  // A message the visitor just sent always brings the view back to the bottom;
-  // everything else only follows while the visitor is already at the bottom, so
-  // reading an earlier part of the conversation is never interrupted. A send adds
-  // the user message and its pending answer together, so the user message is the
-  // second-to-last entry of the new tail.
   useEffect(() => {
     const grew = messages.length > lastCountRef.current
     const previous = messages[messages.length - 2]
@@ -72,8 +65,6 @@ export function AIChatMessages({
     if (pinnedRef.current) followBottom()
   }, [messages, followBottom])
 
-  // A geometry change (compact ↔ expanded) keeps a pinned view at the bottom instead
-  // of leaving it in the middle of the conversation.
   useEffect(() => {
     if (pinnedRef.current) followBottom()
   }, [mode, followBottom])
@@ -176,6 +167,22 @@ function UserMessage({ message }: { message: ChatMessage }) {
   )
 }
 
+function dedupeProducts(messages: readonly ChatMessage[]): ProductCardModel[] {
+  const seen = new Set<number>()
+  const products: ProductCardModel[] = []
+  for (const message of messages) {
+    for (const result of message.results) {
+      if (result.kind !== 'products') continue
+      for (const product of result.products) {
+        if (seen.has(product.productId)) continue
+        seen.add(product.productId)
+        products.push(product)
+      }
+    }
+  }
+  return products
+}
+
 function AssistantMessage({
   message,
   onToggleActivities,
@@ -184,14 +191,13 @@ function AssistantMessage({
   onToggleActivities: (messageId: string) => void
 }) {
   const { t } = useTranslation()
-  const [previewOpen, setPreviewOpen] = useState(false)
   const running = message.status === 'pending'
-
-  const build = message.results.find((result) => result.kind === 'build')?.build as DemoBuild | undefined
-  const productResult = message.results.find((result) => result.kind === 'products')
-  const products = productResult?.kind === 'products' ? productResult.products : []
+  const proposal = message.results.find((result) => result.kind === 'build_proposal')
+  const changeset = message.results.find((result) => result.kind === 'build_changeset')
+  const reports = message.results.filter((result) => result.kind === 'compatibility_report')
+  const products = dedupeProducts([message])
   const hasActivity = message.activities.length > 0
-  const standaloneActivity = hasActivity && !build
+  const hasStructured = Boolean(proposal || changeset)
 
   const activity = hasActivity ? (
     <AgentActivity
@@ -202,46 +208,39 @@ function AssistantMessage({
     />
   ) : null
 
+  const text = message.text.trim()
+
   return (
     <div className="pc-ai-message pc-ai-message--assistant">
       <p className="pc-ai-message__label">
         <LuSparkles className="pc-ai-message__spark" aria-hidden="true" />
-        <span>{t(running ? 'ai_chat.status.picking' : 'ai_chat.name')}</span>
+        <span>{t(running ? 'ai_chat.status.working' : 'ai_chat.name')}</span>
       </p>
 
-      {standaloneActivity && activity}
+      {activity && !hasStructured && activity}
 
-      {!build && message.text.trim().length > 0 && (
-        <>
-          <p className="pc-ai-message__text">{message.text}</p>
-          {!running && <p className="pc-ai-demo-note">{t('ai_chat.demo.note')}</p>}
-        </>
-      )}
+      {!hasStructured && text.length > 0 && <p className="pc-ai-message__text">{message.text}</p>}
 
-      {build && (
-        <AIBuildCard build={build} text={message.text}>
+      {proposal && proposal.kind === 'build_proposal' && (
+        <AIBuildCard proposal={proposal.proposal} text={message.text}>
           {activity}
         </AIBuildCard>
       )}
 
-      {build && (
-        <div className="pc-ai-result-actions">
-          <p className="pc-ai-demo-note">{t('ai_chat.demo.note')}</p>
-          <button
-            type="button"
-            className="pc-ai-button pc-ai-button--ghost"
-            onClick={() => setPreviewOpen((open) => !open)}
-            aria-expanded={previewOpen}
-          >
-            {t('ai_chat.build.preview')}
-          </button>
-        </div>
-      )}
-      {build && previewOpen && (
-        <AIBuildPreview build={build} onClose={() => setPreviewOpen(false)} />
+      {changeset && changeset.kind === 'build_changeset' && (
+        <AIChangeCard changeset={changeset.changeset} text={message.text}>
+          {!proposal ? activity : null}
+        </AIChangeCard>
       )}
 
-      {running && !build && (
+      {!hasStructured &&
+        reports.map((report) =>
+          report.kind === 'compatibility_report' ? (
+            <CompatibilitySummary key={report.id} report={report.report} />
+          ) : null,
+        )}
+
+      {running && !hasStructured && text.length === 0 && (
         <p className="pc-ai-message__hint">{t('ai_chat.status.pendingHint')}</p>
       )}
 
@@ -250,7 +249,7 @@ function AssistantMessage({
           <h4 className="pc-ai-products__title">{t('ai_chat.products.title')}</h4>
           <div className="pc-ai-products__grid">
             {products.map((product) => (
-              <AIProductCard key={product.id} product={product} />
+              <AIProductCard key={product.productId} product={product} />
             ))}
           </div>
         </section>

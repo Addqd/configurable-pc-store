@@ -3,7 +3,11 @@ import { z } from 'zod'
 import type { SessionPhase } from '../../stores/accountStore'
 import { getLanguage } from '../../i18n'
 import { releaseAllAttachmentPreviews, releaseAttachmentPreviews } from './attachments'
-import { AgentRunAbortedError, mockAgentAdapter } from './mockAdapter'
+import { aguiAdapter, isAbortError } from './aguiAdapter'
+import { chatResultSnapshotSchema, emptyDraftSnapshot } from './contracts'
+import { latestAppliedSnapshot } from './undoProposal'
+import { useBuilderStore } from '../../stores/builderStore'
+import { BUILDER_SLOTS } from './types'
 import type {
   AgentAdapter,
   AgentActivity,
@@ -66,35 +70,7 @@ const attachmentSchema = z.object({
   mimeType: z.string(),
 })
 
-const demoProductSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  categoryKey: z.string(),
-  specs: z.array(z.string()),
-  priceRub: z.number(),
-})
-
-const demoBuildSchema = z.object({
-  id: z.string(),
-  titleKey: z.string(),
-  slots: z.array(
-    z.object({
-      id: z.string(),
-      labelKey: z.string(),
-      valueKey: z.string(),
-      tone: z.enum(['default', 'success']),
-    }),
-  ),
-  items: z.array(
-    z.object({ id: z.string(), roleKey: z.string(), name: z.string(), priceRub: z.number() }),
-  ),
-  totalRub: z.number(),
-})
-
-const resultSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('build'), id: z.string(), build: demoBuildSchema }),
-  z.object({ kind: z.literal('products'), id: z.string(), products: z.array(demoProductSchema) }),
-])
+const resultSchema = chatResultSnapshotSchema
 
 const messageSchema = z.object({
   id: z.string().min(1),
@@ -216,11 +192,24 @@ export interface AIChatState {
 
 /** One active run at a time, so the abort handle lives outside the store state. */
 let activeRun: { runId: string; controller: AbortController } | null = null
-let adapter: AgentAdapter = mockAgentAdapter
+let adapter: AgentAdapter = aguiAdapter
 
-/** Swaps the transport behind the adapter boundary (tests, Phase 2 runtime). */
+/** Swaps the transport behind the adapter boundary (tests). */
 export function setAgentAdapter(next: AgentAdapter | null): void {
-  adapter = next ?? mockAgentAdapter
+  adapter = next ?? aguiAdapter
+}
+
+function draftSnapshotForRequest() {
+  const { selections, editingBuildId } = useBuilderStore.getState()
+  const draft = emptyDraftSnapshot()
+  for (const slot of BUILDER_SLOTS) {
+    draft.slots[slot] = selections[slot]?.id ?? null
+  }
+  draft.editing_build_id = editingBuildId
+  return {
+    draft,
+    previousSnapshot: latestAppliedSnapshot(),
+  }
 }
 
 const assistantMessageId = (runId: string) => runId
@@ -427,6 +416,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
 
     const controller = new AbortController()
     activeRun = { runId, controller }
+    const { draft, previousSnapshot } = draftSnapshotForRequest()
     const request: AgentRunRequest = {
       runId,
       threadId: state.threadId,
@@ -434,12 +424,14 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       attachments: userMessage.attachments,
       language: getLanguage(),
       history,
+      draft,
+      previousSnapshot,
     }
 
     void adapter
       .run(request, { signal: controller.signal, emit: (event) => get().applyEvent(event) })
       .catch((error: unknown) => {
-        if (error instanceof AgentRunAbortedError || controller.signal.aborted) {
+        if (isAbortError(error) || controller.signal.aborted) {
           get().applyEvent({ type: 'run_cancelled', runId })
           return
         }
@@ -605,7 +597,7 @@ export const selectIsProcessing = (state: AIChatState): boolean => state.pending
 export function resetAIChatStore(): void {
   abortActiveRun()
   releaseAllAttachmentPreviews()
-  adapter = mockAgentAdapter
+  adapter = aguiAdapter
   clearSnapshot()
   useAIChatStore.setState({
     mode: 'closed',

@@ -1,23 +1,25 @@
 /**
- * PC Builder AI — typed model of the Phase 1 chat feature.
+ * PC Builder AI — typed UI model of the UXO chat feature.
  *
- * These types are **this feature's own UI model**, not the AG-UI wire protocol.
- * Phase 2 will connect a CopilotKit v2 / AG-UI runtime behind `AgentAdapter`; the
- * mapping table below documents how the official AG-UI events are expected to
- * produce these internal events, so no custom type is ever presented as AG-UI:
- *
- *   AG-UI `RUN_STARTED`            → `run_started`
- *   AG-UI `STEP_STARTED` / tool run → `activity_started`   (agent resolved from the step)
- *   AG-UI `STEP_FINISHED`          → `activity_completed`
- *   AG-UI `RUN_ERROR`              → `activity_failed` + `run_failed`
- *   AG-UI `TEXT_MESSAGE_CONTENT`   → `text_delta`
- *   AG-UI `TOOL_CALL_RESULT`       → `result`              (payload mapped to `ChatResult`)
- *   AG-UI `RUN_FINISHED`           → `run_finished`
- *
- * No AG-UI runtime, endpoint or network transport exists in Phase 1.
+ * These types are the feature's own UI model, derived from validated backend
+ * DTOs. The wire transport is AG-UI; official events are mapped in
+ * `aguiAdapter.ts` to the internal `AgentUiEvent` union below.
  */
 
-/** The three specialised agents of the future UXO. */
+export const BUILDER_SLOTS = [
+  'cpu',
+  'mobo',
+  'gpu',
+  'ram',
+  'storage',
+  'psu',
+  'case',
+  'cooling',
+] as const
+
+export type Slot = (typeof BUILDER_SLOTS)[number]
+
+/** The three specialised agents of UXO. Only actually invoked ones are shown. */
 export type AgentId = 'catalog' | 'builder' | 'value'
 
 export type ChatRole = 'user' | 'assistant'
@@ -25,20 +27,8 @@ export type ChatRole = 'user' | 'assistant'
 /** Closed = only the launcher is visible, compact = floating window, expanded = centred dialog. */
 export type ChatMode = 'closed' | 'compact' | 'expanded'
 
-/**
- * Attachment contract.
- *
- * `image` is the only kind Phase 1 accepts. `document` is a prepared placeholder
- * for a later phase (PDF and similar): the UI already switches on `kind`, but no
- * document is selected, validated, previewed or uploaded here.
- */
 export type AttachmentKind = 'image' | 'document'
 
-/**
- * Attachment metadata. Deliberately carries **no** file content, no object URL and
- * no data URL: only this metadata is ever persisted, and an object URL lives in the
- * in-memory registry of `attachments.ts` until it is revoked.
- */
 export interface ChatAttachment {
   id: string
   kind: AttachmentKind
@@ -47,54 +37,106 @@ export interface ChatAttachment {
   mimeType: string
 }
 
-/** A demonstrational catalog position. Never a live catalog fact. */
-export interface DemoProduct {
-  id: string
-  /** Model name, shown verbatim in both languages. */
+export type Availability = 'in_stock' | 'out_of_stock' | 'unknown'
+export type CompatibilityOverall = 'compatible' | 'incompatible' | 'unknown'
+export type ApplyMode = 'fill_empty' | 'review_replacements' | 'replace_all_with_confirmation'
+export type ChangeOperation = 'add' | 'replace' | 'remove'
+
+/** One real catalog product, validated from a backend `ProductReference`. */
+export interface ProductCardModel {
+  productId: number
+  slug: string
   name: string
-  /** Localization key of the category label. */
-  categoryKey: string
-  specs: string[]
+  categorySlug: string
+  categoryName: string | null
+  productTypeName: string | null
+  manufacturerName: string | null
+  imageUrl: string
   priceRub: number
+  shortSpecs: string[]
+  isActive: boolean
+  availability: Availability
+  stockQuantity: number | null
+  productUrl: string
 }
 
-/** One summary tile of the suggested configuration. */
-export interface DemoBuildSlot {
-  id: string
-  labelKey: string
-  valueKey: string
-  tone: 'default' | 'success'
+export interface CompatibilityDetail {
+  slot: string | null
+  productId: number | null
+  productName: string | null
+  code: string | null
+  name: string | null
+  unit: string | null
+  displayValue: string | null
 }
 
-/** One demonstrational component of the suggested configuration. */
-export interface DemoBuildItem {
-  id: string
-  roleKey: string
-  name: string
-  priceRub: number
+export interface CompatibilityItem {
+  check: string
+  slot: string | null
+  productId: number | null
+  productName: string | null
+  status: CompatibilityOverall
+  message: string | null
+  details: CompatibilityDetail[]
 }
 
-/** A demonstrational configuration suggestion. Not applied to the configurator. */
-export interface DemoBuild {
-  id: string
-  titleKey: string
-  slots: DemoBuildSlot[]
-  items: DemoBuildItem[]
-  totalRub: number
+export interface CompatibilityReportModel {
+  overallStatus: CompatibilityOverall
+  items: CompatibilityItem[]
+  checkedProductIds: number[]
+  source: 'backend'
 }
 
-/** Structured result a mock (or, later, a real) agent can attach to its answer. */
+export interface ProposedSlotModel {
+  slot: Slot
+  product: ProductCardModel | null
+}
+
+export interface BuildProposalModel {
+  proposalId: string
+  title: string
+  reason: string
+  items: ProposedSlotModel[]
+  missingSlots: Slot[]
+  totalPriceRub: number
+  compatibility: CompatibilityReportModel | null
+  baselineSignature: string
+  applyMode: ApplyMode
+  editingBuildId: number | null
+}
+
+export interface BuildChangeModel {
+  slot: Slot
+  operation: ChangeOperation
+  oldProductId: number | null
+  newProductId: number | null
+  oldProduct: ProductCardModel | null
+  newProduct: ProductCardModel | null
+  reason: string
+}
+
+export interface BuildChangeSetModel {
+  proposalId: string
+  title: string
+  reason: string
+  baselineSignature: string
+  changes: BuildChangeModel[]
+  totalBefore: number | null
+  totalAfter: number | null
+  compatibility: CompatibilityReportModel | null
+  reversalOf: string | null
+  applyMode: ApplyMode
+}
+
+/** Structured results a real specialist result can attach to an answer. */
 export type ChatResult =
-  | { kind: 'build'; id: string; build: DemoBuild }
-  | { kind: 'products'; id: string; products: DemoProduct[] }
+  | { kind: 'products'; id: string; products: ProductCardModel[] }
+  | { kind: 'build_proposal'; id: string; proposal: BuildProposalModel }
+  | { kind: 'build_changeset'; id: string; changeset: BuildChangeSetModel }
+  | { kind: 'compatibility_report'; id: string; report: CompatibilityReportModel }
 
 export type AgentActivityState = 'pending' | 'running' | 'completed' | 'failed'
 
-/**
- * One visible agent step. It carries identity and state only — the human-readable
- * label is derived from `agent` + `state` through localization, so no prompt,
- * chain-of-thought, tool argument or framework identifier can ever be shown.
- */
 export interface AgentActivity {
   id: string
   agent: AgentId
@@ -112,9 +154,7 @@ export interface ChatMessage {
   activities: AgentActivity[]
   results: ChatResult[]
   status: ChatMessageStatus
-  /** Localization key of the failure note, when `status === 'failed'`. */
   errorKey?: string
-  /** Whether the activity section of this message is expanded. */
   activitiesOpen: boolean
 }
 
@@ -130,30 +170,32 @@ export type AgentUiEvent =
   | { type: 'run_failed'; runId: string; errorKey: string }
   | { type: 'run_cancelled'; runId: string }
 
-/** Everything an adapter needs for one run. No transport detail leaks into the UI. */
+/** Draft ids the chat sends to the server for validation (never a raw product object). */
+export interface RunDraftSnapshot {
+  slots: Record<Slot, number | null>
+  editing_build_id: number | null
+}
+
+/** Everything an adapter needs for one run. */
 export interface AgentRunRequest {
   runId: string
-  /** Stable id of the conversation, so a future runtime can resume a thread. */
   threadId: string
   prompt: string
   attachments: ChatAttachment[]
   language: string
   /** Previous messages, oldest first, without the assistant placeholder of this run. */
   history: readonly ChatMessage[]
+  /** Validated ids of the current configurator draft. */
+  draft?: RunDraftSnapshot | null
+  /** Validated ids of the latest pre-apply snapshot for rollback proposals. */
+  previousSnapshot?: RunDraftSnapshot | null
 }
 
 export interface AgentRunContext {
-  /** Aborted when the visitor cancels the run or the conversation is disposed. */
   signal: AbortSignal
   emit: (event: AgentUiEvent) => void
 }
 
-/**
- * The one boundary between the chat UI and whatever produces answers.
- *
- * Phase 1 ships the deterministic `createMockAgentAdapter`; Phase 2 substitutes an
- * implementation backed by CopilotKit v2 / AG-UI without touching any component.
- */
 export interface AgentAdapter {
   readonly id: string
   run(request: AgentRunRequest, context: AgentRunContext): Promise<void>

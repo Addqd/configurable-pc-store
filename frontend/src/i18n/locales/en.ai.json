@@ -6,9 +6,6 @@
     "launcher": {
       "label": "Open PC Builder AI"
     },
-    "demo": {
-      "note": "Demonstration data: prices, availability and compatibility are not verified."
-    },
     "actions": {
       "expand": "Expand window",
       "collapse": "Collapse window",
@@ -16,12 +13,15 @@
       "clear": "Clear conversation history"
     },
     "status": {
-      "picking": "Choosing a configuration",
+      "working": "Working on the answer",
       "pendingHint": "The answer will appear here when the work is done.",
       "cancelled": "Response stopped."
     },
     "errors": {
-      "failed": "Could not get a response. Please try again."
+      "failed": "Could not get a response. Please try again.",
+      "unavailable": "The AI service is temporarily unavailable. Please try again later.",
+      "rateLimited": "Too many requests. Please try again a little later.",
+      "unauthorized": "Sign in to your account is required."
     },
     "activity": {
       "titleRunning": "Work in progress",
@@ -39,7 +39,7 @@
       "catalog": {
         "name": "Catalog Agent",
         "pending": "Waiting to start the selection.",
-        "running": "Selecting components for the budget and the use case.",
+        "running": "Searching the catalog for components for the budget and the use case.",
         "completed": "Selected components for the budget and the use case.",
         "failed": "Could not select components."
       },
@@ -60,38 +60,78 @@
     },
     "categories": {
       "cpu": "Processor",
+      "mobo": "Motherboard",
       "gpu": "Graphics card",
       "ram": "Memory",
-      "motherboard": "Motherboard",
+      "storage": "Storage",
+      "hdd": "Storage",
       "psu": "Power supply",
+      "case": "Case",
+      "cooling": "Cooling",
+      "monitor": "Monitor",
+      "peripheral": "Peripherals",
+      "prebuilt": "Prebuilt PC",
+      "motherboard": "Motherboard",
       "cooler": "Cooling",
       "ssd": "Storage"
     },
     "build": {
-      "title": "A build option is ready",
-      "titleWorkstation": "A quiet build option is ready",
-      "slot": {
-        "cpu": "Processor",
-        "gpu": "Graphics card",
-        "compatibility": "Compatibility"
+      "title": "Proposed configuration",
+      "total": "Total",
+      "slotEmpty": "Not selected"
+    },
+    "changes": {
+      "title": "Proposed changes",
+      "rollbackTitle": "Restore the previous configuration",
+      "total": "Cost"
+    },
+    "compat": {
+      "title": "Compatibility",
+      "status": {
+        "compatible": "Compatible",
+        "incompatible": "Incompatible",
+        "unknown": "Unknown"
       },
-      "value": {
-        "selected": "Selected",
-        "selectedFeminine": "Selected",
-        "checked": "Verified"
+      "source": "Checked by the server against catalog specifications.",
+      "unchecked": "Compatibility was not checked."
+    },
+    "product": {
+      "photo": "Product photo",
+      "inStock": "In stock",
+      "outOfStock": "Out of stock",
+      "stockUnknown": "Stock unknown"
+    },
+    "apply": {
+      "configuration": "Apply configuration",
+      "changes": "Apply changes",
+      "applying": "Applying…",
+      "confirmTitle": "Replace the selected components?",
+      "confirmNote": "Populated slots will be replaced or removed. Changes apply only to the configurator draft; saving remains a separate action.",
+      "cancel": "Cancel",
+      "applied": "The configuration was applied to the configurator. Saving remains manual.",
+      "stale": "The draft changed while the answer was being prepared. Ask for a fresh proposal.",
+      "invalid": "The proposal did not pass validation:",
+      "emptySlot": "Not selected",
+      "removed": "Remove",
+      "newValue": "New value",
+      "errors": {
+        "validationUnavailable": "Could not validate the proposal. Please try again.",
+        "unavailableProduct": "One of the products is no longer available in the catalog."
       },
-      "preview": "View the option"
+      "reasons": {
+        "staleBaseline": "The draft changed after the proposal was created.",
+        "incompatible": "The components are incompatible according to the server data.",
+        "priceChanged": "The price changed — the proposal needs to be refreshed.",
+        "unavailableProduct": "The product is unavailable in the catalog.",
+        "inactiveProduct": "The product is no longer on sale.",
+        "outOfStock": "The product is out of stock.",
+        "slotMismatch": "The product does not match the selected slot.",
+        "duplicateSlot": "The slot is specified twice.",
+        "generic": "The proposal is invalid."
+      }
     },
     "products": {
       "title": "Matching components"
-    },
-    "preview": {
-      "title": "Demonstration build option",
-      "note": "The contents are shown as an example.",
-      "total": "Total",
-      "unavailable": "Applying AI suggestions to the real configurator arrives with the backend integration.",
-      "openBuilder": "Open the configurator",
-      "dismiss": "Got it"
     },
     "clear": {
       "title": "Clear the conversation history?",
@@ -114,7 +154,7 @@
     },
     "welcome": {
       "title": "How can I help with the build?",
-      "text": "Describe the task and the budget — the assistant will show a demonstration configuration.",
+      "text": "Describe the task and the budget — the assistant will pick components from the catalog and check compatibility.",
       "suggestion1": "Pick a gaming PC up to 150 000 ₽ for 1440p",
       "suggestion2": "What matters more for 1440p: the processor or the graphics card?",
       "suggestion3": "Put together a quiet build for work"

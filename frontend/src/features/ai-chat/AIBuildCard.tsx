@@ -1,39 +1,80 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { DemoBuild } from './types'
+import { ApplyPanel } from './ApplyPanel'
+import { CompatibilitySummary } from './CompatibilitySummary'
+import { targetFromProposal } from './applyProposal'
+import { BUILDER_SLOTS, type BuildProposalModel, type Slot } from './types'
+import { useFormatPrice } from '../../utils/useFormatPrice'
 
 interface AIBuildCardProps {
-  build: DemoBuild
-  /** Streamed answer text of the message, shown as the card's paragraph. */
-  text: string
-  /** The nested agent activity block, rendered as the last section of the card. */
+  proposal: BuildProposalModel
+  /** Streamed assistant explanation shown inside the card. */
+  text?: string
+  /** Nested agent activity block, rendered at the bottom of the card. */
   children?: ReactNode
 }
 
 /**
- * The suggested configuration.
- *
- * Layout follows the expanded reference exactly: title, one explanatory paragraph,
- * three summary tiles and the agent activity block nested at the bottom. The
- * suggestion is a demonstration only — nothing here writes to the configurator.
+ * The proposed configuration, always visibly expanded: all eight slots with
+ * their real products and prices, the exact backend verdict (or an explicit
+ * "not checked" note), and a deterministic apply action requiring confirmation
+ * before any populated slot is overwritten.
  */
-export function AIBuildCard({ build, text, children }: AIBuildCardProps) {
+export function AIBuildCard({ proposal, text, children }: AIBuildCardProps) {
   const { t } = useTranslation()
+  const formatPrice = useFormatPrice()
+  const bySlot = new Map(proposal.items.map((item) => [item.slot, item.product]))
+  const hasAnyProduct = proposal.items.some((item) => item.product !== null)
+  const explanation = text?.trim() ?? ''
+  const showExplanation = explanation.length > 0 && explanation !== proposal.reason.trim()
+
+  const slotLabel = (slot: Slot) => t(`builder.components.${slot}`, { defaultValue: slot })
 
   return (
-    <article className="pc-ai-build">
-      <h3 className="pc-ai-build__title">{t(build.titleKey)}</h3>
-      {text.trim().length > 0 && <p className="pc-ai-build__text">{text}</p>}
-      <dl className="pc-ai-build__slots">
-        {build.slots.map((slot) => (
-          <div key={slot.id} className="pc-ai-slot" data-tone={slot.tone}>
-            <dt className="pc-ai-slot__label">{t(slot.labelKey)}</dt>
-            <dd className="pc-ai-slot__value" data-tone={slot.tone}>
-              {t(slot.valueKey)}
-            </dd>
-          </div>
-        ))}
-      </dl>
+    <article className="pc-ai-build" data-testid="ai-build-proposal">
+      <header className="pc-ai-build__header">
+        <h3 className="pc-ai-build__title">{proposal.title || t('ai_chat.build.title')}</h3>
+        {proposal.reason && <p className="pc-ai-build__text">{proposal.reason}</p>}
+        {showExplanation && <p className="pc-ai-build__text">{explanation}</p>}
+      </header>
+
+      <ul className="pc-ai-build__items">
+        {BUILDER_SLOTS.map((slot) => {
+          const product = bySlot.get(slot) ?? null
+          return (
+            <li key={slot} className="pc-ai-build__item" data-empty={product ? 'false' : 'true'}>
+              <span className="pc-ai-build__item-slot">{slotLabel(slot)}</span>
+              <span className="pc-ai-build__item-name" title={product?.name}>
+                {product ? product.name : t('ai_chat.build.slotEmpty')}
+              </span>
+              <span className="pc-ai-build__item-price">
+                {product ? formatPrice(product.priceRub) : '—'}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+
+      <div className="pc-ai-build__total">
+        <span>{t('ai_chat.build.total')}</span>
+        <strong>{formatPrice(proposal.totalPriceRub)}</strong>
+      </div>
+
+      {proposal.compatibility ? (
+        <CompatibilitySummary report={proposal.compatibility} />
+      ) : (
+        <p className="pc-ai-compat__unchecked" data-status="unknown">
+          {t('ai_chat.compat.unchecked')}
+        </p>
+      )}
+
+      {hasAnyProduct && (
+        <ApplyPanel
+          makeTarget={() => targetFromProposal(proposal)}
+          labelKey="ai_chat.apply.configuration"
+        />
+      )}
+
       {children}
     </article>
   )

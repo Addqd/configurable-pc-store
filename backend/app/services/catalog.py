@@ -893,3 +893,54 @@ def get_favorite_filter_options(
     owned = _favorites_stmt(user_id)
     filtered = _apply_filters(owned, categories, types, manufacturers, colors)
     return _scoped_filter_options(db, filtered, _favorite_categories(db, owned))
+
+
+def get_active_product_by_id(db: Session, product_id: int) -> ProductDetailOut | None:
+    """Read-only AI helper: one *active* product by id, with full details.
+
+    Uses the public catalog rules only (`is_active` required), so an inactive or
+    unknown product can never be surfaced as purchasable. Adds no schema, no
+    table and no caching layer of its own.
+    """
+    return get_active_products_by_ids(db, [product_id]).get(product_id)
+
+
+def get_active_products_by_ids(
+    db: Session, product_ids: Sequence[int]
+) -> dict[int, ProductDetailOut]:
+    """Read-only AI helper: batch-load active product details by id.
+
+    Bulk-loads definitions, values and ratings so the number of queries stays
+    constant regardless of the number of selected products. Inactive products are
+    filtered by the shared `_base_stmt()` and therefore never returned here.
+    """
+    wanted = sorted({int(pid) for pid in product_ids if int(pid) > 0})
+    if not wanted:
+        return {}
+    products = list(
+        db.scalars(
+            _base_stmt()
+            .where(Product.id.in_(wanted))
+            .options(
+                joinedload(Product.product_type).joinedload(ProductType.category),
+                joinedload(Product.manufacturer),
+                selectinload(Product.images),
+            )
+        ).all()
+    )
+    if not products:
+        return {}
+    ratings = _ratings(db, [product.id for product in products])
+    definitions = spec_service.cached_definitions(
+        db, [product.product_type.category.id for product in products]
+    )
+    values = spec_service.load_values(db, [product.id for product in products])
+    return {
+        product.id: _detail(
+            product,
+            ratings.get(product.id, (0.0, 0)),
+            definitions.get(product.product_type.category.id, []),
+            values.get(product.id, {}),
+        )
+        for product in products
+    }

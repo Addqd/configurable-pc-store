@@ -1,0 +1,639 @@
+"""Strict Pydantic contracts of the UXO multi-agent system.
+
+Every model-visible tool, every AG-UI structured result and the deterministic
+proposal-validation endpoint share these DTOs. Values that cannot be proven by
+the backend stay `None` / `"unknown"` — the schema never forces invented prices,
+stock or compatibility.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.build import VALID_SLOTS, Slot
+
+Availability = Literal["in_stock", "out_of_stock", "unknown"]
+CompatibilityOverall = Literal["compatible", "incompatible", "unknown"]
+ApplyMode = Literal[
+    "fill_empty", "review_replacements", "replace_all_with_confirmation"
+]
+ChangeOperation = Literal["add", "replace", "remove"]
+IntentKind = Literal[
+    "general",
+    "store_info",
+    "product_search",
+    "build_new",
+    "build_review",
+    "build_upgrade",
+    "price_comparison",
+    "rollback_request",
+]
+SpecialistId = Literal["catalog", "builder", "value"]
+BlockKind = Literal[
+    "text", "products", "build_proposal", "build_changeset", "compatibility_report"
+]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ── Catalog ──────────────────────────────────────────────────────────────────
+
+
+class ProductReference(StrictModel):
+    """One real catalog product, safe to render as a compact card."""
+
+    product_id: int = Field(gt=0)
+    slug: str
+    name: str
+    category_slug: str
+    category_name: str | None = None
+    product_type_name: str | None = None
+    manufacturer_name: str | None = None
+    image_url: str
+    price_rub: Decimal
+    short_specs: list[str] = Field(default_factory=list, max_length=6)
+    is_active: bool
+    availability: Availability
+    stock_quantity: int | None = None
+    product_url: str
+
+
+class ProductImages(StrictModel):
+    product_id: int
+    cover_image_url: str
+    images: list[str] = Field(default_factory=list)
+
+
+class SpecEvidence(StrictModel):
+    code: str
+    name: str
+    value: str | None = None
+    display_value: str | None = None
+    unit: str | None = None
+    data_type: str = "string"
+    verified: Literal[True] = True
+
+
+class CatalogSearchFilters(StrictModel):
+    query: str | None = Field(default=None, max_length=120)
+    category_slug: str | None = Field(default=None, max_length=64)
+    manufacturer_slug: str | None = Field(default=None, max_length=64)
+    max_price_rub: Decimal | None = Field(default=None, gt=0)
+    min_price_rub: Decimal | None = Field(default=None, ge=0)
+    in_stock_only: bool = False
+    limit: int = Field(default=6, ge=1, le=12)
+    sort: Literal["relevance", "price_asc", "price_desc", "newest"] = "relevance"
+
+
+class ProductPage(StrictModel):
+    items: list[ProductReference] = Field(default_factory=list, max_length=12)
+    total: int = 0
+    page: int = 1
+    page_size: int = 6
+    category_slug: str | None = None
+    notes: list[str] = Field(default_factory=list, max_length=4)
+
+
+class CatalogFilterOptions(StrictModel):
+    category_slug: str | None = None
+    categories: list[dict[str, str]] = Field(default_factory=list, max_length=40)
+    types: list[dict[str, str]] = Field(default_factory=list, max_length=60)
+    colors: list[str] = Field(default_factory=list, max_length=40)
+    manufacturers: list[dict[str, str]] = Field(default_factory=list, max_length=60)
+
+
+class ToolError(StrictModel):
+    kind: Literal[
+        "unauthorized",
+        "not_found",
+        "validation",
+        "unavailable",
+        "budget_exceeded",
+        "unknown",
+    ]
+    message: str = Field(max_length=300)
+
+
+# ── Catalog skill inputs/outputs ─────────────────────────────────────────────
+
+
+class FilterCriteria(StrictModel):
+    category_slugs: list[str] = Field(default_factory=list, max_length=12)
+    max_price_rub: Decimal | None = Field(default=None, gt=0)
+    min_price_rub: Decimal | None = Field(default=None, ge=0)
+    in_stock_only: bool = False
+    required_specs: list[str] = Field(default_factory=list, max_length=8)
+    manufacturer_contains: str | None = Field(default=None, max_length=60)
+
+
+class RecommendationRequirements(StrictModel):
+    budget_rub: Decimal | None = Field(default=None, gt=0)
+    category_slug: str | None = None
+    in_stock_only: bool = True
+    preferred_specs: list[str] = Field(default_factory=list, max_length=8)
+
+
+class RankedProduct(StrictModel):
+    product: ProductReference
+    score: Decimal
+    reasons: list[str] = Field(default_factory=list, max_length=4)
+
+
+class RankedProducts(StrictModel):
+    items: list[RankedProduct] = Field(default_factory=list, max_length=12)
+
+
+# ── Builds ───────────────────────────────────────────────────────────────────
+
+
+class BuildDraftInput(StrictModel):
+    """Client-supplied current draft snapshot (ids only; server recomputes)."""
+
+    slots: dict[Slot, int | None] = Field(default_factory=dict)
+    editing_build_id: int | None = Field(default=None, ge=1)
+
+
+class ComponentRequirements(StrictModel):
+    """Bounded component request used by Builder / Catalog tools."""
+
+    slot: Slot | None = None
+    category_slug: str | None = Field(default=None, max_length=64)
+    budget_rub: Decimal | None = Field(default=None, gt=0)
+    purpose: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=6, ge=1, le=12)
+    in_stock_only: bool = True
+
+
+class BuildSlots(StrictModel):
+    cpu: int | None = None
+    mobo: int | None = None
+    gpu: int | None = None
+    ram: int | None = None
+    storage: int | None = None
+    psu: int | None = None
+    case: int | None = None
+    cooling: int | None = None
+
+    def as_dict(self) -> dict[str, int | None]:
+        return {slot: getattr(self, slot) for slot in VALID_SLOTS}
+
+
+class BuildSnapshot(StrictModel):
+    slots: BuildSlots = Field(default_factory=BuildSlots)
+    baseline_signature: str
+    editing_build_id: int | None = None
+    owner_scope: str = "guest"
+    source: Literal["current_draft", "saved_build", "proposed"] = "current_draft"
+
+
+class CompatibilityItem(StrictModel):
+    check: str
+    slot: str | None = None
+    product_id: int | None = None
+    product_name: str | None = None
+    status: CompatibilityOverall
+    message: str | None = None
+    details: list[dict[str, str | None]] = Field(default_factory=list, max_length=8)
+
+
+class CompatibilityReport(StrictModel):
+    overall_status: CompatibilityOverall
+    items: list[CompatibilityItem] = Field(default_factory=list, max_length=64)
+    checked_product_ids: list[int] = Field(default_factory=list, max_length=8)
+    source: Literal["backend"] = "backend"
+
+
+class ProposedSlot(StrictModel):
+    slot: Slot
+    product: ProductReference | None = None
+
+
+class BuildProposal(StrictModel):
+    proposal_id: str
+    title: str
+    reason: str
+    items: list[ProposedSlot] = Field(default_factory=list, max_length=8)
+    missing_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    total_price_rub: Decimal
+    compatibility: CompatibilityReport | None = None
+    baseline_signature: str
+    apply_mode: ApplyMode
+    editing_build_id: int | None = None
+
+
+class BuildChange(StrictModel):
+    slot: Slot
+    operation: ChangeOperation
+    old_product_id: int | None = None
+    new_product_id: int | None = None
+    old_product: ProductReference | None = None
+    new_product: ProductReference | None = None
+    reason: str = ""
+
+
+class BuildChangeSet(StrictModel):
+    proposal_id: str
+    title: str
+    reason: str
+    baseline_signature: str
+    changes: list[BuildChange] = Field(default_factory=list, max_length=8)
+    total_before: Decimal | None = None
+    total_after: Decimal | None = None
+    compatibility: CompatibilityReport | None = None
+    reversal_of: str | None = None
+    apply_mode: ApplyMode = "review_replacements"
+
+
+class BuildReview(StrictModel):
+    snapshot: BuildSnapshot
+    compatibility: CompatibilityReport
+    missing_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    issues: list[str] = Field(default_factory=list, max_length=8)
+    suggestions: list[str] = Field(default_factory=list, max_length=6)
+
+
+# ── Value ────────────────────────────────────────────────────────────────────
+
+
+class PriceEntry(StrictModel):
+    product_id: int
+    name: str
+    price_rub: Decimal
+    availability: Availability = "unknown"
+
+
+class PriceComparison(StrictModel):
+    entries: list[PriceEntry] = Field(default_factory=list, max_length=12)
+    cheapest_product_id: int | None = None
+    most_expensive_product_id: int | None = None
+    spread_rub: Decimal | None = None
+    spread_percent: Decimal | None = None
+    notes: list[str] = Field(default_factory=list, max_length=4)
+
+
+class ValueCriteria(StrictModel):
+    priority: Literal["price", "balance", "specs"] = "balance"
+    budget_rub: Decimal | None = Field(default=None, gt=0)
+    required_specs: list[str] = Field(default_factory=list, max_length=6)
+
+
+class ProductComparison(StrictModel):
+    items: list[ProductReference] = Field(default_factory=list, max_length=6)
+    comparison: PriceComparison
+    summary: list[str] = Field(default_factory=list, max_length=6)
+
+
+class BuildPriceComparison(StrictModel):
+    total_a: Decimal
+    total_b: Decimal
+    delta_rub: Decimal
+    shared_product_ids: list[int] = Field(default_factory=list, max_length=8)
+    unique_to_a: list[int] = Field(default_factory=list, max_length=8)
+    unique_to_b: list[int] = Field(default_factory=list, max_length=8)
+
+
+class MoneyDelta(StrictModel):
+    before_rub: Decimal
+    after_rub: Decimal
+    delta_rub: Decimal
+    direction: Literal["increase", "decrease", "unchanged"]
+    percent_change: Decimal | None = None
+
+
+class BudgetAssessment(StrictModel):
+    budget_rub: Decimal
+    total_rub: Decimal
+    remaining_rub: Decimal
+    within_budget: bool
+    over_budget_by_rub: Decimal
+    items: list[PriceEntry] = Field(default_factory=list, max_length=8)
+
+
+class BudgetOption(StrictModel):
+    slot: str | None = None
+    selected: list[ProposedSlot] = Field(default_factory=list, max_length=8)
+    total_price_rub: Decimal
+    remaining_rub: Decimal
+    within_budget: bool
+    notes: list[str] = Field(default_factory=list, max_length=4)
+
+
+class BudgetOptions(StrictModel):
+    budget_rub: Decimal
+    minimal_feasible: BudgetOption | None = None
+    recommended: BudgetOption | None = None
+    options: list[BudgetOption] = Field(default_factory=list, max_length=4)
+
+
+class ValueEvidenceItem(StrictModel):
+    product_id: int
+    product_name: str
+    price_rub: Decimal
+    characteristic_code: str | None = None
+    characteristic_name: str | None = None
+    amount: Decimal | None = None
+    measure: Literal["price_per_unit"] | None = None
+    price_per_unit: Decimal | None = None
+    evidence: Literal["stored_specification", "derived_arithmetic", "unknown"] = (
+        "unknown"
+    )
+    note: str | None = None
+
+
+class ValueEvidence(StrictModel):
+    items: list[ValueEvidenceItem] = Field(default_factory=list, max_length=8)
+    ranking: list[int] = Field(default_factory=list, max_length=8)
+    limitations: list[str] = Field(default_factory=list, max_length=4)
+
+
+class UpgradeAssessment(StrictModel):
+    delta: MoneyDelta
+    changed_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    constraints_met: bool | None = None
+    notes: list[str] = Field(default_factory=list, max_length=6)
+
+
+class TradeoffSummary(StrictModel):
+    facts: list[str] = Field(default_factory=list, max_length=8)
+    unknowns: list[str] = Field(default_factory=list, max_length=8)
+    recommendations: list[str] = Field(default_factory=list, max_length=6)
+
+
+# ── Orchestration / API ──────────────────────────────────────────────────────
+
+
+class AssistantBlock(StrictModel):
+    kind: BlockKind
+    text: str | None = None
+    products: list[ProductReference] = Field(default_factory=list, max_length=12)
+    build_proposal: BuildProposal | None = None
+    build_changeset: BuildChangeSet | None = None
+    compatibility_report: CompatibilityReport | None = None
+
+
+class AgentActivityRecord(StrictModel):
+    agent: SpecialistId
+    state: Literal["pending", "running", "completed", "failed"]
+
+
+class AssistantResponse(StrictModel):
+    text: str
+    blocks: list[AssistantBlock] = Field(default_factory=list, max_length=6)
+    referenced_product_ids: list[int] = Field(default_factory=list, max_length=24)
+    activity: list[AgentActivityRecord] = Field(default_factory=list, max_length=8)
+    status: Literal["ok", "partial", "error"] = "ok"
+
+
+class ChatRequestContext(StrictModel):
+    """Server-built request context; never constructed from model output."""
+
+    locale: Literal["ru", "en"] = "ru"
+    thread_id: str = Field(min_length=1, max_length=128)
+    run_id: str = Field(min_length=1, max_length=128)
+    user_id: int | None = None
+    owner_scope: str = "guest"
+    draft: BuildDraftInput | None = None
+    message: str = Field(default="", max_length=4000)
+    has_image_attachment: bool = False
+
+
+class ForwardedProps(StrictModel):
+    """Bounded client context carried in AG-UI `forwardedProps`."""
+
+    locale: Literal["ru", "en"] = "ru"
+    draft: BuildDraftInput | None = None
+    previous_snapshot: BuildDraftInput | None = None
+    has_image_attachment: bool = False
+
+
+class IntentDecision(StrictModel):
+    intent: IntentKind
+    plan: list[SpecialistId] = Field(default_factory=list, max_length=3)
+    needs_authentication: bool = False
+    confidence: Literal["high", "medium", "low"] = "medium"
+
+
+class StoreFact(StrictModel):
+    code: str
+    text: str
+    verified: Literal[True] = True
+
+
+class StoreFacts(StrictModel):
+    topic: str
+    facts: list[StoreFact] = Field(default_factory=list, max_length=8)
+    known: bool = False
+    error: ToolError | None = None
+
+
+class ProposalValidationRequest(StrictModel):
+    """Final proposed selection to validate before applying in the configurator."""
+
+    items: list[BuildItemRef] = Field(min_length=1, max_length=8)
+    baseline_signature: str | None = Field(default=None, max_length=200)
+    current_signature: str | None = Field(default=None, max_length=200)
+    proposal_id: str | None = Field(default=None, max_length=128)
+    expected_total_rub: Decimal | None = Field(default=None, ge=0)
+
+
+class ProposalValidationResponse(StrictModel):
+    valid: bool
+    reasons: list[str] = Field(default_factory=list, max_length=12)
+    slots: BuildSlots = Field(default_factory=BuildSlots)
+    signature: str
+    total_price_rub: Decimal
+    compatibility: CompatibilityReport
+    products: list[ProductReference] = Field(default_factory=list, max_length=8)
+    stale: bool = False
+    price_changed: bool = False
+
+
+class BuildItemRef(StrictModel):
+    slot: Slot
+    product_id: int = Field(gt=0)
+
+
+# ── Agent tool task / result models ─────────────────────────────────────────
+
+
+class SlotProductId(StrictModel):
+    slot: Slot
+    product_id: int = Field(gt=0)
+
+
+class CatalogTask(StrictModel):
+    goal: str = Field(max_length=400)
+    query: str | None = Field(default=None, max_length=120)
+    category_slug: str | None = Field(default=None, max_length=64)
+    max_price_rub: Decimal | None = Field(default=None, gt=0)
+    limit: int = Field(default=6, ge=1, le=12)
+
+
+class BuilderTask(StrictModel):
+    goal: str = Field(max_length=400)
+    action: Literal[
+        "new_build",
+        "review_current",
+        "review_saved",
+        "upgrade_current",
+        "upgrade_saved",
+        "rollback",
+    ] = "review_current"
+    budget_rub: Decimal | None = Field(default=None, gt=0)
+    purpose: str | None = Field(default=None, max_length=200)
+    saved_build_id: int | None = Field(default=None, ge=1)
+
+
+class ValueTask(StrictModel):
+    goal: str = Field(max_length=400)
+    action: Literal[
+        "prices", "compare_products", "compare_configurations", "budget"
+    ] = "prices"
+    product_ids: list[int] = Field(default_factory=list, max_length=8)
+    budget_rub: Decimal | None = Field(default=None, gt=0)
+
+
+class CatalogResult(StrictModel):
+    agent: Literal["catalog"] = "catalog"
+    products: list[ProductReference] = Field(default_factory=list, max_length=12)
+    notes: list[str] = Field(default_factory=list, max_length=6)
+    error: ToolError | None = None
+
+
+class ProductDetailsResult(StrictModel):
+    product: ProductReference | None = None
+    specs: list[SpecEvidence] = Field(default_factory=list, max_length=30)
+    error: ToolError | None = None
+
+
+class ProductIdentityResult(StrictModel):
+    found: bool = False
+    product: ProductReference | None = None
+    error: ToolError | None = None
+
+
+class ProductImagesResult(StrictModel):
+    images: ProductImages | None = None
+    error: ToolError | None = None
+
+
+class AvailabilityResult(StrictModel):
+    product_id: int
+    is_active: bool | None = None
+    availability: Availability = "unknown"
+    stock_quantity: int | None = None
+    error: ToolError | None = None
+
+
+class OwnedBuildSummary(StrictModel):
+    build_id: int
+    name: str
+    description: str = ""
+    version: int
+    item_count: int
+    updated_at: str | None = None
+
+
+class OwnedBuildList(StrictModel):
+    builds: list[OwnedBuildSummary] = Field(default_factory=list, max_length=5)
+    error: ToolError | None = None
+
+
+class SnapshotResult(StrictModel):
+    snapshot: BuildSnapshot | None = None
+    error: ToolError | None = None
+
+
+class SavedBuildResult(StrictModel):
+    snapshot: BuildSnapshot | None = None
+    error: ToolError | None = None
+
+
+class CompatibilityToolResult(StrictModel):
+    report: CompatibilityReport | None = None
+    error: ToolError | None = None
+
+
+class ProposalToolResult(StrictModel):
+    build_proposal: BuildProposal | None = None
+    error: ToolError | None = None
+
+
+class ChangesetToolResult(StrictModel):
+    build_changeset: BuildChangeSet | None = None
+    error: ToolError | None = None
+
+
+class ReviewToolResult(StrictModel):
+    review: BuildReview | None = None
+    error: ToolError | None = None
+
+
+class BuilderResult(StrictModel):
+    agent: Literal["builder"] = "builder"
+    build_proposal: BuildProposal | None = None
+    build_changeset: BuildChangeSet | None = None
+    build_review: BuildReview | None = None
+    compatibility: CompatibilityReport | None = None
+    snapshot: BuildSnapshot | None = None
+    saved_builds: list[OwnedBuildSummary] = Field(default_factory=list, max_length=5)
+    notes: list[str] = Field(default_factory=list, max_length=6)
+    error: ToolError | None = None
+
+
+class PriceSnapshot(StrictModel):
+    prices: list[PriceEntry] = Field(default_factory=list, max_length=12)
+    error: ToolError | None = None
+
+
+class ProductComparisonResult(StrictModel):
+    comparison: ProductComparison | None = None
+    error: ToolError | None = None
+
+
+class BuildPriceComparisonResult(StrictModel):
+    comparison: BuildPriceComparison | None = None
+    error: ToolError | None = None
+
+
+class BudgetAssessmentResult(StrictModel):
+    assessment: BudgetAssessment | None = None
+    error: ToolError | None = None
+
+
+class ValueResult(StrictModel):
+    agent: Literal["value"] = "value"
+    price_snapshot: PriceSnapshot | None = None
+    product_comparison: ProductComparison | None = None
+    build_price_comparison: BuildPriceComparison | None = None
+    money_delta: MoneyDelta | None = None
+    budget_assessment: BudgetAssessment | None = None
+    notes: list[str] = Field(default_factory=list, max_length=6)
+    error: ToolError | None = None
+
+
+# Rebuild ProposalValidationRequest now that BuildItemRef exists.
+ProposalValidationRequest.model_rebuild()
+
+
+def slots_signature(slots: Mapping[str, int | None] | BuildSlots) -> str:
+    """Stable draft signature shared with the configurator store."""
+    values = slots.as_dict() if isinstance(slots, BuildSlots) else slots
+    return "|".join(
+        f"{slot}:{values.get(slot) if values.get(slot) is not None else '-'}"
+        for slot in VALID_SLOTS
+    )
+
+
+def availability_of(*, is_active: bool, stock_quantity: int | None) -> Availability:
+    if not is_active:
+        return "out_of_stock"
+    if stock_quantity is None:
+        return "unknown"
+    return "in_stock" if stock_quantity > 0 else "out_of_stock"

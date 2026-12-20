@@ -1,0 +1,251 @@
+import { HttpAgent, type Message } from '@ag-ui/client'
+import { authorizedFetch } from '../../api/transport'
+import { parseToolResult } from './contracts'
+import type {
+  AgentAdapter,
+  AgentId,
+  AgentRunContext,
+  AgentRunRequest,
+  AgentUiEvent,
+} from './types'
+
+/** Thrown when a run is aborted, so the caller can tell cancellation from failure. */
+export class AgentRunAbortedError extends Error {
+  constructor() {
+    super('AI chat run aborted')
+    this.name = 'AgentRunAbortedError'
+  }
+}
+
+export const TOOL_TO_AGENT: Readonly<Record<string, AgentId>> = {
+  delegate_to_catalog: 'catalog',
+  delegate_to_builder: 'builder',
+  delegate_to_value: 'value',
+}
+
+class StreamHttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super(`AI request failed (${status})`)
+    this.name = 'StreamHttpError'
+    this.status = status
+  }
+}
+
+function errorKeyFor(error: unknown): string {
+  if (error instanceof StreamHttpError) {
+    if (error.status === 429) return 'ai_chat.errors.rateLimited'
+    if (error.status === 503) return 'ai_chat.errors.unavailable'
+    if (error.status === 401 || error.status === 403) return 'ai_chat.errors.unauthorized'
+  }
+  return 'ai_chat.errors.failed'
+}
+
+async function streamingFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+  const response = await authorizedFetch(url, init)
+  if (!response.ok) throw new StreamHttpError(response.status)
+  return response
+}
+
+function historyMessages(request: AgentRunRequest): Message[] {
+  const messages: Message[] = []
+  for (const message of request.history) {
+    const content = message.text.trim()
+    if (!content) continue
+    messages.push({ id: message.id, role: message.role, content })
+  }
+  const attachmentNames = request.attachments.map((item) => item.name).join(', ')
+  const promptText =
+    request.prompt.trim() ||
+    (attachmentNames ? `[Вложение: ${attachmentNames}]` : '')
+  messages.push({ id: `${request.runId}-user`, role: 'user', content: promptText })
+  return messages
+}
+
+function abortable<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) {
+      onAbort()
+      reject(new AgentRunAbortedError())
+      return
+    }
+    const handler = () => {
+      onAbort()
+      reject(new AgentRunAbortedError())
+    }
+    signal.addEventListener('abort', handler, { once: true })
+    promise
+      .then((value) => resolve(value))
+      .catch((error: unknown) => reject(error))
+      .finally(() => signal.removeEventListener('abort', handler))
+  })
+}
+
+/**
+ * Real AG-UI adapter backed by the locally installed `@ag-ui/client` HttpAgent.
+ *
+ * Only official events are consumed: `RUN_STARTED`, `TOOL_CALL_START`,
+ * `TOOL_CALL_RESULT`, `TEXT_MESSAGE_CONTENT`, `RUN_FINISHED`, `RUN_ERROR`.
+ * Specialist activity is created only for real delegation tool calls; text-only
+ * answers never create an agent activity widget or product blocks.
+ */
+export function createAguiAdapter(): AgentAdapter {
+  return {
+    id: 'agui-http-adapter',
+    async run(request: AgentRunRequest, context: AgentRunContext): Promise<void> {
+      const { signal, emit } = context
+      const { runId } = request
+      const controller = new AbortController()
+      let finished = false
+      let cancelled = false
+      let sequence = 0
+
+      const emitSafe = (event: AgentUiEvent) => {
+        if (!cancelled) emit(event)
+      }
+
+      const activeCalls = new Map<
+        string,
+        { toolName: string; agent: AgentId; activityId: string }
+      >()
+
+      const agent = new HttpAgent({
+        url: '/api/v1/ai/chat',
+        threadId: request.threadId,
+        initialMessages: historyMessages(request),
+        fetch: streamingFetch,
+      })
+
+      const forwardedProps: Record<string, unknown> = {
+        locale: request.language === 'en' ? 'en' : 'ru',
+        has_image_attachment: request.attachments.some((item) => item.kind === 'image'),
+      }
+      if (request.draft) forwardedProps.draft = request.draft
+      if (request.previousSnapshot) forwardedProps.previous_snapshot = request.previousSnapshot
+
+      const failRunning = () => {
+        for (const call of activeCalls.values()) {
+          emitSafe({ type: 'activity_failed', runId, activityId: call.activityId })
+        }
+        activeCalls.clear()
+      }
+
+      const run = agent.runAgent(
+        {
+          runId,
+          abortController: controller,
+          forwardedProps,
+          tools: [],
+          context: [],
+        },
+        {
+          onRunStartedEvent() {
+            emitSafe({ type: 'run_started', runId })
+          },
+          onToolCallStartEvent({ event }) {
+            const toolCallId = event.toolCallId || `call-${++sequence}`
+            const agentId = TOOL_TO_AGENT[event.toolCallName]
+            if (!agentId) return
+            const activityId = `${runId}-${toolCallId}`
+            activeCalls.set(toolCallId, {
+              toolName: event.toolCallName,
+              agent: agentId,
+              activityId,
+            })
+            emitSafe({ type: 'activity_started', runId, activityId, agent: agentId })
+          },
+          onToolCallResultEvent({ event }) {
+            const call = activeCalls.get(event.toolCallId)
+            if (!call) return
+            activeCalls.delete(event.toolCallId)
+            const rawContent = event.content
+            const content =
+              typeof rawContent === 'string'
+                ? rawContent
+                : Array.isArray(rawContent)
+                  ? rawContent
+                      .map((part) => (part.type === 'text' ? part.text : ''))
+                      .join('')
+                  : ''
+            const parsed = parseToolResult(
+              call.toolName,
+              content,
+              `${runId}-${event.toolCallId}`,
+            )
+            emitSafe(
+              parsed.failed
+                ? { type: 'activity_failed', runId, activityId: call.activityId }
+                : { type: 'activity_completed', runId, activityId: call.activityId },
+            )
+            for (const result of parsed.results) {
+              emitSafe({ type: 'result', runId, result })
+            }
+          },
+          onTextMessageContentEvent({ event }) {
+            const delta = event.delta
+            if (typeof delta === 'string' && delta.length > 0) {
+              emitSafe({ type: 'text_delta', runId, delta })
+            }
+          },
+          onRunFinishedEvent() {
+            for (const call of activeCalls.values()) {
+              emitSafe({ type: 'activity_completed', runId, activityId: call.activityId })
+            }
+            activeCalls.clear()
+            finished = true
+            emitSafe({ type: 'run_finished', runId })
+          },
+          onRunErrorEvent({ event }) {
+            failRunning()
+            finished = true
+            emitSafe({
+              type: 'run_failed',
+              runId,
+              errorKey: errorKeyFor(new Error(event.message ?? '')),
+            })
+          },
+          onRunFailed({ error }) {
+            failRunning()
+            finished = true
+            emitSafe({ type: 'run_failed', runId, errorKey: errorKeyFor(error) })
+          },
+        },
+      )
+
+      const onAbort = () => {
+        cancelled = true
+        controller.abort()
+        agent.abortRun()
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      try {
+        await abortable(run, signal, () => {
+          cancelled = true
+          agent.abortRun()
+        })
+        if (signal.aborted) throw new AgentRunAbortedError()
+        if (!finished) emitSafe({ type: 'run_finished', runId })
+      } catch (error) {
+        if (error instanceof AgentRunAbortedError || signal.aborted) {
+          throw new AgentRunAbortedError()
+        }
+        if (!finished) {
+          failRunning()
+          emitSafe({ type: 'run_failed', runId, errorKey: errorKeyFor(error) })
+        }
+      } finally {
+        signal.removeEventListener('abort', onAbort)
+      }
+    },
+  }
+}
+
+export const aguiAdapter: AgentAdapter = createAguiAdapter()
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof AgentRunAbortedError ||
+    (typeof error === 'object' && error !== null && (error as { name?: string }).name === 'AgentRunAbortedError')
+  )
+}
