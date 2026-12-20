@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { AgentRunAbortedError, DEMO_STAGES, createMockAgentAdapter } from './mockAdapter'
+import {
+  DEMO_WORKSTATION_BUILD,
+  DEMO_BUILD,
+  selectDemoScenario,
+} from './mockFixtures'
 import type { AgentRunRequest, AgentRunContext, AgentUiEvent } from './types'
 
 const request: AgentRunRequest = {
@@ -21,6 +26,77 @@ function collect(adapter: ReturnType<typeof createMockAgentAdapter>, context: Pa
   })
   return { events, controller, done }
 }
+
+describe('mock agent adapter — demonstration scenarios', () => {
+  it('derives the same scenario from the same prompt', () => {
+    expect(selectDemoScenario('Подбери игровой ПК до 150 000 ₽ для 1440p')).toBe('gaming-build')
+    expect(selectDemoScenario('Что важнее для 1440p: процессор или видеокарта?')).toBe('cpu-gpu-comparison')
+    expect(selectDemoScenario('Собери тихую конфигурацию для работы')).toBe('quiet-workstation')
+    expect(selectDemoScenario('Pick a gaming PC up to 150 000 ₽ for 1440p')).toBe('gaming-build')
+    expect(
+      selectDemoScenario('What matters more for 1440p: the processor or the graphics card?'),
+    ).toBe('cpu-gpu-comparison')
+    expect(selectDemoScenario('Put together a quiet build for work')).toBe('quiet-workstation')
+    // An unrecognised prompt still has to produce something deterministic.
+    expect(selectDemoScenario('привет')).toBe('gaming-build')
+  })
+
+  it('never emits a configuration card for the comparison scenario', async () => {
+    const adapter = createMockAgentAdapter({ stageDelayMs: 0, chunkDelayMs: 0 })
+    const events: AgentUiEvent[] = []
+    await adapter.run(
+      { ...request, prompt: 'Что важнее для 1440p: процессор или видеокарта?' },
+      { signal: new AbortController().signal, emit: (event) => events.push(event) },
+    )
+
+    expect(events[0]).toEqual({ type: 'run_started', runId: 'run-1', agents: ['catalog', 'value'] })
+    const results = events.filter((event) => event.type === 'result')
+    expect(results.some((event) => event.type === 'result' && event.result.kind === 'build')).toBe(false)
+    const text = events
+      .filter((event) => event.type === 'text_delta')
+      .map((event) => (event.type === 'text_delta' ? event.delta : ''))
+      .join('')
+    expect(text).toContain('демонстрационное сравнение')
+  })
+
+  it('answers the quiet workstation prompt with its own build', async () => {
+    const adapter = createMockAgentAdapter({ stageDelayMs: 0, chunkDelayMs: 0 })
+    const events: AgentUiEvent[] = []
+    await adapter.run(
+      { ...request, prompt: 'Собери тихую конфигурацию для работы' },
+      { signal: new AbortController().signal, emit: (event) => events.push(event) },
+    )
+
+    expect(events[0]).toEqual({ type: 'run_started', runId: 'run-1', agents: [...DEMO_STAGES] })
+    const build = events.find(
+      (event) => event.type === 'result' && event.result.kind === 'build',
+    )
+    expect(build && build.type === 'result' && build.result.kind === 'build' && build.result.build).toEqual(
+      DEMO_WORKSTATION_BUILD,
+    )
+    expect(DEMO_WORKSTATION_BUILD.id).not.toBe(DEMO_BUILD.id)
+    const text = events
+      .filter((event) => event.type === 'text_delta')
+      .map((event) => (event.type === 'text_delta' ? event.delta : ''))
+      .join('')
+    expect(text).toContain('тихой рабочей сборки')
+  })
+
+  it('still returns the gaming build for the gaming prompt', async () => {
+    const adapter = createMockAgentAdapter({ stageDelayMs: 0, chunkDelayMs: 0 })
+    const events: AgentUiEvent[] = []
+    await adapter.run(
+      { ...request, prompt: 'Подбери игровой ПК до 150 000 ₽ для 1440p' },
+      { signal: new AbortController().signal, emit: (event) => events.push(event) },
+    )
+    const build = events.find(
+      (event) => event.type === 'result' && event.result.kind === 'build',
+    )
+    expect(build && build.type === 'result' && build.result.kind === 'build' && build.result.build).toEqual(
+      DEMO_BUILD,
+    )
+  })
+})
 
 describe('mock agent adapter', () => {
   it('emits the three agents in order and then the answer, deterministically', async () => {

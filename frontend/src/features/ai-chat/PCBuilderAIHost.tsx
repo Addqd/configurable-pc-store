@@ -1,4 +1,10 @@
-import { useEffect, useSyncExternalStore, type CSSProperties } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { selectSessionPhase, useAccountStore } from '../../stores/accountStore'
 import { notifications } from '../../lib/notifications'
@@ -11,15 +17,72 @@ const SCRIM_ENTER = { duration: 0.22, ease: 'easeOut' } as const
 const SCRIM_EXIT = { duration: 0.16, ease: 'easeOut' } as const
 const INSTANT = { duration: 0 } as const
 
-/**
- * Vertical room the notification stack of the storefront needs per card, plus the
- * 12px gap between cards of the global Toaster. Used only to keep the assistant
- * clear of the bottom-right notifications; the notification system itself is not
- * changed in any way.
- */
-const TOAST_SLOT_PX = 88
-const TOAST_GAP_PX = 12
+/** Gap kept between the notification stack and the assistant widget. */
 const TOAST_CLEARANCE_PX = 12
+/** Fallback per card, used only where no layout can be measured (jsdom). */
+const TOAST_FALLBACK_SLOT_PX = 88
+const TOAST_FALLBACK_GAP_PX = 12
+
+/**
+ * Height the visible notification stack actually occupies, measured from the real
+ * boxes of the Sonner toasts.
+ *
+ * A per-card constant is not enough: a card is 1–2 lines of text plus an optional
+ * action row, so a fixed guess both overlaps tall cards and jumps when it changes.
+ * The toasts are absolutely positioned inside the toaster list, therefore only the
+ * cards themselves can be measured. Returns `null` when nothing can be measured.
+ */
+function measureNotificationStack(): number | null {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null
+  const toasts = Array.from(document.querySelectorAll<HTMLElement>('[data-sonner-toast]')).filter(
+    (element) => element.getAttribute('data-mounted') === 'true',
+  )
+  let top = Number.POSITIVE_INFINITY
+  for (const element of toasts) {
+    const rect = element.getBoundingClientRect()
+    if (rect.height <= 0) continue
+    top = Math.min(top, rect.top)
+  }
+  if (!Number.isFinite(top)) return null
+  return Math.max(0, Math.round(window.innerHeight - top))
+}
+
+/**
+ * Keeps the widget clear of the bottom-right notifications of the storefront.
+ * The notification system keeps its approved coordinates; only the assistant moves.
+ */
+function useNotificationLift(count: number): number {
+  const [measured, setMeasured] = useState<number | null>(null)
+
+  useLayoutEffect(() => {
+    if (count === 0) return
+    const update = () => setMeasured(measureNotificationStack())
+    update()
+    // The card is mounted by the toaster after this commit, and its height settles
+    // once its own enter transition finished: re-measure on the next frame and once
+    // more when the stack has settled.
+    const frame = requestAnimationFrame(update)
+    const settleTimer = setTimeout(update, 260)
+    let observer: ResizeObserver | undefined
+    const list =
+      typeof document === 'undefined'
+        ? null
+        : document.querySelector<HTMLElement>('ol.pc-notification-list')
+    if (list && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(update)
+      observer.observe(list)
+    }
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(settleTimer)
+      observer?.disconnect()
+    }
+  }, [count])
+
+  if (count === 0) return 0
+  if (measured !== null) return measured + TOAST_CLEARANCE_PX
+  return count * TOAST_FALLBACK_SLOT_PX + (count - 1) * TOAST_FALLBACK_GAP_PX + TOAST_CLEARANCE_PX
+}
 
 interface PCBuilderAIHostProps {
   /**
@@ -44,6 +107,7 @@ interface PCBuilderAIHostProps {
 export function PCBuilderAIHost({ hidden = false }: PCBuilderAIHostProps) {
   const mode = useAIChatStore((state) => state.mode)
   const open = useAIChatStore((state) => state.open)
+  const collapse = useAIChatStore((state) => state.collapse)
   const hydrateFor = useAIChatStore((state) => state.hydrateFor)
   const phase = useAccountStore(selectSessionPhase)
   const accountId = useAccountStore((state) => state.activeAccountId)
@@ -56,12 +120,14 @@ export function PCBuilderAIHost({ hidden = false }: PCBuilderAIHostProps) {
     hydrateFor(phase, accountId ?? null)
   }, [phase, accountId, hydrateFor])
 
-  const lift =
-    visibleNotifications.length === 0
-      ? 0
-      : visibleNotifications.length * TOAST_SLOT_PX +
-        (visibleNotifications.length - 1) * TOAST_GAP_PX +
-        TOAST_CLEARANCE_PX
+  // An expanded dialog is a temporary state of the storefront: leaving for a page
+  // that has no assistant folds it back to the floating window, so returning never
+  // pops a modal (and a scroll lock) the visitor did not ask for again.
+  useEffect(() => {
+    if (hidden && mode === 'expanded') collapse()
+  }, [hidden, mode, collapse])
+
+  const lift = useNotificationLift(visibleNotifications.length)
 
   if (hidden) return null
 

@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { z } from 'zod'
 import type { SessionPhase } from '../../stores/accountStore'
 import { getLanguage } from '../../i18n'
-import { releaseAllAttachmentPreviews } from './attachments'
+import { releaseAllAttachmentPreviews, releaseAttachmentPreviews } from './attachments'
 import { AgentRunAbortedError, mockAgentAdapter } from './mockAdapter'
 import type {
   AgentAdapter,
@@ -30,6 +30,23 @@ import type {
 
 export const AI_CHAT_STORAGE_KEY = 'pc-builder-ai-chat'
 const STORAGE_VERSION = 1
+
+/**
+ * The single definition of every persistence limit.
+ *
+ * The in-memory mutators and the snapshot schema read the same numbers, so a state
+ * the application can build is always a state it can read back. With two separate
+ * definitions a long conversation or a long draft produced a snapshot that the
+ * reader then rejected — and threw away together with the whole history.
+ */
+export const AI_CHAT_LIMITS = {
+  draft: 4000,
+  messages: 100,
+  messageText: 20000,
+  attachments: 8,
+  activities: 16,
+  results: 8,
+} as const
 
 /* -------------------------------------------------------------------------- */
 /* Snapshot schema — `sessionStorage` is untrusted input and is validated.     */
@@ -83,10 +100,10 @@ const messageSchema = z.object({
   id: z.string().min(1),
   role: z.enum(['user', 'assistant']),
   createdAt: z.number(),
-  text: z.string().max(20000),
-  attachments: z.array(attachmentSchema).max(8),
-  activities: z.array(activitySchema).max(16),
-  results: z.array(resultSchema).max(8),
+  text: z.string().max(AI_CHAT_LIMITS.messageText),
+  attachments: z.array(attachmentSchema).max(AI_CHAT_LIMITS.attachments),
+  activities: z.array(activitySchema).max(AI_CHAT_LIMITS.activities),
+  results: z.array(resultSchema).max(AI_CHAT_LIMITS.results),
   status: z.enum(['pending', 'complete', 'failed', 'cancelled']),
   errorKey: z.string().max(120).optional(),
   activitiesOpen: z.boolean(),
@@ -96,8 +113,8 @@ const snapshotSchema = z.object({
   version: z.literal(STORAGE_VERSION),
   ownerAccountId: z.string().nullable(),
   threadId: z.string().min(1),
-  draft: z.string().max(4000),
-  messages: z.array(messageSchema).max(100),
+  draft: z.string().max(AI_CHAT_LIMITS.draft),
+  messages: z.array(messageSchema).max(AI_CHAT_LIMITS.messages),
 })
 
 type Snapshot = z.infer<typeof snapshotSchema>
@@ -166,6 +183,14 @@ export interface AIChatState {
   mode: ChatMode
   /** False until the session phase has resolved and the snapshot decision is made. */
   ready: boolean
+  /**
+   * True only when the session phase is definitive (`guest` or `authenticated`).
+   *
+   * While the session cannot be verified (`unavailable`) nothing may be written to
+   * storage: a guest-owned snapshot written there would destroy the conversation a
+   * signed-in visitor still has stored. The conversation stays in memory only.
+   */
+  sessionVerified: boolean
   /** Account the current conversation belongs to (`null` = guest). */
   ownerAccountId: string | null
   threadId: string
@@ -200,9 +225,18 @@ export function setAgentAdapter(next: AgentAdapter | null): void {
 
 const assistantMessageId = (runId: string) => runId
 
+/** Stops the run in flight, so no late event of it can reach a reset conversation. */
+function abortActiveRun(): void {
+  if (!activeRun) return
+  activeRun.controller.abort()
+  activeRun = null
+}
+
 function persist(): void {
-  const { ready, ownerAccountId, threadId, messages, draft } = useAIChatStore.getState()
-  if (!ready) return
+  const { ready, sessionVerified, ownerAccountId, threadId, messages, draft } = useAIChatStore.getState()
+  // Only a definitively resolved session may write: an unverified one must never
+  // replace another owner's stored conversation.
+  if (!ready || !sessionVerified) return
   writeSnapshot({
     version: STORAGE_VERSION,
     ownerAccountId,
@@ -210,6 +244,20 @@ function persist(): void {
     draft,
     messages,
   })
+}
+
+/**
+ * Keeps the message list inside the persisted limit, dropping the oldest turns.
+ * A dropped turn releases the previews of its attachments.
+ */
+function trimMessages(messages: ChatMessage[]): ChatMessage[] {
+  if (messages.length <= AI_CHAT_LIMITS.messages) return messages
+  // Drop whole turns so the list never starts with an orphaned answer.
+  const excess = messages.length - AI_CHAT_LIMITS.messages
+  const dropCount = excess % 2 === 0 ? excess : excess + 1
+  const dropped = messages.slice(0, dropCount)
+  releaseAttachmentPreviews(dropped.flatMap((message) => message.attachments.map((item) => item.id)))
+  return messages.slice(dropCount)
 }
 
 function replaceMessage(
@@ -234,6 +282,7 @@ function addResult(results: readonly ChatResult[], result: ChatResult): ChatResu
 export const useAIChatStore = create<AIChatState>()((set, get) => ({
   mode: 'closed',
   ready: false,
+  sessionVerified: false,
   ownerAccountId: null,
   threadId: nextId('thread'),
   messages: [],
@@ -246,7 +295,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
   collapse: () => set({ mode: 'compact' }),
 
   setDraft: (draft) => {
-    set({ draft })
+    set({ draft: draft.slice(0, AI_CHAT_LIMITS.draft) })
     persist()
   },
 
@@ -264,14 +313,38 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
     // The session is still being resolved: show nothing that could belong to
     // somebody else, and leave storage untouched.
     if (phase === 'restoring') {
-      if (get().ready) set({ ready: false, messages: [], draft: '', pendingRunId: null })
+      if (get().ready) {
+        abortActiveRun()
+        set({ ready: false, sessionVerified: false, messages: [], draft: '', pendingRunId: null })
+      }
       return
     }
+
+    // The session could not be verified (network or server problem). Nothing may be
+    // shown or written: the stored conversation may belong to the signed-in visitor
+    // and must survive this transient failure. The chat stays usable in memory.
+    if (phase === 'unavailable') {
+      const current = get()
+      if (current.ready && current.ownerAccountId === null && !current.sessionVerified) return
+      abortActiveRun()
+      releaseAllAttachmentPreviews()
+      set({
+        ready: true,
+        sessionVerified: false,
+        ownerAccountId: null,
+        threadId: nextId('thread'),
+        messages: [],
+        draft: '',
+        pendingRunId: null,
+      })
+      return
+    }
+
     const owner = phase === 'authenticated' ? accountId : null
     const current = get()
     // Already resolved for this owner: a re-run of the effect must not reset a
     // live conversation or interrupt a running response.
-    if (current.ready && current.ownerAccountId === owner) return
+    if (current.ready && current.sessionVerified && current.ownerAccountId === owner) return
 
     const snapshot = readSnapshot()
     if (snapshot && snapshot.ownerAccountId === owner) {
@@ -289,6 +362,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       )
       set({
         ready: true,
+        sessionVerified: true,
         ownerAccountId: owner,
         threadId: snapshot.threadId,
         messages,
@@ -298,25 +372,25 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       return
     }
 
-    // Never show another owner's history. The snapshot of a signed-in visitor is
-    // kept while the session could not be verified (`unavailable`), because the
-    // visitor may well be its owner once the server answers.
+    // Never show another owner's history.
+    abortActiveRun()
     releaseAllAttachmentPreviews()
     set({
       ready: true,
+      sessionVerified: true,
       ownerAccountId: owner,
       threadId: nextId('thread'),
       messages: [],
       draft: '',
       pendingRunId: null,
     })
-    if (snapshot && phase !== 'unavailable') clearSnapshot()
+    if (snapshot) clearSnapshot()
   },
 
   send: ({ text, attachments = [] }) => {
     const state = get()
     if (!state.ready || state.pendingRunId) return null
-    const prompt = text.trim()
+    const prompt = text.trim().slice(0, AI_CHAT_LIMITS.messageText)
     if (!prompt && attachments.length === 0) return null
 
     const runId = nextId('run')
@@ -326,7 +400,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       role: 'user',
       createdAt: now,
       text: prompt,
-      attachments: [...attachments],
+      attachments: attachments.slice(0, AI_CHAT_LIMITS.attachments),
       activities: [],
       results: [],
       status: 'complete',
@@ -345,7 +419,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
     }
     const history = state.messages
     set({
-      messages: [...history, userMessage, assistantMessage],
+      messages: trimMessages([...history, userMessage, assistantMessage]),
       draft: '',
       pendingRunId: runId,
     })
@@ -357,7 +431,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       runId,
       threadId: state.threadId,
       prompt,
-      attachments: [...attachments],
+      attachments: userMessage.attachments,
       language: getLanguage(),
       history,
     }
@@ -381,15 +455,12 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
   cancelRun: () => {
     const runId = get().pendingRunId
     if (!runId) return
-    activeRun?.controller.abort()
+    abortActiveRun()
     get().applyEvent({ type: 'run_cancelled', runId })
   },
 
   clearConversation: () => {
-    if (activeRun) {
-      activeRun.controller.abort()
-      activeRun = null
-    }
+    abortActiveRun()
     releaseAllAttachmentPreviews()
     set({
       messages: [],
@@ -409,7 +480,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
 
     switch (event.type) {
       case 'run_started': {
-        const planned = event.agents ?? []
+        const planned = (event.agents ?? []).slice(0, AI_CHAT_LIMITS.activities)
         set({
           messages: replaceMessage(state.messages, messageId, (message) => ({
             ...message,
@@ -434,7 +505,10 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
                       ? { ...activity, state: 'running' as const }
                       : activity,
                   )
-                : [...activities, { id: event.activityId, agent: event.agent, state: 'running' as const }]
+                : [
+                    ...activities,
+                    { id: event.activityId, agent: event.agent, state: 'running' as const },
+                  ].slice(-AI_CHAT_LIMITS.activities)
             }),
           ),
         })
@@ -458,7 +532,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         set({
           messages: replaceMessage(state.messages, messageId, (message) => ({
             ...message,
-            text: message.text + event.delta,
+            text: (message.text + event.delta).slice(0, AI_CHAT_LIMITS.messageText),
           })),
         })
         break
@@ -467,7 +541,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         set({
           messages: replaceMessage(state.messages, messageId, (message) => ({
             ...message,
-            results: addResult(message.results, event.result),
+            results: addResult(message.results, event.result).slice(-AI_CHAT_LIMITS.results),
           })),
         })
         break
@@ -510,14 +584,15 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         break
       }
     }
-    persist()
+    // A streamed token is not a persistence event: writing the whole snapshot on
+    // every token rewrites the same history dozens of times per answer and stalls the
+    // tab. The text is stored when the turn settles (`run_finished` / `run_failed` /
+    // `run_cancelled`), and a reload during streaming restores the turn as cancelled.
+    if (event.type !== 'text_delta') persist()
   },
 
   dispose: () => {
-    if (activeRun) {
-      activeRun.controller.abort()
-      activeRun = null
-    }
+    abortActiveRun()
     releaseAllAttachmentPreviews()
     set({ messages: [], draft: '', pendingRunId: null, mode: 'closed' })
   },
@@ -528,16 +603,14 @@ export const selectIsProcessing = (state: AIChatState): boolean => state.pending
 
 /** Test-only seam: the store is a module singleton, exactly like the app has one. */
 export function resetAIChatStore(): void {
-  if (activeRun) {
-    activeRun.controller.abort()
-    activeRun = null
-  }
+  abortActiveRun()
   releaseAllAttachmentPreviews()
   adapter = mockAgentAdapter
   clearSnapshot()
   useAIChatStore.setState({
     mode: 'closed',
     ready: false,
+    sessionVerified: false,
     ownerAccountId: null,
     threadId: nextId('thread'),
     messages: [],

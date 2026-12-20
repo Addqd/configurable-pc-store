@@ -140,10 +140,13 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
 
   const handleSuggestion = useCallback(
     (text: string) => {
-      setDraft(text)
+      // A starter is a send, not a draft: the message becomes a user turn and the
+      // mock run starts at once. `send` refuses a second run while one is pending.
+      if (processing) return
+      send({ text })
       setSuggestionFocus((value) => value + 1)
     },
-    [setDraft],
+    [processing, send],
   )
 
   const transition = shouldReduceMotion ? INSTANT_TRANSITION : LAYOUT_TRANSITION
@@ -151,11 +154,14 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
   return (
     <motion.div
       ref={panelRef}
+      // One animator only: Motion animates the panel's geometry change with `layout`.
+      // The enter/exit part is opacity-only -- animating `scale` here would compete
+      // with the scale transform the layout projection itself applies.
       layout
       transition={transition}
-      initial={{ opacity: 0, scale: shouldReduceMotion ? 1 : 0.95 }}
-      animate={{ opacity: 1, scale: 1, transition }}
-      exit={{ opacity: 0, scale: shouldReduceMotion ? 1 : 0.95, transition }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1, transition }}
+      exit={{ opacity: 0, transition }}
       role={expanded ? 'dialog' : 'region'}
       aria-modal={expanded ? true : undefined}
       aria-labelledby={titleId}
@@ -180,6 +186,7 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
       <AIChatMessages
         messages={messages}
         ready={ready}
+        mode={mode}
         suggestions={suggestions}
         onSuggestion={handleSuggestion}
         onToggleActivities={toggleActivities}

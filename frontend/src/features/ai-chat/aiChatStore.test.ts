@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  AI_CHAT_LIMITS,
   AI_CHAT_STORAGE_KEY,
   resetAIChatStore,
   setAgentAdapter,
@@ -247,6 +248,35 @@ describe('AI chat store — session and account isolation', () => {
     expect(sessionStorage.getItem(AI_CHAT_STORAGE_KEY)).not.toBeNull()
   })
 
+  it('never overwrites a stored account conversation while the session is unverified', async () => {
+    setAgentAdapter(createMockAgentAdapter({ stageDelayMs: 0, chunkDelayMs: 0 }))
+    useAIChatStore.getState().hydrateFor('authenticated', 'account-a')
+    useAIChatStore.getState().send({ text: 'Разговор аккаунта A' })
+    await flush()
+    const storedBefore = sessionStorage.getItem(AI_CHAT_STORAGE_KEY)
+    expect(storedBefore).toContain('Разговор аккаунта A')
+
+    // Reload while the server cannot answer: the phase is `unavailable`.
+    resetAIChatStore()
+    // `resetAIChatStore` restores the default adapter, so the fast one is bound again.
+    setAgentAdapter(createMockAgentAdapter({ stageDelayMs: 0, chunkDelayMs: 0 }))
+    sessionStorage.setItem(AI_CHAT_STORAGE_KEY, storedBefore as string)
+    useAIChatStore.getState().hydrateFor('unavailable', null)
+    expect(useAIChatStore.getState().sessionVerified).toBe(false)
+
+    // The visitor can still use the assistant, but nothing may be persisted.
+    useAIChatStore.getState().send({ text: 'Гостевое сообщение' })
+    await flush()
+    useAIChatStore.getState().setDraft('черновик')
+    expect(sessionStorage.getItem(AI_CHAT_STORAGE_KEY)).toBe(storedBefore)
+
+    // Once the session is verified again, the original conversation is restored.
+    useAIChatStore.getState().hydrateFor('authenticated', 'account-a')
+    expect(useAIChatStore.getState().messages.map((message) => message.text)).toContain(
+      'Разговор аккаунта A',
+    )
+  })
+
   it('reports an interrupted response as cancelled after a reload', () => {
     resetAIChatStore()
     sessionStorage.setItem(
@@ -326,6 +356,103 @@ describe('AI chat store — session and account isolation', () => {
     const stored = JSON.parse(sessionStorage.getItem(AI_CHAT_STORAGE_KEY) ?? '{}')
     expect(stored.messages).toHaveLength(0)
     expect(stored.draft).toBe('')
+  })
+})
+
+describe('AI chat store — persistence limits', () => {
+  it('truncates the draft to the persisted limit instead of storing an unreadable one', () => {
+    useAIChatStore.getState().setDraft('я'.repeat(AI_CHAT_LIMITS.draft + 500))
+    expect(useAIChatStore.getState().draft).toHaveLength(AI_CHAT_LIMITS.draft)
+
+    const stored = JSON.parse(sessionStorage.getItem(AI_CHAT_STORAGE_KEY) ?? '{}')
+    expect(stored.draft).toHaveLength(AI_CHAT_LIMITS.draft)
+
+    // The snapshot the store wrote is one the store can read back.
+    resetAIChatStore()
+    sessionStorage.setItem(AI_CHAT_STORAGE_KEY, JSON.stringify(stored))
+    useAIChatStore.getState().hydrateFor('guest', null)
+    expect(useAIChatStore.getState().draft).toHaveLength(AI_CHAT_LIMITS.draft)
+  })
+
+  it('keeps the message list inside the limit and keeps whole turns', async () => {
+    // A minimal adapter: this case is about the list limit, not about streaming.
+    setAgentAdapter({
+      id: 'minimal',
+      run: async (request, { emit }) => {
+        emit({ type: 'run_started', runId: request.runId, agents: ['catalog'] })
+        emit({ type: 'run_finished', runId: request.runId })
+      },
+    })
+    /** Drains the zero-delay run of the last send. */
+    const settle = async () => {
+      for (let tick = 0; tick < 200 && useAIChatStore.getState().pendingRunId !== null; tick += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+    }
+
+    const turns = AI_CHAT_LIMITS.messages / 2 + 3
+    for (let index = 0; index < turns; index += 1) {
+      useAIChatStore.getState().send({ text: `Сообщение ${index}` })
+      await settle()
+    }
+
+    const messages = useAIChatStore.getState().messages
+    expect(messages).toHaveLength(AI_CHAT_LIMITS.messages)
+    // Whole turns are dropped, so the list still starts with a user message.
+    expect(messages[0].role).toBe('user')
+    expect(messages[0].text).toBe('Сообщение 3')
+
+    const stored = JSON.parse(sessionStorage.getItem(AI_CHAT_STORAGE_KEY) ?? '{}')
+    expect(stored.messages).toHaveLength(AI_CHAT_LIMITS.messages)
+
+    resetAIChatStore()
+    sessionStorage.setItem(AI_CHAT_STORAGE_KEY, JSON.stringify(stored))
+    useAIChatStore.getState().hydrateFor('guest', null)
+    expect(useAIChatStore.getState().messages).toHaveLength(AI_CHAT_LIMITS.messages)
+  })
+
+  it('caps a streamed answer at the persisted text limit', async () => {
+    setAgentAdapter({
+      id: 'long-answer',
+      run: async (request, { emit }) => {
+        emit({ type: 'run_started', runId: request.runId, agents: [] })
+        emit({ type: 'text_delta', runId: request.runId, delta: 'а'.repeat(AI_CHAT_LIMITS.messageText + 100) })
+        emit({ type: 'run_finished', runId: request.runId })
+      },
+    })
+    useAIChatStore.getState().send({ text: 'Длинный ответ' })
+    await flush()
+
+    expect(useAIChatStore.getState().messages[1].text).toHaveLength(AI_CHAT_LIMITS.messageText)
+    const stored = JSON.parse(sessionStorage.getItem(AI_CHAT_STORAGE_KEY) ?? '{}')
+    expect(stored.messages[1].text).toHaveLength(AI_CHAT_LIMITS.messageText)
+  })
+
+  it('caps results and activities of one message at their limits', async () => {
+    setAgentAdapter({
+      id: 'many-results',
+      run: async (request, { emit }) => {
+        const { runId } = request
+        emit({
+          type: 'run_started',
+          runId,
+          agents: Array.from({ length: AI_CHAT_LIMITS.activities + 5 }, () => 'catalog' as const),
+        })
+        for (let index = 0; index < AI_CHAT_LIMITS.results + 4; index += 1) {
+          emit({ type: 'result', runId, result: { kind: 'products', id: `p-${index}`, products: [] } })
+        }
+        emit({ type: 'run_finished', runId })
+      },
+    })
+    useAIChatStore.getState().send({ text: 'Много результатов' })
+    await flush()
+
+    const assistant = useAIChatStore.getState().messages[1]
+    expect(assistant.activities).toHaveLength(AI_CHAT_LIMITS.activities)
+    expect(assistant.results).toHaveLength(AI_CHAT_LIMITS.results)
+    const stored = JSON.parse(sessionStorage.getItem(AI_CHAT_STORAGE_KEY) ?? '{}')
+    expect(stored.messages[1].activities).toHaveLength(AI_CHAT_LIMITS.activities)
+    expect(stored.messages[1].results).toHaveLength(AI_CHAT_LIMITS.results)
   })
 })
 

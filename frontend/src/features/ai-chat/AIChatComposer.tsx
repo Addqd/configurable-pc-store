@@ -39,6 +39,9 @@ interface AIChatComposerProps {
 /** Images only in Phase 1; the picker mirrors the accepted types. */
 const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
 
+/** Height at which the field stops growing and scrolls internally (matches the CSS). */
+const MAX_INPUT_HEIGHT = 132
+
 export function AIChatComposer({
   draft,
   onDraftChange,
@@ -73,11 +76,24 @@ export function AIChatComposer({
     textareaRef.current?.focus({ preventScroll: true })
   }, [focusToken])
 
+  /**
+   * Grows the field to its content, up to the maximum height.
+   *
+   * `scrollHeight` excludes the borders, while the field is `border-box`: adding the
+   * border back is what stops the one-pixel grow/shrink loop the old arithmetic
+   * produced on every keystroke.
+   */
   const resize = useCallback(() => {
     const element = textareaRef.current
     if (!element) return
+    const styles = getComputedStyle(element)
+    const borderY =
+      (Number.parseFloat(styles.borderTopWidth) || 0) + (Number.parseFloat(styles.borderBottomWidth) || 0)
     element.style.height = 'auto'
-    element.style.height = `${Math.min(element.scrollHeight, 132)}px`
+    const next = Math.min(element.scrollHeight + borderY, MAX_INPUT_HEIGHT)
+    element.style.height = `${next}px`
+    // Only a field that really overflows scrolls, and its scrollbar stays hidden.
+    element.style.overflowY = element.scrollHeight + borderY > MAX_INPUT_HEIGHT ? 'auto' : 'hidden'
   }, [])
 
   useEffect(() => {
@@ -111,6 +127,9 @@ export function AIChatComposer({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey) return
+    // An Enter that confirms an IME composition is not a send: the visitor is still
+    // composing a word (Chrome reports keyCode 229 for those events).
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
     event.preventDefault()
     submit()
   }

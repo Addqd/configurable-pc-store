@@ -22,19 +22,31 @@ export function AIBuildPreview({ build, onClose }: AIBuildPreviewProps) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
   const ref = useRef<HTMLDivElement>(null)
+  /**
+   * The latest close callback without re-running the mount effect.
+   *
+   * The parent recreates `onClose` on every render (every streamed token re-renders
+   * it), so an effect that depended on it would re-run constantly and pull the
+   * keyboard out of the composer mid-typing.
+   */
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useEffect(() => {
-    ref.current?.focus({ preventScroll: false })
+    // Focus once, when the preview appears, and without scrolling the panel.
+    ref.current?.focus({ preventScroll: true })
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       // Only the confirmation that owns the keyboard answers Escape.
       if (!ref.current?.contains(document.activeElement)) return
       event.stopPropagation()
-      onClose()
+      onCloseRef.current()
     }
     document.addEventListener('keydown', handleKeyDown, true)
     return () => document.removeEventListener('keydown', handleKeyDown, true)
-  }, [onClose])
+  }, [])
 
   return (
     <div

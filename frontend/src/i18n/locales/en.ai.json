@@ -63,10 +63,13 @@
       "gpu": "Graphics card",
       "ram": "Memory",
       "motherboard": "Motherboard",
-      "psu": "Power supply"
+      "psu": "Power supply",
+      "cooler": "Cooling",
+      "ssd": "Storage"
     },
     "build": {
       "title": "A build option is ready",
+      "titleWorkstation": "A quiet build option is ready",
       "slot": {
         "cpu": "Processor",
         "gpu": "Graphics card",

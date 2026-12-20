@@ -1,14 +1,22 @@
-import { DEMO_BUILD, DEMO_PRODUCTS } from './mockFixtures'
-import type { AgentAdapter, AgentId, AgentRunContext, AgentRunRequest } from './types'
+import {
+  DEMO_ANSWER_TEXT,
+  DEMO_BUILD,
+  DEMO_COMPARISON_PRODUCTS,
+  DEMO_PRODUCTS,
+  DEMO_WORKSTATION_BUILD,
+  DEMO_WORKSTATION_PRODUCTS,
+  selectDemoScenario,
+  type DemoScenario,
+} from './mockFixtures'
+import type { AgentAdapter, AgentId, AgentRunContext, AgentRunRequest, ChatResult } from './types'
 
 /**
  * Deterministic demonstration adapter for Phase 1.
  *
- * It performs no search, no compatibility check and no language-model call: the
- * three stages, their timing and the answer are fixed fixtures that make the agent
- * activity visible. Everything it emits goes through the same `AgentUiEvent`
- * contract a real adapter will use, so replacing it in Phase 2 touches nothing but
- * this boundary.
+ * It performs no search, no compatibility check and no language-model call. The
+ * prompt only selects one of three fixed demonstration scenarios, and everything it
+ * emits goes through the same `AgentUiEvent` contract a real adapter will use, so
+ * replacing it in Phase 2 touches nothing but this boundary.
  */
 
 /** Thrown when a run is aborted, so the caller can tell cancellation from failure. */
@@ -19,14 +27,15 @@ export class AgentRunAbortedError extends Error {
   }
 }
 
-/** Demo answer per language: content produced by the mock agent, not UI chrome. */
-export const DEMO_ANSWER_TEXT: Readonly<Record<string, string>> = {
-  ru: 'Подобрала комплектующие в рамках бюджета, проверила совместимость и оценила возможные компромиссы. Перед применением потребуется подтвердить выбранные позиции.',
-  en: 'Selected components within the budget, checked compatibility and weighed the trade-offs. Applying the suggestion requires confirming the chosen parts.',
-}
-
-/** The three stages of one demonstration run, in their chronological order. */
+/** Stages of the default (gaming build) demonstration run, in chronological order. */
 export const DEMO_STAGES: readonly AgentId[] = ['catalog', 'builder', 'value']
+
+/** Stages of each demonstration scenario. A comparison never runs the builder stage. */
+export const SCENARIO_STAGES: Readonly<Record<DemoScenario, readonly AgentId[]>> = {
+  'gaming-build': DEMO_STAGES,
+  'cpu-gpu-comparison': ['catalog', 'value'],
+  'quiet-workstation': DEMO_STAGES,
+}
 
 export interface MockAgentAdapterOptions {
   /** Time each stage stays "running". */
@@ -35,8 +44,46 @@ export interface MockAgentAdapterOptions {
   chunkDelayMs?: number
   /** Fail the run while the stage with this index is running (tests/demo states). */
   failAtStage?: number
-  /** Answer text per language; defaults to `DEMO_ANSWER_TEXT`. */
-  answerText?: Readonly<Record<string, string>>
+  /** Force a scenario instead of deriving it from the prompt (tests). */
+  scenario?: DemoScenario
+}
+
+interface ScenarioPlan {
+  stages: readonly AgentId[]
+  /** Results emitted before the text stream, so a card fills while it is on screen. */
+  resultsBeforeText: ChatResult[]
+  resultsAfterText: ChatResult[]
+  text: Readonly<Record<string, string>>
+}
+
+function planFor(scenario: DemoScenario, runId: string): ScenarioPlan {
+  const text = DEMO_ANSWER_TEXT[scenario]
+  const stages = SCENARIO_STAGES[scenario]
+
+  if (scenario === 'cpu-gpu-comparison') {
+    return {
+      stages,
+      // A conceptual comparison produces no configuration card at all.
+      resultsBeforeText: [],
+      resultsAfterText: [
+        {
+          kind: 'products',
+          id: `${runId}-products`,
+          products: [...DEMO_COMPARISON_PRODUCTS],
+        },
+      ],
+      text,
+    }
+  }
+
+  const build = scenario === 'quiet-workstation' ? DEMO_WORKSTATION_BUILD : DEMO_BUILD
+  const products = scenario === 'quiet-workstation' ? DEMO_WORKSTATION_PRODUCTS : DEMO_PRODUCTS
+  return {
+    stages,
+    resultsBeforeText: [{ kind: 'build', id: `${runId}-build`, build }],
+    resultsAfterText: [{ kind: 'products', id: `${runId}-products`, products: [...products] }],
+    text,
+  }
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -71,17 +118,19 @@ export function createMockAgentAdapter(options: MockAgentAdapterOptions = {}): A
   const stageDelayMs = options.stageDelayMs ?? 1100
   const chunkDelayMs = options.chunkDelayMs ?? 90
   const failAtStage = options.failAtStage
-  const answerText = options.answerText ?? DEMO_ANSWER_TEXT
 
   return {
     id: 'mock-agent-adapter',
     async run(request: AgentRunRequest, context: AgentRunContext): Promise<void> {
       const { signal, emit } = context
       const { runId } = request
-      emit({ type: 'run_started', runId, agents: [...DEMO_STAGES] })
+      const scenario = options.scenario ?? selectDemoScenario(request.prompt)
+      const plan = planFor(scenario, runId)
 
-      for (let index = 0; index < DEMO_STAGES.length; index += 1) {
-        const agent = DEMO_STAGES[index]
+      emit({ type: 'run_started', runId, agents: [...plan.stages] })
+
+      for (let index = 0; index < plan.stages.length; index += 1) {
+        const agent = plan.stages[index]
         const activityId = `${runId}-${agent}`
         emit({ type: 'activity_started', runId, activityId, agent })
         await delay(stageDelayMs, signal)
@@ -93,21 +142,19 @@ export function createMockAgentAdapter(options: MockAgentAdapterOptions = {}): A
         emit({ type: 'activity_completed', runId, activityId })
       }
 
-      // The build card appears first so the streamed paragraph fills a section
-      // that is already on screen instead of jumping into a new card at the end.
-      emit({ type: 'result', runId, result: { kind: 'build', id: `${runId}-build`, build: DEMO_BUILD } })
+      for (const result of plan.resultsBeforeText) {
+        emit({ type: 'result', runId, result })
+      }
 
-      const text = answerText[request.language] ?? answerText.en ?? ''
+      const text = plan.text[request.language] ?? plan.text.en ?? ''
       for (const chunk of chunkText(text)) {
         await delay(chunkDelayMs, signal)
         emit({ type: 'text_delta', runId, delta: chunk })
       }
 
-      emit({
-        type: 'result',
-        runId,
-        result: { kind: 'products', id: `${runId}-products`, products: [...DEMO_PRODUCTS] },
-      })
+      for (const result of plan.resultsAfterText) {
+        emit({ type: 'result', runId, result })
+      }
       emit({ type: 'run_finished', runId })
     },
   }

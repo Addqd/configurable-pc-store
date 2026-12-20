@@ -8,6 +8,7 @@ import { resetAttachmentRegistry } from './attachments'
 import { createMockAgentAdapter } from './mockAdapter'
 import { useAccountStore } from '../../stores/accountStore'
 import { useBuilderStore } from '../../stores/builderStore'
+import { notifications } from '../../lib/notifications'
 
 const FAST = { stageDelayMs: 0, chunkDelayMs: 0 }
 
@@ -167,14 +168,69 @@ describe('PC Builder AI host — launcher, compact and expanded states', () => {
 })
 
 describe('PC Builder AI host — conversation', () => {
-  it('shows the welcome state and inserts a starter into the composer', async () => {
+  it('sends the chosen starter immediately and starts the run', async () => {
+    setAgentAdapter(createMockAgentAdapter({ stageDelayMs: 30, chunkDelayMs: 5 }))
     renderHost()
     openChat()
     await waitFor(() => expect(panel()).not.toBeNull())
 
     expect(screen.getByText('Чем помочь со сборкой?')).toBeTruthy()
     fireEvent.click(screen.getByText('Подбери игровой ПК до 150 000 ₽ для 1440p'))
-    expect(input().value).toBe('Подбери игровой ПК до 150 000 ₽ для 1440p')
+
+    // No second click on Send: the starter is a user turn and the run is running.
+    expect(useAIChatStore.getState().messages).toHaveLength(2)
+    expect(useAIChatStore.getState().messages[0]).toMatchObject({
+      role: 'user',
+      text: 'Подбери игровой ПК до 150 000 ₽ для 1440p',
+    })
+    expect(useAIChatStore.getState().pendingRunId).not.toBeNull()
+    expect(input().value).toBe('')
+    expect(await screen.findByText('Ход работы')).toBeTruthy()
+  })
+
+  it('never starts a second run when a starter is clicked again while one is pending', async () => {
+    setAgentAdapter(createMockAgentAdapter({ stageDelayMs: 400, chunkDelayMs: 5 }))
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+
+    const starter = screen.getByText('Собери тихую конфигурацию для работы')
+    fireEvent.click(starter)
+    const runAfterFirstClick = useAIChatStore.getState().pendingRunId
+    // The welcome state is gone, but a programmatic second send must be refused too.
+    expect(useAIChatStore.getState().send({ text: 'Собери тихую конфигурацию для работы' })).toBeNull()
+    expect(useAIChatStore.getState().messages).toHaveLength(2)
+    expect(useAIChatStore.getState().pendingRunId).toBe(runAfterFirstClick)
+  })
+
+  it('answers each starter with its own demonstration scenario', async () => {
+    setAgentAdapter(createMockAgentAdapter(FAST))
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+
+    // 1. gaming build → build card
+    fireEvent.click(screen.getByText('Подбери игровой ПК до 150 000 ₽ для 1440p'))
+    expect(await screen.findByText('Вариант сборки подготовлен')).toBeTruthy()
+    await waitFor(() => expect(useAIChatStore.getState().pendingRunId).toBeNull())
+
+    // 2. comparison → no configuration card at all
+    useAIChatStore.getState().clearConversation()
+    await waitFor(() => expect(screen.getByText('Чем помочь со сборкой?')).toBeTruthy())
+    fireEvent.click(screen.getByText('Что важнее для 1440p: процессор или видеокарта?'))
+    expect(await screen.findByText(/Это демонстрационное сравнение/)).toBeTruthy()
+    expect(screen.queryByText('Вариант сборки подготовлен')).toBeNull()
+    expect(screen.queryByText('Посмотреть вариант')).toBeNull()
+    await waitFor(() => expect(useAIChatStore.getState().pendingRunId).toBeNull())
+
+    // 3. quiet workstation → its own build, not the gaming one
+    useAIChatStore.getState().clearConversation()
+    await waitFor(() => expect(screen.getByText('Чем помочь со сборкой?')).toBeTruthy())
+    fireEvent.click(screen.getByText('Собери тихую конфигурацию для работы'))
+    expect(await screen.findByText('Вариант тихой сборки подготовлен')).toBeTruthy()
+    expect(screen.queryByText('Вариант сборки подготовлен')).toBeNull()
+    expect(await screen.findByText('Demo CPU X16-7950')).toBeTruthy()
+    expect(screen.getByText(/Demo SSD 2 TB NVMe Gen4/)).toBeTruthy()
   })
 
   it('sends on Enter, keeps Shift+Enter for a newline and shows the mock activity', async () => {
@@ -364,6 +420,83 @@ describe('PC Builder AI host — results never touch the builder', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Понятно' }))
     await waitFor(() => expect(screen.queryByText('Демонстрационный вариант сборки')).toBeNull())
     expect(JSON.stringify(useBuilderStore.getState())).toBe(builderBefore)
+  })
+})
+
+describe('PC Builder AI host — launcher and focus behaviour', () => {
+  it('shows only the robot icon, with an accessible name and tooltip', () => {
+    renderHost()
+    const button = launcher() as HTMLElement
+    expect(button.textContent?.trim()).toBe('')
+    expect(button.getAttribute('aria-label')).toBe('Открыть PC Builder AI')
+    expect(button.getAttribute('title')).toBe('Открыть PC Builder AI')
+    expect(button.querySelector('svg')).not.toBeNull()
+  })
+
+  it('does not steal the keyboard while a response streams and the preview is open', async () => {
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+    await sendMessage('Сборка')
+    await screen.findByText('Вариант сборки подготовлен')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Посмотреть вариант' }))
+    await screen.findByText('Демонстрационный вариант сборки')
+    // The preview focuses itself once, when it appears.
+    expect(document.activeElement?.className).toContain('pc-ai-preview')
+
+    // Typing re-renders the panel: the keyboard must stay in the composer.
+    input().focus()
+    fireEvent.change(input(), { target: { value: 'печатаю' } })
+    fireEvent.change(input(), { target: { value: 'печатаю дальше' } })
+    expect(document.activeElement).toBe(input())
+  })
+
+  it('ignores Enter that only confirms an IME composition', async () => {
+    renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+
+    fireEvent.change(input(), { target: { value: 'にほん' } })
+    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 229, isComposing: true })
+    expect(useAIChatStore.getState().messages).toHaveLength(0)
+
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(useAIChatStore.getState().messages).toHaveLength(2)
+  })
+})
+
+describe('PC Builder AI host — visibility and notifications', () => {
+  it('folds an expanded dialog back to the floating window when the host is hidden', async () => {
+    const { rerender } = renderHost()
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
+    fireEvent.click(screen.getByLabelText('Развернуть окно'))
+    await waitFor(() => expect(panel()?.dataset.mode).toBe('expanded'))
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <PCBuilderAIHost hidden />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(useAIChatStore.getState().mode).toBe('compact'))
+    expect(document.body.style.overflow).toBe('')
+  })
+
+  it('lifts the widget by the notification stack while notifications are visible', async () => {
+    renderHost()
+    await waitFor(() => expect(launcher()).not.toBeNull())
+    const host = screen.getByTestId('ai-chat-host')
+    expect(host.style.getPropertyValue('--pc-ai-lift')).toBe('0px')
+
+    await act(async () => {
+      notifications.info('notifications.account.saved', { session: null })
+    })
+
+    // No layout exists in jsdom, so the deterministic fallback applies.
+    await waitFor(() => expect(host.style.getPropertyValue('--pc-ai-lift')).toBe('100px'))
   })
 })
 

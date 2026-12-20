@@ -6,17 +6,12 @@
    the `.dark` class on <html> and CSS variables.
 
    Layout scale: `--pc-ai-u` is the single unit of the chat's inner geometry. It is
-   1px in the floating window and 1.2px in the centred dialog — the proportion the
-   two desktop references show — and it is a registered custom property, so the
-   change interpolates together with the panel's layout animation instead of
-   snapping. Under `prefers-reduced-motion` it changes instantly.
+   one static value in both modes. It is deliberately NOT transitioned: an
+   interpolated scale invalidates the layout of the whole subtree on every frame
+   while Motion measures and projects the panel's own geometry, which is what made
+   the panel visibly jerk and resize. Internal dimensions stay stable during the
+   outer geometry animation.
    ========================================================================== */
-
-@property --pc-ai-u {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 1;
-}
 
 /* One fixed layer for the whole feature: above the storefront header (50) and
    filter drawers (60), below the global Toaster (65) and below every modal of the
@@ -80,7 +75,7 @@
    -------------------------------------------------------------------------- */
 
 .pc-ai-panel {
-  --pc-ai-u: 0.9;
+  --pc-ai-u: 0.92;
   position: absolute;
   display: flex;
   flex-direction: column;
@@ -91,7 +86,6 @@
   color: var(--color-text-primary);
   box-shadow: var(--pc-ai-shadow);
   font-family: var(--font-sans);
-  transition: --pc-ai-u 300ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .pc-ai-panel:focus {
@@ -106,17 +100,14 @@
   max-width: calc(100vw - 32px);
   max-height: calc(100dvh - 48px - var(--pc-ai-lift, 0px));
   border-radius: 16px;
-  transform-origin: bottom right;
 }
 
 .pc-ai-panel--expanded {
-  --pc-ai-u: 0.95;
   inset: 0;
   margin: auto;
   width: min(900px, calc(100vw - 48px));
   height: min(700px, calc(100dvh - 48px));
   border-radius: 18px;
-  transform-origin: center;
 }
 
 .pc-ai-visually-hidden {
@@ -226,6 +217,10 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Scroll position is owned by the follow-bottom logic: browser scroll anchoring
+     would otherwise shift the view whenever content above the fold changes height
+     (a foldable activity block, a growing card) and fight that logic. */
+  overflow-anchor: none;
   display: flex;
   flex-direction: column;
   gap: calc(14px * var(--pc-ai-u));
@@ -324,6 +319,10 @@
   align-items: flex-start;
   gap: calc(8px * var(--pc-ai-u));
   padding: calc(6px * var(--pc-ai-u)) 0;
+  /* The welcome block keeps a readable measure in the wide dialog instead of
+     stretching its starters across the whole 900px panel. */
+  width: 100%;
+  max-width: 560px;
 }
 
 .pc-ai-welcome__icon {
@@ -828,9 +827,9 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: calc(36px * var(--pc-ai-u));
-  height: calc(36px * var(--pc-ai-u));
-  border-radius: calc(9px * var(--pc-ai-u));
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
 }
 
 .pc-ai-composer__attach {
@@ -867,17 +866,28 @@
 .pc-ai-composer__input {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: calc(36px * var(--pc-ai-u));
-  max-height: calc(132px * var(--pc-ai-u));
+  min-height: 36px;
+  max-height: 132px;
   resize: none;
+  /* The field never paints a scrollbar: it grows to its content up to the maximum
+     height and only then scrolls internally, without arrows or a gutter. */
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   border: 1px solid var(--pc-ai-input-border);
-  border-radius: calc(9px * var(--pc-ai-u));
+  border-radius: 9px;
   background: var(--pc-ai-input-bg);
   color: var(--color-text-primary);
-  padding: calc(8px * var(--pc-ai-u)) calc(12px * var(--pc-ai-u));
+  padding: 8px 12px;
   font-family: inherit;
   font-size: calc(14.5px * var(--pc-ai-u));
   line-height: 1.35;
+}
+
+.pc-ai-composer__input::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .pc-ai-composer__input::placeholder {
@@ -979,25 +989,25 @@
   right: 24px;
   bottom: calc(24px + var(--pc-ai-lift, 0px));
   pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 52px;
-  padding: 0 18px 0 14px;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--pc-ai-launcher-bg);
   color: var(--pc-ai-launcher-ink);
-  font-family: var(--font-sans);
-  font-size: 14.5px;
-  font-weight: 600;
   box-shadow: var(--pc-ai-shadow);
   transform-origin: bottom right;
 }
 
+.pc-ai-launcher:hover {
+  filter: brightness(1.08);
+}
+
 .pc-ai-launcher__glyph {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
 }
 
 /* --------------------------------------------------------------------------
@@ -1005,10 +1015,6 @@
    -------------------------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .pc-ai-panel {
-    transition: none;
-  }
-
   .pc-ai-activity__spinner {
     animation: none;
   }

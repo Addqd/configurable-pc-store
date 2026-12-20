@@ -6,12 +6,14 @@ import { AIBuildPreview } from './AIBuildPreview'
 import { AIProductCard } from './AIProductCard'
 import { AgentActivity } from './AgentActivity'
 import { getAttachmentPreviewUrl } from './attachments'
-import type { ChatMessage, DemoBuild } from './types'
+import type { ChatMessage, ChatMode, DemoBuild } from './types'
 
 interface AIChatMessagesProps {
   messages: readonly ChatMessage[]
   /** False while the session phase is unresolved: nothing private may be shown. */
   ready: boolean
+  /** Panel mode, so a pinned view stays pinned after a geometry change. */
+  mode: Exclude<ChatMode, 'closed'>
   /** Starters of the welcome state. */
   suggestions: readonly string[]
   onSuggestion: (text: string) => void
@@ -24,6 +26,7 @@ const PIN_THRESHOLD_PX = 64
 export function AIChatMessages({
   messages,
   ready,
+  mode,
   suggestions,
   onSuggestion,
   onToggleActivities,
@@ -31,12 +34,29 @@ export function AIChatMessages({
   const { t } = useTranslation()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const pinnedRef = useRef(true)
+  const frameRef = useRef<number | null>(null)
   const lastCountRef = useRef(0)
 
   const handleScroll = useCallback(() => {
     const element = scrollerRef.current
     if (!element) return
     pinnedRef.current = element.scrollHeight - element.scrollTop - element.clientHeight <= PIN_THRESHOLD_PX
+  }, [])
+
+  /**
+   * Follows the bottom at most once per frame and only while the view is pinned.
+   * Coalescing matters while an answer streams: a burst of text deltas then costs a
+   * single scroll per painted frame instead of one forced layout per token.
+   */
+  const followBottom = useCallback(() => {
+    if (frameRef.current !== null) return
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null
+      const element = scrollerRef.current
+      // The visitor may have scrolled away between the schedule and this frame.
+      if (!element || !pinnedRef.current) return
+      element.scrollTop = element.scrollHeight
+    })
   }, [])
 
   // A message the visitor just sent always brings the view back to the bottom;
@@ -47,15 +67,24 @@ export function AIChatMessages({
   useEffect(() => {
     const grew = messages.length > lastCountRef.current
     const previous = messages[messages.length - 2]
-    if (grew && previous?.role === 'user') pinnedRef.current = true
     lastCountRef.current = messages.length
-  }, [messages])
+    if (grew && previous?.role === 'user') pinnedRef.current = true
+    if (pinnedRef.current) followBottom()
+  }, [messages, followBottom])
 
+  // A geometry change (compact ↔ expanded) keeps a pinned view at the bottom instead
+  // of leaving it in the middle of the conversation.
   useEffect(() => {
-    const element = scrollerRef.current
-    if (!element || !pinnedRef.current) return
-    element.scrollTop = element.scrollHeight
-  }, [messages])
+    if (pinnedRef.current) followBottom()
+  }, [mode, followBottom])
+
+  useEffect(
+    () => () => {
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+    },
+    [],
+  )
 
   return (
     <div
@@ -183,7 +212,10 @@ function AssistantMessage({
       {standaloneActivity && activity}
 
       {!build && message.text.trim().length > 0 && (
-        <p className="pc-ai-message__text">{message.text}</p>
+        <>
+          <p className="pc-ai-message__text">{message.text}</p>
+          {!running && <p className="pc-ai-demo-note">{t('ai_chat.demo.note')}</p>}
+        </>
       )}
 
       {build && (
