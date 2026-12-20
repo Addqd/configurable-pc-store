@@ -1,0 +1,120 @@
+{
+  "ai_chat": {
+    "name": "PC Builder AI",
+    "subtitle": "Assistant for choosing components",
+    "conversation": "Conversation with PC Builder AI",
+    "launcher": {
+      "label": "Open PC Builder AI"
+    },
+    "demo": {
+      "note": "Demonstration data: prices, availability and compatibility are not verified."
+    },
+    "actions": {
+      "expand": "Expand window",
+      "collapse": "Collapse window",
+      "close": "Close chat",
+      "clear": "Clear conversation history"
+    },
+    "status": {
+      "picking": "Choosing a configuration",
+      "pendingHint": "The answer will appear here when the work is done.",
+      "cancelled": "Response stopped."
+    },
+    "errors": {
+      "failed": "Could not get a response. Please try again."
+    },
+    "activity": {
+      "titleRunning": "Work in progress",
+      "titleDone": "What the agents did",
+      "counter": "{{done}} of {{total}} steps",
+      "finishedRow": "{{agent}} - {{state}}"
+    },
+    "activityState": {
+      "pending": "Waiting",
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed"
+    },
+    "agents": {
+      "catalog": {
+        "name": "Catalog Agent",
+        "pending": "Waiting to start the selection.",
+        "running": "Selecting components for the budget and the use case.",
+        "completed": "Selected components for the budget and the use case.",
+        "failed": "Could not select components."
+      },
+      "builder": {
+        "name": "Builder Agent",
+        "pending": "Waiting for the selection results.",
+        "running": "Checking the compatibility of the chosen components.",
+        "completed": "Assembled the configuration and checked compatibility.",
+        "failed": "Could not check compatibility."
+      },
+      "value": {
+        "name": "Value Agent",
+        "pending": "Waiting for the build check results.",
+        "running": "Weighing price against specifications.",
+        "completed": "Compared the cost and justified the chosen components.",
+        "failed": "Could not estimate the cost."
+      }
+    },
+    "categories": {
+      "cpu": "Processor",
+      "gpu": "Graphics card",
+      "ram": "Memory",
+      "motherboard": "Motherboard",
+      "psu": "Power supply"
+    },
+    "build": {
+      "title": "A build option is ready",
+      "slot": {
+        "cpu": "Processor",
+        "gpu": "Graphics card",
+        "compatibility": "Compatibility"
+      },
+      "value": {
+        "selected": "Selected",
+        "selectedFeminine": "Selected",
+        "checked": "Verified"
+      },
+      "preview": "View the option"
+    },
+    "products": {
+      "title": "Matching components"
+    },
+    "preview": {
+      "title": "Demonstration build option",
+      "note": "The contents are shown as an example.",
+      "total": "Total",
+      "unavailable": "Applying AI suggestions to the real configurator arrives with the backend integration.",
+      "openBuilder": "Open the configurator",
+      "dismiss": "Got it"
+    },
+    "clear": {
+      "title": "Clear the conversation history?",
+      "note": "Messages and attachments will be removed from this tab.",
+      "cancel": "Cancel",
+      "confirm": "Clear"
+    },
+    "composer": {
+      "placeholder": "Write a message...",
+      "placeholderExpanded": "Ask about the build details or suggest changes...",
+      "inputLabel": "Message for PC Builder AI",
+      "attach": "Attach an image",
+      "removeAttachment": "Remove attachment {{name}}",
+      "send": "Send message",
+      "stop": "Stop the response",
+      "rejectType": "The file “{{name}}” was not attached: only PNG, JPEG, WebP and GIF images are supported.",
+      "rejectSize": "The file “{{name}}” is larger than 5 MB and was not attached.",
+      "rejectCount": "The file “{{name}}” was not attached: no more than {{count}} images can be added.",
+      "previewUnavailable": "File not stored"
+    },
+    "welcome": {
+      "title": "How can I help with the build?",
+      "text": "Describe the task and the budget — the assistant will show a demonstration configuration.",
+      "suggestion1": "Pick a gaming PC up to 150 000 ₽ for 1440p",
+      "suggestion2": "What matters more for 1440p: the processor or the graphics card?",
+      "suggestion3": "Put together a quiet build for work"
+    }
+  }
+}
