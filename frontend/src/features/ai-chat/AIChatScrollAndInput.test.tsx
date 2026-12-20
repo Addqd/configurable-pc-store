@@ -91,12 +91,13 @@ describe('conversation scrolling', () => {
     fireEvent.click(screen.getByTestId('ai-chat-launcher'))
     await waitFor(() => expect(panel()).not.toBeNull())
 
-    const { state, element } = stubScrollerGeometry()
+    const { state } = stubScrollerGeometry()
     fireEvent.change(textarea(), { target: { value: 'Первое сообщение' } })
     fireEvent.keyDown(textarea(), { key: 'Enter' })
     await flushFrames()
 
-    expect(state.scrollTop).toBe(state.contentHeight)
+    // The bottom target is the maximum scroll position (scrollHeight - clientHeight).
+    await waitFor(() => expect(state.scrollTop).toBe(200))
 
     // A streamed answer grows the content; the pinned view keeps following it.
     state.contentHeight = 900
@@ -108,7 +109,7 @@ describe('conversation scrolling', () => {
       })
     })
     await flushFrames()
-    expect(element.scrollTop).toBe(900)
+    await waitFor(() => expect(state.scrollTop).toBe(700))
   })
 
   it('does not interrupt a reader who scrolled up, and a new message pins the view again', async () => {
@@ -120,7 +121,7 @@ describe('conversation scrolling', () => {
     fireEvent.change(textarea(), { target: { value: 'Первое сообщение' } })
     fireEvent.keyDown(textarea(), { key: 'Enter' })
     await flushFrames()
-    expect(state.scrollTop).toBe(400)
+    await waitFor(() => expect(state.scrollTop).toBe(200))
 
     // The reader scrolls to the top: far more than the pin threshold away.
     state.scrollTop = 0
@@ -141,7 +142,7 @@ describe('conversation scrolling', () => {
     fireEvent.change(textarea(), { target: { value: 'Второе сообщение' } })
     fireEvent.keyDown(textarea(), { key: 'Enter' })
     await flushFrames()
-    expect(state.scrollTop).toBe(1200)
+    await waitFor(() => expect(state.scrollTop).toBe(1000))
   })
 
   it('keeps a pinned view at the bottom when the panel becomes the dialog', async () => {
@@ -149,20 +150,20 @@ describe('conversation scrolling', () => {
     fireEvent.click(screen.getByTestId('ai-chat-launcher'))
     await waitFor(() => expect(panel()).not.toBeNull())
 
-    const { state, element } = stubScrollerGeometry()
+    const { state } = stubScrollerGeometry()
     fireEvent.change(textarea(), { target: { value: 'Сообщение' } })
     fireEvent.keyDown(textarea(), { key: 'Enter' })
     await flushFrames()
 
     // The dialog is taller, so the same content no longer reaches the bottom.
-    state.contentHeight = 400
-    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => 500 })
+    state.contentHeight = 900
+    Object.defineProperty(scroller(), 'clientHeight', { configurable: true, get: () => 500 })
     state.scrollTop = 0
     fireEvent.click(screen.getByLabelText('Развернуть окно'))
     await waitFor(() => expect(panel()?.dataset.mode).toBe('expanded'))
     await flushFrames()
 
-    expect(state.scrollTop).toBe(state.contentHeight)
+    await waitFor(() => expect(state.scrollTop).toBe(400))
   })
 })
 

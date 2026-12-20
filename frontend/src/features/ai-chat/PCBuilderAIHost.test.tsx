@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { PCBuilderAIHost } from './PCBuilderAIHost'
 import { AI_CHAT_STORAGE_KEY, resetAIChatStore, setAgentAdapter, useAIChatStore } from './aiChatStore'
 import { resetAttachmentRegistry } from './attachments'
@@ -34,18 +34,26 @@ const setAccount = (id: string) =>
     sessionPhase: 'authenticated',
   })
 
-function renderHost(hidden = false) {
+function LocationProbe() {
+  const location = useLocation()
+  return <div data-testid="location">{location.pathname}</div>
+}
+
+function renderHost(hidden = false, initialPath = '/') {
   // `AIProductCard` formats prices through the storefront formatter, which reads
   // the shared currency query: the provider is the same one the app mounts.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialPath]}>
         <PCBuilderAIHost hidden={hidden} />
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   )
 }
+
+const locationPath = () => screen.getByTestId('location').textContent
 
 const panel = () => screen.queryByTestId('ai-chat-panel')
 const launcher = () => screen.queryByTestId('ai-chat-launcher')
@@ -261,7 +269,7 @@ describe('PC Builder AI host — conversation', () => {
     expect(screen.getByLabelText('Остановить ответ')).toBeTruthy()
 
     expect(await screen.findByText('Предложенная конфигурация', {}, { timeout: 4000 })).toBeTruthy()
-    await waitFor(() => expect(screen.getByText('Что сделали агенты')).toBeTruthy(), { timeout: 4000 })
+    await waitFor(() => expect(screen.getByText(/^Работал /)).toBeTruthy(), { timeout: 4000 })
   })
 
   it('renders the completed answer with the real-shaped configuration, agents and products', async () => {
@@ -274,7 +282,7 @@ describe('PC Builder AI host — conversation', () => {
     expect(await screen.findByText(/Подобрала комплектующие в рамках бюджета/)).toBeTruthy()
     expect(screen.getAllByText('Процессор').length).toBeGreaterThan(0)
     expect(screen.getByText('Совместимо')).toBeTruthy()
-    expect(await screen.findByText('Что сделали агенты')).toBeTruthy()
+    expect(await screen.findByText(/^Работал /)).toBeTruthy()
     expect(screen.getByText('Catalog Agent - Завершено')).toBeTruthy()
     expect(screen.getByText('Builder Agent - Завершено')).toBeTruthy()
     expect(screen.getByText('Value Agent - Завершено')).toBeTruthy()
@@ -290,7 +298,7 @@ describe('PC Builder AI host — conversation', () => {
     await waitFor(() => expect(panel()).not.toBeNull())
     await sendMessage('Сборка')
 
-    const heading = await screen.findByText('Что сделали агенты')
+    const heading = await screen.findByText(/^Работал /)
     expect(screen.getByText('Catalog Agent - Завершено')).toBeTruthy()
 
     fireEvent.click(heading.closest('button') as HTMLElement)
@@ -566,7 +574,9 @@ describe('PC Builder AI host — deterministic apply and rollback', () => {
     await screen.findByText('Предложенная конфигурация')
 
     fireEvent.click(screen.getByRole('button', { name: 'Применить конфигурацию' }))
-    expect(await screen.findByText(/Конфигурация применена в конструктор/)).toBeTruthy()
+    // A successful application closes the chat and navigates to the configurator.
+    await waitFor(() => expect(panel()).toBeNull())
+    expect(locationPath()).toBe('/builder')
 
     const selections = useBuilderStore.getState().selections
     expect(selections.cpu?.id).toBe(9001)
@@ -611,7 +621,8 @@ describe('PC Builder AI host — deterministic apply and rollback', () => {
     expect(undoSnapshotCount()).toBe(0)
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Применить конфигурацию' }))
-    expect(await screen.findByText(/Конфигурация применена в конструктор/)).toBeTruthy()
+    await waitFor(() => expect(panel()).toBeNull())
+    expect(locationPath()).toBe('/builder')
     expect(useBuilderStore.getState().selections.gpu?.id).toBe(9002)
     // The replaced selection is preserved as the pre-apply snapshot.
     expect(latestAppliedSnapshot()?.slots.gpu).toBe(8001)
@@ -646,6 +657,9 @@ describe('PC Builder AI host — deterministic apply and rollback', () => {
     expect(fetchMock).not.toHaveBeenCalled()
     expect(useBuilderStore.getState().selections.gpu).toBeNull()
     expect(undoSnapshotCount()).toBe(0)
+    // A stale proposal never navigates and keeps the chat open.
+    expect(panel()).not.toBeNull()
+    expect(locationPath()).toBe('/')
   })
 
   it('shows backend rejection reasons and applies nothing', async () => {
@@ -662,6 +676,8 @@ describe('PC Builder AI host — deterministic apply and rollback', () => {
     expect(screen.getByText('Цена изменилась — предложение нужно обновить.')).toBeTruthy()
     expect(useBuilderStore.getState().selections.gpu).toBeNull()
     expect(undoSnapshotCount()).toBe(0)
+    expect(panel()).not.toBeNull()
+    expect(locationPath()).toBe('/')
   })
 
   it('applies a change set and restores the exact previous state on rollback', async () => {
@@ -701,12 +717,16 @@ describe('PC Builder AI host — deterministic apply and rollback', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Применить изменения' }))
     const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Применить изменения' }))
-    expect(await screen.findByText(/Конфигурация применена в конструктор/)).toBeTruthy()
+    await waitFor(() => expect(panel()).toBeNull())
+    expect(locationPath()).toBe('/builder')
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(useBuilderStore.getState().selections.gpu?.id).toBe(9002)
     expect(latestAppliedSnapshot()?.slots.gpu).toBe(8001)
 
-    // The rollback proposal (computed from the real previous snapshot) restores 8001.
+    // The conversation survived: reopening resumes the same thread, and the
+    // rollback proposal (computed from the real previous snapshot) restores 8001.
+    openChat()
+    await waitFor(() => expect(panel()).not.toBeNull())
     setAgentAdapter(
       emitChangesetAdapter(() => ({
         proposalId: 'rollback-1',
@@ -739,6 +759,10 @@ describe('PC Builder AI host — deterministic apply and rollback', () => {
     const rollbackDialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(rollbackDialog).getByRole('button', { name: 'Применить изменения' }))
     await waitFor(() => expect(useBuilderStore.getState().selections.gpu?.id).toBe(8001))
+    // Already on the configurator: no redundant history entry is created and
+    // the chat still closes.
+    await waitFor(() => expect(panel()).toBeNull())
+    expect(locationPath()).toBe('/builder')
   })
 })
 

@@ -176,39 +176,67 @@ def test_tool_error_classification_and_clean_russian_messages() -> None:
     assert tool_error_from(PermissionError("x")) == tool_error_from(
         PermissionError("y")
     )
-    assert tool_error_from(PermissionError("x")).kind == "unauthorized"
+    assert tool_error_from(PermissionError("x")).kind == "authorization_error"
     assert tool_error_from(PermissionError("x")).message == "Требуется авторизация"
     assert tool_error_from(TimeoutError("x")).kind == "timeout"
     assert (
         tool_error_from(TimeoutError("x")).message
         == "Превышено время ожидания операции"
     )
-    assert tool_error_from(RunTimedOut("x")).kind == "timeout"
+    assert tool_error_from(RunTimedOut("x"), scope="run").kind == "run_timeout"
+    assert (
+        tool_error_from(TimeoutError("x"), scope="specialist").kind
+        == "specialist_timeout"
+    )
+    assert tool_error_from(TimeoutError("x"), scope="tool").kind == "tool_timeout"
     assert tool_error_from(UsageLimitExceeded("x")).kind == "budget_exceeded"
+    assert (
+        tool_error_from(
+            UsageLimitExceeded(
+                "The next request would exceed the request_limit of 4 (requests=4)"
+            )
+        ).kind
+        == "request_limit_exceeded"
+    )
+    assert (
+        tool_error_from(
+            UsageLimitExceeded(
+                "The next tool call(s) would exceed the tool_calls_limit of 6 (tool_calls=7)"
+            )
+        ).kind
+        == "tool_calls_limit_exceeded"
+    )
     assert (
         tool_error_from(UsageLimitExceeded("x")).message
         == "Превышен бюджет выполнения запроса"
     )
     assert (
         tool_error_from(ModelHTTPError(429, "deepseek", body=None)).kind
-        == "rate_limited"
+        == "provider_rate_limited"
+    )
+    assert (
+        tool_error_from(ModelHTTPError(402, "deepseek", body=None)).kind
+        == "provider_quota_exceeded"
     )
     assert (
         tool_error_from(ModelHTTPError(503, "deepseek", body=None)).kind
-        == "unavailable"
+        == "provider_unavailable"
     )
     assert (
         tool_error_from(ModelHTTPError(401, "deepseek", body=None)).kind
-        == "unauthorized"
+        == "authorization_error"
     )
     assert tool_error_from(ValueError("bad input")).kind == "validation"
     for error in (PermissionError("x"), TimeoutError("x"), ValueError("x")):
         message = tool_error_from(error).message
         assert "Рў" not in message and "Рћ" not in message
-    assert tool_error_from(DelegationRejected("already_failed", "x")).kind == "rejected"
+    assert (
+        tool_error_from(DelegationRejected("already_failed", "x")).kind
+        == "duplicate_delegation"
+    )
     assert (
         tool_error_from(DelegationRejected("budget_exceeded", "x")).kind
-        == "budget_exceeded"
+        == "aggregate_budget_exceeded"
     )
 
 
@@ -305,7 +333,13 @@ def test_agent_delegation_tool_consumes_budget_without_paid_call() -> None:
 
 
 def test_saved_build_tool_denies_anonymous() -> None:
-    model = TestModel(call_tools=["list_saved_builds"])
+    model = TestModel(
+        call_tools=["list_saved_builds"],
+        custom_output_args={
+            "notes": ["Требуется вход в аккаунт."],
+            "status": "clarification",
+        },
+    )
     suite = create_agent_suite(model)
     result = suite.builder.run_sync("покажи сохранённые сборки", deps=_deps(user=None))
     text = " ".join(
@@ -340,7 +374,10 @@ def test_catalog_tool_returns_only_real_records(monkeypatch) -> None:
         "get_active_products_by_ids",
         lambda db, ids: {1: detail} if ids else {},
     )
-    model = TestModel(call_tools=["get_product_details"])
+    model = TestModel(
+        call_tools=["get_product_details"],
+        custom_output_args={"products": [], "notes": ["ok"]},
+    )
     suite = create_agent_suite(model)
     result = suite.catalog.run_sync("детали товара", deps=_deps())
     assert result.output is not None
@@ -547,7 +584,7 @@ def test_agui_adapter_emits_tool_call_events_for_delegation() -> None:
     from app.ai.orchestrator import build_orchestrator
 
     catalog = build_catalog_agent(
-        TestModel(custom_output_args={"products": [], "notes": []})
+        TestModel(custom_output_args={"products": [], "notes": ["ok"]})
     )
     orchestrator = build_orchestrator(
         TestModel(call_tools=["delegate_to_catalog"], custom_output_text="Готово"),

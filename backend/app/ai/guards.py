@@ -12,13 +12,16 @@ production outage.
 
 from __future__ import annotations
 
+import contextvars
+import json
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import Any, ClassVar
 
+from pydantic_ai import UsageLimits
 from pydantic_ai.exceptions import ModelAPIError
 
 from app.services.errors import ServiceError
@@ -44,6 +47,64 @@ class ModelRateLimitExceededError(ModelAPIError):
 
 class DelegationBudgetExceeded(RuntimeError):
     """Raised when a run tries to delegate beyond its specialist budget."""
+
+
+class AggregateBudgetExceededError(ModelAPIError):
+    """Whole-request execution budget (all agents combined) is exhausted."""
+
+    def __init__(self, message: str = "Aggregate run budget exceeded") -> None:
+        super().__init__("deepseek", message)
+
+
+class RunDeadlineExceeded(ModelAPIError):
+    """The whole-request deadline passed before the next provider request."""
+
+    def __init__(self, message: str = "Run deadline exceeded") -> None:
+        super().__init__("deepseek", message)
+
+
+class DuplicateToolCallError(RuntimeError):
+    """An identical tool call (same normalized arguments) was already executed."""
+
+    def __init__(self, tool_name: str, repeats: int) -> None:
+        super().__init__(
+            f"Tool {tool_name} was already called with the same arguments "
+            f"({repeats} times); not repeating an ineffective call"
+        )
+        self.tool_name = tool_name
+        self.repeats = repeats
+
+
+@dataclass(frozen=True)
+class AgentLimits:
+    """Independently configurable bounded policy of one agent."""
+
+    agent: str
+    request_limit: int
+    tool_calls_limit: int
+
+    def usage_limits(self) -> UsageLimits:
+        return UsageLimits(
+            request_limit=max(1, self.request_limit),
+            tool_calls_limit=max(1, self.tool_calls_limit),
+        )
+
+
+@dataclass
+class ModelCallDiagnostics:
+    """Per-request, per-agent diagnostics attached to every provider attempt."""
+
+    run_id: str
+    agent: str
+    stage: str = "model_request"
+    request_seq: int = 0
+    tool_calls: int = 0
+    request_limit: int = 0
+    tool_calls_limit: int = 0
+    results_available: bool = False
+    # Time that must still be available after this attempt for the final answer.
+    reserve_seconds: float = 0.0
+    budget: RunBudget | None = None
 
 
 class DelegationRejected(DelegationBudgetExceeded):
@@ -149,11 +210,16 @@ class ModelRequestGate:
 
 @dataclass
 class RunBudget:
-    """Bounded delegation, wall-clock budget and per-specialist state of one run."""
+    """Bounded delegation, wall-clock, aggregate and per-specialist state of one run."""
 
     max_delegations: int = 4
     timeout_seconds: float = 60.0
     started_at: float = field(default_factory=time.monotonic)
+    # Aggregate ceiling for the whole customer request (all agents combined).
+    max_total_requests: int = 60
+    max_total_tool_calls: int = 90
+    requests_used: int = 0
+    tool_calls_used: int = 0
     # target -> "running" | "succeeded" | "failed"
     delegations: dict[str, str] = field(default_factory=dict)
     _lock: threading.Lock = field(
@@ -166,8 +232,44 @@ class RunBudget:
     def remaining(self) -> float:
         return max(0.0, self.timeout_seconds - self.elapsed())
 
+    def deadline_at(self) -> float:
+        return self.started_at + self.timeout_seconds
+
     def expired(self) -> bool:
         return self.remaining() <= 0.0
+
+    def charge_model_request(self, *, reserve_seconds: float = 0.0) -> int:
+        """Count one provider attempt of any agent or raise a typed budget error."""
+        with self._lock:
+            if self.remaining() <= reserve_seconds:
+                raise RunDeadlineExceeded()
+            if self.requests_used >= self.max_total_requests:
+                raise AggregateBudgetExceededError(
+                    "Aggregate model request budget for this request reached"
+                )
+            self.requests_used += 1
+            return self.requests_used
+
+    def charge_tool_call(self) -> int:
+        with self._lock:
+            if self.tool_calls_used >= self.max_total_tool_calls:
+                raise AggregateBudgetExceededError(
+                    "Aggregate tool call budget for this request reached"
+                )
+            self.tool_calls_used += 1
+            return self.tool_calls_used
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "requests_used": self.requests_used,
+                "max_total_requests": self.max_total_requests,
+                "tool_calls_used": self.tool_calls_used,
+                "max_total_tool_calls": self.max_total_tool_calls,
+                "remaining_seconds": round(self.remaining(), 2),
+                "elapsed_seconds": round(self.elapsed(), 2),
+                "delegations": dict(self.delegations),
+            }
 
     def reserve_delegation(self, target: str) -> None:
         """Reserve one real specialist invocation or raise `DelegationRejected`."""
@@ -205,6 +307,131 @@ class RunBudget:
     # Backwards-compatible helper used by internal callers; reserves the slot.
     def consume_delegation(self, target: str) -> None:
         self.reserve_delegation(target)
+
+
+class DuplicateToolCallGuard:
+    """Detects repeated identical tool calls with equivalent normalized arguments.
+
+    Request-scoped and thread-safe. The first call is always allowed; repeating
+    the exact same normalized arguments raises `DuplicateToolCallError` instead of
+    burning model/tool budget on a call that cannot produce new information.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._seen: dict[tuple[str, str], int] = {}
+
+    @staticmethod
+    def _normalize(args: dict[str, Any] | None) -> str:
+        payload = args or {}
+        return json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
+
+    def check(self, tool_name: str, args: dict[str, Any] | None = None) -> None:
+        key = (tool_name, self._normalize(args))
+        with self._lock:
+            count = self._seen.get(key, 0) + 1
+            self._seen[key] = count
+        if count > 1:
+            raise DuplicateToolCallError(tool_name, count)
+
+    def count(self, tool_name: str, args: dict[str, Any] | None = None) -> int:
+        with self._lock:
+            return self._seen.get((tool_name, self._normalize(args)), 0)
+
+
+class RunResultStore:
+    """Request-scoped storage for validated specialist results.
+
+    A complete backend result (proposal, changeset, compatibility report, catalog
+    result, value assessment) survives a later model formatting failure, usage
+    limit or recoverable timeout. Records are bound to one `run_id` and one
+    `owner_scope`, so results of another request or another account can never be
+    recovered. Process-global mutable state is never used.
+    """
+
+    _ALLOWED_KEYS: ClassVar[frozenset[str]] = frozenset(
+        {
+            "build_proposal",
+            "build_changeset",
+            "build_review",
+            "compatibility",
+            "snapshot",
+            "catalog_products",
+            "value_comparison",
+            "budget_assessment",
+            "price_snapshot",
+        }
+    )
+
+    def __init__(self, *, run_id: str, owner_scope: str) -> None:
+        self._run_id = run_id
+        self._owner_scope = owner_scope
+        self._lock = threading.Lock()
+        self._records: dict[tuple[str, str], Any] = {}
+        self._discarded = False
+
+    def put(self, agent: str, key: str, value: Any) -> None:
+        if key not in self._ALLOWED_KEYS or value is None:
+            return
+        with self._lock:
+            if self._discarded:
+                return
+            self._records[(agent, key)] = value
+
+    def get(self, agent: str, key: str) -> Any | None:
+        with self._lock:
+            if self._discarded:
+                return None
+            return self._records.get((agent, key))
+
+    def agent_keys(self, agent: str) -> dict[str, Any]:
+        with self._lock:
+            if self._discarded:
+                return {}
+            return {
+                key: value
+                for (owner, key), value in self._records.items()
+                if owner == agent
+            }
+
+    def has_results(self, agent: str) -> bool:
+        return bool(self.agent_keys(agent))
+
+    def discard_all(self) -> None:
+        """Cancellation / staleness: never recover cancelled or stale results."""
+        with self._lock:
+            self._discarded = True
+            self._records.clear()
+
+    @property
+    def run_id(self) -> str:
+        return self._run_id
+
+    @property
+    def owner_scope(self) -> str:
+        return self._owner_scope
+
+
+# Diagnostics context of the currently executing model call (per asyncio task).
+_MODEL_CALL: contextvars.ContextVar[ModelCallDiagnostics | None] = (
+    contextvars.ContextVar("uxo_model_call", default=None)
+)
+
+
+def set_model_call_context(
+    diagnostics: ModelCallDiagnostics | None,
+) -> contextvars.Token[ModelCallDiagnostics | None]:
+    return _MODEL_CALL.set(diagnostics)
+
+
+def current_model_call() -> ModelCallDiagnostics | None:
+    return _MODEL_CALL.get()
+
+
+def reset_model_call_context(
+    token: contextvars.Token[ModelCallDiagnostics | None],
+) -> None:
+    _MODEL_CALL.reset(token)
 
 
 class SlidingWindowRateLimiter:

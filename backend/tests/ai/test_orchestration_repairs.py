@@ -40,16 +40,18 @@ def _deps(draft: BuildSnapshot | None = None, *, timeout: float = 60.0) -> UXODe
 
 
 def _minimal_builder_output() -> dict[str, object]:
+    # A justified clarification: the typed contract rejects an empty success.
     return {
         "agent": "builder",
         "invoked": True,
+        "status": "clarification",
         "build_proposal": None,
         "build_changeset": None,
         "build_review": None,
         "compatibility": None,
         "snapshot": None,
         "saved_builds": [],
-        "notes": [],
+        "notes": ["Уточните бюджет и назначение сборки."],
         "error": None,
     }
 
@@ -81,13 +83,13 @@ def test_repeated_delegation_after_success_is_rejected_without_second_invocation
     None
 ):
     catalog = build_catalog_agent(
-        TestModel(call_tools=[], custom_output_args={"products": [], "notes": []})
+        TestModel(call_tools=[], custom_output_args={"products": [], "notes": ["ok"]})
     )
     builder = build_builder_agent(
         TestModel(call_tools=[], custom_output_args=_minimal_builder_output())
     )
     value = build_value_agent(
-        TestModel(call_tools=[], custom_output_args={"notes": []})
+        TestModel(call_tools=[], custom_output_args={"notes": ["ok"]})
     )
     orchestrator = build_orchestrator(
         TestModel(
@@ -107,7 +109,7 @@ def test_repeated_delegation_after_success_is_rejected_without_second_invocation
     second = returns[1]
     assert first["invoked"] is True and first["error"] is None
     assert second["invoked"] is False
-    assert second["error"]["kind"] == "rejected"  # type: ignore[index]
+    assert second["error"]["kind"] == "duplicate_delegation"  # type: ignore[index]
     assert deps.budget.delegations == {"catalog": "succeeded"}
 
 
@@ -125,7 +127,7 @@ def test_failed_specialist_is_not_retried_and_returns_rejected_attempt() -> None
         TestModel(call_tools=[], custom_output_args=_minimal_builder_output())
     )
     value = build_value_agent(
-        TestModel(call_tools=[], custom_output_args={"notes": []})
+        TestModel(call_tools=[], custom_output_args={"notes": ["ok"]})
     )
     orchestrator = build_orchestrator(
         TestModel(
@@ -143,9 +145,9 @@ def test_failed_specialist_is_not_retried_and_returns_rejected_attempt() -> None
     first = returns[0]
     second = returns[1]
     assert first["invoked"] is True
-    assert first["error"]["kind"] == "timeout"  # type: ignore[index]
+    assert first["error"]["kind"] == "specialist_timeout"  # type: ignore[index]
     assert second["invoked"] is False
-    assert second["error"]["kind"] == "rejected"  # type: ignore[index]
+    assert second["error"]["kind"] == "duplicate_delegation"  # type: ignore[index]
     assert failing_catalog.calls == 1
     assert deps.budget.delegations.get("catalog") == "failed"
 
@@ -165,10 +167,10 @@ def test_nested_specialist_timeout_is_propagated_and_classified() -> None:
         return "late"
 
     catalog = build_catalog_agent(
-        TestModel(call_tools=[], custom_output_args={"products": [], "notes": []})
+        TestModel(call_tools=[], custom_output_args={"products": [], "notes": ["ok"]})
     )
     value = build_value_agent(
-        TestModel(call_tools=[], custom_output_args={"notes": []})
+        TestModel(call_tools=[], custom_output_args={"notes": ["ok"]})
     )
     orchestrator = build_orchestrator(
         TestModel(call_tools=["delegate_to_builder"], custom_output_text="Готово"),
@@ -182,7 +184,7 @@ def test_nested_specialist_timeout_is_propagated_and_classified() -> None:
     assert returns
     payload = returns[0]
     assert payload["invoked"] is True
-    assert payload["error"]["kind"] == "timeout"  # type: ignore[index]
+    assert payload["error"]["kind"] == "specialist_timeout"  # type: ignore[index]
     assert "error_class=RunTimedOut" not in payload["error"]["message"]  # type: ignore[index]
 
 

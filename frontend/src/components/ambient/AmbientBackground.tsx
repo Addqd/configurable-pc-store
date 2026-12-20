@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { gsap } from 'gsap'
 import ScrollTrigger from 'gsap/ScrollTrigger'
 import darkBackgroundImage from '../../assets/background/dark background.png'
@@ -272,10 +272,17 @@ export function AmbientBackground({ suspended = false }: AmbientBackgroundProps)
     }
   }, [reducedMotion])
 
+  // Single source of truth for the displacement: the CSS extension of the
+  // animated scroll layer reads the same value the tween moves it by.
+  const hostStyle = {
+    '--pc-ambient-scroll-distance': `${AMBIENT_SCROLL_DISTANCE}px`,
+  } as CSSProperties
+
   return (
     <div
       ref={hostRef}
       className="pc-ambient"
+      style={hostStyle}
       data-theme={isDark ? 'dark' : 'light'}
       data-suspended={suspended ? 'true' : 'false'}
       aria-hidden="true"

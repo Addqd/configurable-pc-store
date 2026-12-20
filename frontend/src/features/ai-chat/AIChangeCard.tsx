@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next'
 import { ApplyPanel } from './ApplyPanel'
 import { CompatibilitySummary } from './CompatibilitySummary'
 import { MarkdownContent } from './MarkdownContent'
+import { isDuplicateExplanation } from './answerText'
 import { targetFromChangeSet } from './applyProposal'
+import { pruneDuplicateTables } from './markdownTables'
 import type { BuildChangeSetModel, Slot } from './types'
 import { useFormatPrice } from '../../utils/useFormatPrice'
 
@@ -20,14 +22,26 @@ export function AIChangeCard({ changeset, text, children }: AIChangeCardProps) {
   const slotLabel = (slot: Slot) => t(`builder.components.${slot}`, { defaultValue: slot })
   const title = changeset.title || (changeset.reversalOf ? t('ai_chat.changes.rollbackTitle') : t('ai_chat.changes.title'))
   const explanation = text?.trim() ?? ''
-  const showExplanation = explanation.length > 0 && explanation !== changeset.reason.trim()
+  const showExplanation =
+    explanation.length > 0 &&
+    explanation !== changeset.reason.trim() &&
+    !isDuplicateExplanation(explanation, changeset.reason)
+  const knownProductNames = changeset.changes
+    .flatMap((change) => [change.oldProduct?.name, change.newProduct?.name])
+    .filter((name): name is string => Boolean(name))
+  const reasonContent = pruneDuplicateTables(changeset.reason, knownProductNames)
+  const explanationContent = showExplanation
+    ? pruneDuplicateTables(explanation, knownProductNames)
+    : ''
 
   return (
     <article className="pc-ai-build pc-ai-changes" data-testid="ai-build-changeset">
       <header className="pc-ai-build__header">
         <h3 className="pc-ai-build__title">{title}</h3>
-        {changeset.reason && <MarkdownContent content={changeset.reason} className="pc-ai-build__markdown" />}
-        {showExplanation && <MarkdownContent content={explanation} className="pc-ai-build__markdown" />}
+        {reasonContent && <MarkdownContent content={reasonContent} className="pc-ai-build__markdown" />}
+        {explanationContent && (
+          <MarkdownContent content={explanationContent} className="pc-ai-build__markdown" />
+        )}
       </header>
 
       <ul className="pc-ai-changes__list">

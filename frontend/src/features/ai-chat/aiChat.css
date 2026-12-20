@@ -1937,3 +1937,128 @@
   grid-template-columns: repeat(auto-fill, minmax(calc(150px * var(--pc-ai-u)), 1fr));
   gap: 10px;
 }
+
+/* ==========================================================================
+   Desktop UX repairs: thinking shimmer, restrained section appearance and the
+   table fallback of the safe Markdown renderer.
+   ========================================================================== */
+
+/*
+ * Localized thinking state. The base text stays readable at all times; a single
+ * highlight sweeps horizontally across the glyphs (same left-to-right direction
+ * and 1.6s ease-in-out timing as `pc-skeleton-shimmer`), clipped to the letters
+ * via background-clip: text — no rectangular block, no spinner, no dots, no
+ * vertical movement, no layout shift.
+ */
+.pc-ai-thinking {
+  position: relative;
+  display: inline-block;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: calc(13px * var(--pc-ai-u));
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+.pc-ai-thinking__text {
+  position: relative;
+}
+
+.pc-ai-thinking__shimmer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-text-primary) 35%, transparent) 42%,
+    color-mix(in srgb, var(--color-text-primary) 75%, transparent) 50%,
+    color-mix(in srgb, var(--color-text-primary) 35%, transparent) 58%,
+    transparent 100%
+  );
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: pc-ai-text-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Left -> right sweep, mirroring the skeleton shimmer direction. */
+@keyframes pc-ai-text-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+
+/*
+ * Restrained appearance for a newly mounted response section / structured card.
+ * Only opacity and a 4px rise; no fill mode, so the transform is gone once the
+ * short entrance finished and never becomes a containing block for dialogs.
+ * Previously rendered content keeps its element and is not re-animated.
+ */
+.pc-ai-answer,
+.pc-ai-build,
+.pc-ai-products,
+.pc-ai-activity__row,
+.pc-ai-status-note {
+  animation: pc-ai-rise 180ms ease-out;
+}
+
+@keyframes pc-ai-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Table fallback of MarkdownContent: a compact structured list, never raw pipes. */
+.pc-ai-md__table {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pc-ai-md__table-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pc-ai-md__table-term {
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.pc-ai-md__table-value {
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-ai-thinking__shimmer {
+    display: none;
+  }
+
+  .pc-ai-answer,
+  .pc-ai-build,
+  .pc-ai-products,
+  .pc-ai-activity__row,
+  .pc-ai-status-note {
+    animation: none;
+  }
+}

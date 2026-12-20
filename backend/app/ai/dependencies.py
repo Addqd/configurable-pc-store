@@ -16,7 +16,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.ai.guards import RunBudget
+from app.ai.guards import DuplicateToolCallGuard, RunBudget, RunResultStore
 from app.ai.schemas import BuildDraftInput, BuildSnapshot, ChatRequestContext
 
 SessionFactory = Callable[[], Session]
@@ -84,6 +84,25 @@ class UXODeps:
     budget: RunBudget = field(default_factory=RunBudget)
     session_factory: SessionFactory = default_session_factory
     request_audit: dict[str, Any] = field(default_factory=dict)
+    # Request-scoped validated results and duplicate-tool-call detection. Both are
+    # owned by exactly one run and one authorized identity.
+    results: RunResultStore | None = None
+    tool_guard: DuplicateToolCallGuard = field(default_factory=DuplicateToolCallGuard)
+
+    def __post_init__(self) -> None:
+        if self.results is None:
+            self.results = RunResultStore(
+                run_id=self.run_id, owner_scope=self.owner_scope
+            )
+
+    def store_result(self, agent: str, key: str, value: Any) -> None:
+        if self.results is not None:
+            self.results.put(agent, key, value)
+
+    def stored_results(self, agent: str) -> dict[str, Any]:
+        if self.results is None:
+            return {}
+        return self.results.agent_keys(agent)
 
     @property
     def user_id(self) -> int | None:

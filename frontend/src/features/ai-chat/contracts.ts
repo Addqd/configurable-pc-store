@@ -148,6 +148,7 @@ const rawProposalSchema = z.object({
   baseline_signature: z.string(),
   apply_mode: applyModeSchema,
   editing_build_id: z.number().int().nullish(),
+  budget_max_rub: moneySchema.nullish(),
 })
 
 const rawChangeSchema = z.object({
@@ -171,6 +172,7 @@ const rawChangeSetSchema = z.object({
   compatibility: rawCompatSchema.nullish(),
   reversal_of: z.string().nullish(),
   apply_mode: applyModeSchema.default('review_replacements'),
+  budget_max_rub: moneySchema.nullish(),
 })
 
 const toolErrorSchema = z
@@ -197,6 +199,7 @@ export function parseBuildProposal(raw: unknown): BuildProposalModel | null {
     baselineSignature: value.baseline_signature,
     applyMode: value.apply_mode as ApplyMode,
     editingBuildId: value.editing_build_id ?? null,
+    budgetMaxRub: value.budget_max_rub ?? null,
   }
 }
 
@@ -224,6 +227,7 @@ export function parseChangeSet(raw: unknown): BuildChangeSetModel | null {
     compatibility: parseCompatibility(value.compatibility),
     reversalOf: value.reversal_of ?? null,
     applyMode: value.apply_mode as ApplyMode,
+    budgetMaxRub: value.budget_max_rub ?? null,
   }
 }
 
@@ -258,9 +262,16 @@ const rawValueResultSchema = z.object({
 
 export interface ParsedToolResult {
   failed: boolean
+  /** Allowlisted backend failure kind (`ToolError.kind`) or null on success. */
+  errorKind: string | null
   /** False when the backend rejected the delegation before invoking a specialist. */
   invoked: boolean
   results: ChatResult[]
+}
+
+function errorKindOf(error: { kind?: string | null } | null | undefined): string | null {
+  const kind = error?.kind
+  return typeof kind === 'string' && kind.length > 0 && kind.length <= 64 ? kind : null
 }
 
 /**
@@ -273,26 +284,27 @@ export function parseToolResult(toolName: string, content: string, baseId: strin
   try {
     raw = JSON.parse(content)
   } catch {
-    return { failed: true, invoked: true, results: [] }
+    return { failed: true, errorKind: 'unknown', invoked: true, results: [] }
   }
   if (toolName === 'delegate_to_catalog') {
     const parsed = rawCatalogResultSchema.safeParse(raw)
-    if (!parsed.success) return { failed: true, invoked: true, results: [] }
+    if (!parsed.success) return { failed: true, errorKind: 'unknown', invoked: true, results: [] }
     const failed = Boolean(parsed.data.error)
     const products = parsed.data.products.map(toProduct)
     return {
       failed,
+      errorKind: errorKindOf(parsed.data.error),
       invoked: parsed.data.invoked,
       results: parsed.data.invoked && products.length ? [{ kind: 'products', id: baseId, products }] : [],
     }
   }
   if (toolName === 'delegate_to_builder') {
     const parsed = rawBuilderResultSchema.safeParse(raw)
-    if (!parsed.success) return { failed: true, invoked: true, results: [] }
+    if (!parsed.success) return { failed: true, errorKind: 'unknown', invoked: true, results: [] }
     const value = parsed.data
     const failed = Boolean(value.error)
     const results: ChatResult[] = []
-    if (!value.invoked) return { failed, invoked: false, results }
+    if (!value.invoked) return { failed, errorKind: errorKindOf(value.error), invoked: false, results }
     const proposal = value.build_proposal ? parseBuildProposal(value.build_proposal) : null
     const changeset = value.build_changeset ? parseChangeSet(value.build_changeset) : null
     const reviewReport = value.build_review?.compatibility
@@ -308,20 +320,26 @@ export function parseToolResult(toolName: string, content: string, baseId: strin
         report: (reviewReport ?? directReport) as CompatibilityReportModel,
       })
     }
-    return { failed, invoked: true, results }
+    return {
+      failed,
+      errorKind: errorKindOf(value.error),
+      invoked: true,
+      results,
+    }
   }
   if (toolName === 'delegate_to_value') {
     const parsed = rawValueResultSchema.safeParse(raw)
-    if (!parsed.success) return { failed: true, invoked: true, results: [] }
+    if (!parsed.success) return { failed: true, errorKind: 'unknown', invoked: true, results: [] }
     const failed = Boolean(parsed.data.error)
     const products = (parsed.data.product_comparison?.items ?? []).map(toProduct)
     return {
       failed,
+      errorKind: errorKindOf(parsed.data.error),
       invoked: parsed.data.invoked,
       results: parsed.data.invoked && products.length ? [{ kind: 'products', id: baseId, products }] : [],
     }
   }
-  return { failed: false, invoked: true, results: [] }
+  return { failed: false, errorKind: null, invoked: true, results: [] }
 }
 
 /* ── Proposal validation REST contract ───────────────────────────────────── */
@@ -332,6 +350,8 @@ export interface ProposalValidationRequestModel {
   current_signature?: string
   proposal_id?: string
   expected_total_rub?: number
+  /** Explicit customer maximum the proposal was built against, if any. */
+  max_total_rub?: number
 }
 
 const rawSlotsSchema = z.object({
@@ -473,6 +493,7 @@ const buildProposalModelSchema = z.object({
   baselineSignature: z.string(),
   applyMode: applyModeSchema,
   editingBuildId: z.number().int().nullable(),
+  budgetMaxRub: z.number().nullable().optional(),
 })
 
 const buildChangeModelSchema = z.object({
@@ -496,6 +517,7 @@ const buildChangeSetModelSchema = z.object({
   compatibility: compatibilityReportModelSchema.nullable(),
   reversalOf: z.string().nullable(),
   applyMode: applyModeSchema,
+  budgetMaxRub: z.number().nullable().optional(),
 })
 
 export const chatResultSnapshotSchema = z.discriminatedUnion('kind', [

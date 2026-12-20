@@ -18,6 +18,7 @@ import type {
 /** Explicit, conflicted or stale apply outcomes shown to the user. */
 export type ApplyOutcome =
   | { status: 'applied'; replaced: ConflictEntry[] }
+  | { status: 'unchanged' }
   | { status: 'stale' }
   | { status: 'needs_confirmation'; conflicts: ConflictEntry[]; replaceAll: boolean }
   | { status: 'invalid'; reasons: string[] }
@@ -39,6 +40,8 @@ export interface ApplyTarget {
   conflicts: ConflictEntry[]
   replaceAll: boolean
   stale?: boolean
+  /** Explicit customer maximum the proposal was built under, if any. */
+  budgetMaxRub?: number | null
 }
 
 function productCard(product: Product): ProductCardModel {
@@ -64,6 +67,20 @@ function currentSlots(selections: BuilderSelections): Record<Slot, number | null
   const slots = {} as Record<Slot, number | null>
   for (const slot of BUILDER_SLOTS) slots[slot] = selections[slot]?.id ?? null
   return slots
+}
+
+/**
+ * True when applying the target would actually change the current draft.
+ * A proposal that only repeats the already selected slots has nothing to apply
+ * and must not trigger navigation or be reported as applied.
+ */
+export function targetHasChanges(target: ApplyTarget): boolean {
+  if (target.stale) return false
+  const selections = useBuilderStore.getState().selections
+  for (const slot of BUILDER_SLOTS) {
+    if ((selections[slot]?.id ?? null) !== target.slots[slot]) return true
+  }
+  return false
 }
 
 function conflictsFor(
@@ -108,6 +125,7 @@ export function targetFromProposal(proposal: BuildProposalModel): ApplyTarget {
     slots,
     conflicts,
     replaceAll: populated > 0 && conflicts.length >= populated,
+    budgetMaxRub: proposal.budgetMaxRub ?? null,
   }
 }
 
@@ -146,6 +164,7 @@ export function targetFromChangeSet(changeset: BuildChangeSetModel): ApplyTarget
     slots,
     conflicts,
     replaceAll: populated > 0 && conflicts.length >= populated,
+    budgetMaxRub: changeset.budgetMaxRub ?? null,
   }
 }
 
@@ -163,6 +182,9 @@ export function buildValidationRequest(
     proposal_id: target.proposalId,
   }
   if (target.totalPriceRub !== null) request.expected_total_rub = target.totalPriceRub
+  if (target.budgetMaxRub !== null && target.budgetMaxRub !== undefined) {
+    request.max_total_rub = target.budgetMaxRub
+  }
   return request
 }
 
@@ -214,6 +236,9 @@ export async function applyTarget(
   const signature = selectionSignature(selections)
   if (target.stale || signature !== target.baselineSignature) {
     return { status: 'stale' }
+  }
+  if (!targetHasChanges(target)) {
+    return { status: 'unchanged' }
   }
   const conflicts = conflictsFor(selections, target.slots).map((conflict) => ({
     ...conflict,

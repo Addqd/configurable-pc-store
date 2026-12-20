@@ -1,9 +1,14 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useLocation, useNavigate } from 'react-router'
 import { ConfirmDialog } from './AIChatDialogs'
-import { applyTarget, type ApplyOutcome, type ApplyTarget } from './applyProposal'
+import { useAIChatStore } from './aiChatStore'
+import { applyTarget, targetHasChanges, type ApplyOutcome, type ApplyTarget } from './applyProposal'
 import { useValidateProposal } from './useValidateProposal'
 import type { Slot } from './types'
+
+/** Configurator route shown after a successful application. */
+export const BUILDER_ROUTE = '/builder'
 
 interface ApplyPanelProps {
   /** Built lazily from the current draft, so conflicts are checked at click time. */
@@ -15,14 +20,26 @@ interface ApplyPanelProps {
 export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
   const { t } = useTranslation()
   const validate = useValidateProposal()
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const closeChat = useAIChatStore((state) => state.close)
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<ApplyOutcome | null>(null)
   const [pending, setPending] = useState<ApplyTarget | null>(null)
+  /** Synchronous guard: rapid repeated clicks can never start two applications. */
+  const busyRef = useRef(false)
 
   const run = async (requireConfirmation: boolean) => {
-    if (busy) return
+    if (busyRef.current) return
     const target = makeTarget()
+    // A proposal/changeset that changes nothing is never applied and never navigates.
+    if (!target.stale && !targetHasChanges(target)) {
+      setPending(null)
+      setOutcome({ status: 'unchanged' })
+      return
+    }
     if (!requireConfirmation) setPending(null)
+    busyRef.current = true
     setBusy(true)
     try {
       const result = await applyTarget(target, {
@@ -32,14 +49,22 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
       if (result.status === 'needs_confirmation') {
         setPending(target)
         setOutcome(result)
-      } else {
-        setPending(null)
-        setOutcome(result)
+        return
+      }
+      setPending(null)
+      setOutcome(result)
+      if (result.status === 'applied') {
+        // Only a real, backend-validated application closes the chat and reveals
+        // the updated configuration in the configurator. Already being on the
+        // configurator needs no navigation (and no duplicate history entry).
+        closeChat()
+        if (pathname !== BUILDER_ROUTE) navigate(BUILDER_ROUTE)
       }
     } catch {
       setPending(null)
       setOutcome({ status: 'failed', errorKey: 'ai_chat.apply.errors.validationUnavailable' })
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -97,6 +122,11 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
           {t('ai_chat.apply.applied')}
         </p>
       )}
+      {outcome?.status === 'unchanged' && (
+        <p className="pc-ai-apply__note" data-tone="muted" role="status">
+          {t('ai_chat.apply.noChanges')}
+        </p>
+      )}
       {outcome?.status === 'stale' && (
         <p className="pc-ai-apply__note" data-tone="error" role="status">
           {t('ai_chat.apply.stale')}
@@ -130,6 +160,8 @@ function reasonKey(reason: string): string {
       return 'incompatible'
     case 'price_changed':
       return 'priceChanged'
+    case 'budget_exceeded':
+      return 'budgetExceeded'
     case 'unavailable_product':
       return 'unavailableProduct'
     case 'inactive_product':

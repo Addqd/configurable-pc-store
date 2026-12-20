@@ -1,6 +1,8 @@
 import { HttpAgent, type Message } from '@ag-ui/client'
 import { authorizedFetch } from '../../api/transport'
 import { parseToolResult } from './contracts'
+import { runErrorKeyFromMessage } from './failureMessages'
+import { TextMessageAssembler } from './messageBoundaries'
 import type {
   AgentAdapter,
   AgentId,
@@ -56,9 +58,10 @@ function historyMessages(request: AgentRunRequest): Message[] {
     messages.push({ id: message.id, role: message.role, content })
   }
   const attachmentNames = request.attachments.map((item) => item.name).join(', ')
+  const attachmentPrefix = request.language === 'en' ? '[Attachment: ' : '[Вложение: '
   const promptText =
     request.prompt.trim() ||
-    (attachmentNames ? `[Вложение: ${attachmentNames}]` : '')
+    (attachmentNames ? `${attachmentPrefix}${attachmentNames}]` : '')
   messages.push({ id: `${request.runId}-user`, role: 'user', content: promptText })
   return messages
 }
@@ -105,6 +108,10 @@ export function createAguiAdapter(): AgentAdapter {
         if (!cancelled) emit(event)
       }
 
+      // Separate independent AG-UI text messages instead of gluing them together.
+      const textAssembler = new TextMessageAssembler()
+      let activeMessageId: string | undefined
+
       const activeCalls = new Map<
         string,
         { toolName: string; agent: AgentId; activityId: string }
@@ -124,9 +131,14 @@ export function createAguiAdapter(): AgentAdapter {
       if (request.draft) forwardedProps.draft = request.draft
       if (request.previousSnapshot) forwardedProps.previous_snapshot = request.previousSnapshot
 
-      const failRunning = () => {
+      const failRunning = (errorKind?: string | null) => {
         for (const call of activeCalls.values()) {
-          emitSafe({ type: 'activity_failed', runId, activityId: call.activityId })
+          emitSafe({
+            type: 'activity_failed',
+            runId,
+            activityId: call.activityId,
+            errorKind: errorKind ?? null,
+          })
         }
         activeCalls.clear()
       }
@@ -184,7 +196,12 @@ export function createAguiAdapter(): AgentAdapter {
             } else {
               emitSafe(
                 parsed.failed
-                  ? { type: 'activity_failed', runId, activityId: call.activityId }
+                  ? {
+                      type: 'activity_failed',
+                      runId,
+                      activityId: call.activityId,
+                      errorKind: parsed.errorKind,
+                    }
                   : { type: 'activity_completed', runId, activityId: call.activityId },
               )
               for (const result of parsed.results) {
@@ -192,11 +209,18 @@ export function createAguiAdapter(): AgentAdapter {
               }
             }
           },
+          onTextMessageStartEvent({ event }) {
+            activeMessageId = event.messageId
+          },
+          onTextMessageEndEvent() {
+            activeMessageId = undefined
+          },
           onTextMessageContentEvent({ event }) {
             const delta = event.delta
-            if (typeof delta === 'string' && delta.length > 0) {
-              emitSafe({ type: 'text_delta', runId, delta })
-            }
+            if (typeof delta !== 'string' || delta.length === 0) return
+            const messageId = event.messageId ?? activeMessageId
+            const text = textAssembler.accept(messageId, delta)
+            if (text.length > 0) emitSafe({ type: 'text_delta', runId, delta: text })
           },
           onRunFinishedEvent() {
             for (const call of activeCalls.values()) {
@@ -207,16 +231,16 @@ export function createAguiAdapter(): AgentAdapter {
             emitSafe({ type: 'run_finished', runId })
           },
           onRunErrorEvent({ event }) {
-            failRunning()
+            failRunning('unknown')
             finished = true
             emitSafe({
               type: 'run_failed',
               runId,
-              errorKey: errorKeyFor(new Error(event.message ?? '')),
+              errorKey: runErrorKeyFromMessage(event.message),
             })
           },
           onRunFailed({ error }) {
-            failRunning()
+            failRunning('unknown')
             finished = true
             emitSafe({ type: 'run_failed', runId, errorKey: errorKeyFor(error) })
           },
@@ -241,7 +265,7 @@ export function createAguiAdapter(): AgentAdapter {
           throw new AgentRunAbortedError()
         }
         if (!finished) {
-          failRunning()
+          failRunning('unknown')
           emitSafe({ type: 'run_failed', runId, errorKey: errorKeyFor(error) })
         }
       } finally {

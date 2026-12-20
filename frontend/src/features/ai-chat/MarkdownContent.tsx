@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
+import { findTableBlocks, tableToFallbackRows, type MarkdownTableBlock } from './markdownTables'
 
 /**
  * Safe, dependency-free Markdown renderer for model output.
@@ -7,6 +8,10 @@ import { Fragment, type ReactNode } from 'react'
  * an allowlisted element, so raw HTML/script in model text is displayed as plain
  * text. Supported syntax: paragraphs, line breaks, bold, italic, headings (#-####),
  * ordered/unordered lists, inline code, fenced code blocks and safe links.
+ *
+ * Markdown pipe tables are not part of that subset: any real table structure is
+ * defensively converted into a compact label/value list (separator rows removed,
+ * names, prices and units preserved) instead of showing raw table syntax.
  */
 
 type InlineRule = {
@@ -167,6 +172,8 @@ function renderParagraph(lines: string[], key: string): ReactNode {
 function parseMarkdownBlocks(content: string): ReactNode[] {
   const lines = content.replace(/\r\n?/g, '\n').split('\n')
   const blocks: ReactNode[] = []
+  const tableByStart = new Map<number, MarkdownTableBlock>()
+  for (const table of findTableBlocks(lines)) tableByStart.set(table.start, table)
   let i = 0
   let blockKey = 0
 
@@ -174,6 +181,34 @@ function parseMarkdownBlocks(content: string): ReactNode[] {
     const line = lines[i]
     if (!line.trim()) {
       i += 1
+      continue
+    }
+
+    const table = tableByStart.get(i)
+    if (table) {
+      const rows = tableToFallbackRows(table)
+      if (rows.length > 0) {
+        const key = `table-${blockKey++}`
+        blocks.push(
+          <div key={key} className="pc-ai-md__table">
+            {rows.map((row, index) => (
+              <div key={`${key}-r${index}`} className="pc-ai-md__table-row">
+                {row.label && (
+                  <span className="pc-ai-md__table-term">
+                    {renderInline(row.label, `${key}-l${index}`)}
+                  </span>
+                )}
+                {row.value && (
+                  <span className="pc-ai-md__table-value">
+                    {renderInline(row.value, `${key}-v${index}`)}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>,
+        )
+      }
+      i = table.end
       continue
     }
 

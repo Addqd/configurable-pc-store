@@ -105,6 +105,8 @@ export interface BuildProposalModel {
   baselineSignature: string
   applyMode: ApplyMode
   editingBuildId: number | null
+  /** Explicit customer maximum this proposal was built against, if any. */
+  budgetMaxRub?: number | null
 }
 
 export interface BuildChangeModel {
@@ -128,6 +130,8 @@ export interface BuildChangeSetModel {
   compatibility: CompatibilityReportModel | null
   reversalOf: string | null
   applyMode: ApplyMode
+  /** Explicit customer maximum the resulting configuration was checked against. */
+  budgetMaxRub?: number | null
 }
 
 /** Structured results a real specialist result can attach to an answer. */
@@ -143,6 +147,8 @@ export interface AgentActivity {
   id: string
   agent: AgentId
   state: AgentActivityState
+  /** Allowlisted backend failure kind; raw exception text is never present. */
+  errorKind?: string | null
 }
 
 export type ChatMessageStatus = 'pending' | 'complete' | 'failed' | 'cancelled'
@@ -158,6 +164,13 @@ export interface ChatMessage {
   status: ChatMessageStatus
   errorKey?: string
   activitiesOpen: boolean
+  /**
+   * Completed elapsed execution time of this answer's run in milliseconds.
+   * Measured once between request submission and run finish/fail/cancel, stored
+   * as a stable value and preserved with the restored conversation. `null` for
+   * messages without timing data (history from older sessions, interrupted runs).
+   */
+  durationMs?: number | null
 }
 
 /** Internal UI events the presentation layer reduces into a message. */
@@ -165,7 +178,7 @@ export type AgentUiEvent =
   | { type: 'run_started'; runId: string; agents?: AgentId[] }
   | { type: 'activity_started'; runId: string; activityId: string; agent: AgentId }
   | { type: 'activity_completed'; runId: string; activityId: string }
-  | { type: 'activity_failed'; runId: string; activityId: string }
+  | { type: 'activity_failed'; runId: string; activityId: string; errorKind?: string | null }
   | { type: 'activity_removed'; runId: string; activityId: string }
   | { type: 'text_delta'; runId: string; delta: string }
   | { type: 'result'; runId: string; result: ChatResult }

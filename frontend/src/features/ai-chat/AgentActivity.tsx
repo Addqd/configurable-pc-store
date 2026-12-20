@@ -1,5 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { LuChevronDown, LuCircleCheck, LuList, LuX } from 'react-icons/lu'
+import { describeDuration } from './duration'
+import { failureMessageKey } from './failureMessages'
 import type { AgentActivity as AgentActivityRecord, AgentId } from './types'
 
 interface AgentActivityProps {
@@ -8,6 +10,12 @@ interface AgentActivityProps {
   open: boolean
   /** The run is still producing an answer. */
   running: boolean
+  /**
+   * Completed execution time of this answer's run in milliseconds, measured once
+   * at run completion. `null`/missing (older restored history) keeps the neutral
+   * completed title instead of inventing a duration.
+   */
+  durationMs?: number | null
   onToggle: () => void
 }
 
@@ -21,13 +29,19 @@ interface AgentActivityProps {
  * finished it becomes the compact result list with the accent bars the expanded
  * reference shows, and the visitor can fold it away.
  */
-export function AgentActivity({ activities, open, running, onToggle }: AgentActivityProps) {
-  const { t } = useTranslation()
+export function AgentActivity({ activities, open, running, durationMs = null, onToggle }: AgentActivityProps) {
+  const { t, i18n } = useTranslation()
   if (activities.length === 0) return null
 
   const done = activities.filter(
     (activity) => activity.state === 'completed' || activity.state === 'failed',
   ).length
+  const duration = running ? null : describeDuration(durationMs, i18n.language === 'en' ? 'en' : 'ru')
+  const title = running
+    ? t('ai_chat.activity.titleRunning')
+    : duration
+      ? t(duration.key, duration.params)
+      : t('ai_chat.activity.titleDone')
 
   return (
     <section className="pc-ai-activity" data-open={open ? 'true' : 'false'}>
@@ -40,7 +54,7 @@ export function AgentActivity({ activities, open, running, onToggle }: AgentActi
         <span className="pc-ai-activity__heading">
           {!running && <LuList className="pc-ai-activity__heading-icon" aria-hidden="true" />}
           <span className="pc-ai-activity__heading-text">
-            {t(running ? 'ai_chat.activity.titleRunning' : 'ai_chat.activity.titleDone')}
+            {title}
           </span>
         </span>
         <span className="pc-ai-activity__meta">
@@ -79,7 +93,12 @@ function AgentActivityRow({
   const { t } = useTranslation()
   const agent = activity.agent satisfies AgentId
   const name = t(`ai_chat.agents.${agent}.name`)
-  const detail = t(`ai_chat.agents.${agent}.${activity.state}`)
+  // A failed row explains the real typed failure category instead of implying
+  // that compatibility itself failed for every unrelated error.
+  const detail =
+    activity.state === 'failed'
+      ? t(failureMessageKey(activity.errorKind, agent))
+      : t(`ai_chat.agents.${agent}.${activity.state}`)
 
   return (
     <li className="pc-ai-activity__row" data-state={activity.state}>

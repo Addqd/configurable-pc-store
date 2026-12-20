@@ -14,7 +14,7 @@
     },
     "status": {
       "working": "Working on the answer",
-      "pendingHint": "The answer will appear here when the work is done.",
+      "thinking": "Thinking....",
       "cancelled": "Response stopped."
     },
     "errors": {
@@ -26,6 +26,13 @@
     "activity": {
       "titleRunning": "Work in progress",
       "titleDone": "What the agents did",
+      "workedSeconds": "Worked for {{seconds}}s",
+      "workedMinutes": "Worked for {{minutes}}m {{seconds}}s",
+      "workedMinutesOnly": "Worked for {{minutes}}m",
+      "workedHours": "Worked for {{hours}}h {{minutes}}m {{seconds}}s",
+      "workedHoursMinutes": "Worked for {{hours}}h {{minutes}}m",
+      "workedHoursSeconds": "Worked for {{hours}}h {{seconds}}s",
+      "workedHoursOnly": "Worked for {{hours}}h",
       "counter": "{{done}} of {{total}} steps",
       "finishedRow": "{{agent}} - {{state}}"
     },
@@ -57,6 +64,19 @@
         "completed": "Compared the cost and justified the chosen components.",
         "failed": "Could not estimate the cost."
       }
+    },
+    "failure": {
+      "executionLimit": "An internal execution limit was reached — the agent did not finish.",
+      "timeout": "The operation did not finish in time.",
+      "providerUnavailable": "The AI service is temporarily unavailable.",
+      "catalogUnavailable": "The catalog is temporarily unavailable.",
+      "noResults": "No matching products were found.",
+      "insufficientInfo": "There is not enough information to complete the request.",
+      "compatibilityUnverified": "Compatibility was not verified because the execution failed.",
+      "authRequired": "Sign in to your account is required.",
+      "partial": "A partial result is available.",
+      "cancelled": "The operation was cancelled.",
+      "unexpected": "The operation failed due to an internal error."
     },
     "categories": {
       "cpu": "Processor",
@@ -110,6 +130,7 @@
       "confirmNote": "Populated slots will be replaced or removed. Changes apply only to the configurator draft; saving remains a separate action.",
       "cancel": "Cancel",
       "applied": "The configuration was applied to the configurator. Saving remains manual.",
+      "noChanges": "This configuration is already selected in the draft — nothing to apply.",
       "stale": "The draft changed while the answer was being prepared. Ask for a fresh proposal.",
       "invalid": "The proposal did not pass validation:",
       "emptySlot": "Not selected",
@@ -123,6 +144,7 @@
         "staleBaseline": "The draft changed after the proposal was created.",
         "incompatible": "The components are incompatible according to the server data.",
         "priceChanged": "The price changed — the proposal needs to be refreshed.",
+        "budgetExceeded": "The total exceeds the requested budget.",
         "unavailableProduct": "The product is unavailable in the catalog.",
         "inactiveProduct": "The product is no longer on sale.",
         "outOfStock": "The product is out of stock.",

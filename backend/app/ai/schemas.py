@@ -36,6 +36,17 @@ SpecialistId = Literal["catalog", "builder", "value"]
 BlockKind = Literal[
     "text", "products", "build_proposal", "build_changeset", "compatibility_report"
 ]
+# Honest completion state of one specialist result. `partial` means a validated
+# backend result survived a later model/limit/timeout failure.
+ResultStatus = Literal[
+    "success",
+    "partial",
+    "clarification",
+    "no_results",
+    "rejected",
+    "cancelled",
+    "failed",
+]
 
 
 class StrictModel(BaseModel):
@@ -110,7 +121,10 @@ class CatalogFilterOptions(StrictModel):
 
 
 class ToolError(StrictModel):
+    """Typed, safe failure category. Never carries raw exception/provider text."""
+
     kind: Literal[
+        # generic (kept for compatibility when evidence is insufficient)
         "unauthorized",
         "not_found",
         "validation",
@@ -122,6 +136,24 @@ class ToolError(StrictModel):
         "provider_error",
         "rejected",
         "unknown",
+        # specific execution diagnostics
+        "request_limit_exceeded",
+        "tool_calls_limit_exceeded",
+        "aggregate_budget_exceeded",
+        "run_timeout",
+        "specialist_timeout",
+        "tool_timeout",
+        "provider_timeout",
+        "provider_rate_limited",
+        "provider_quota_exceeded",
+        "provider_unavailable",
+        "database_error",
+        "authorization_error",
+        "duplicate_delegation",
+        "duplicate_tool_call",
+        "cancelled",
+        "insufficient_info",
+        "no_results",
     ]
     message: str = Field(max_length=300)
 
@@ -143,6 +175,12 @@ class RecommendationRequirements(StrictModel):
     category_slug: str | None = None
     in_stock_only: bool = True
     preferred_specs: list[str] = Field(default_factory=list, max_length=8)
+    # Explicit, unit-normalized customer constraints (hard) and preferences (soft).
+    min_capacity_gb: Decimal | None = Field(default=None, gt=0)
+    max_noise_dba: Decimal | None = Field(default=None, gt=0)
+    quiet: bool = False
+    workload: str | None = None
+    max_noise_from_specs: bool = True
 
 
 class RankedProduct(StrictModel):
@@ -247,6 +285,11 @@ class BuildProposal(StrictModel):
     baseline_signature: str
     apply_mode: ApplyMode
     editing_build_id: int | None = None
+    # Authoritative hard maximum (RUB) the proposal was built and validated
+    # against; `None` when the customer stated no explicit maximum. Carried to
+    # the pre-application validation so an over-budget selection can never be
+    # applied under the original constraint.
+    budget_max_rub: Decimal | None = None
 
 
 class BuildChange(StrictModel):
@@ -270,6 +313,7 @@ class BuildChangeSet(StrictModel):
     compatibility: CompatibilityReport | None = None
     reversal_of: str | None = None
     apply_mode: ApplyMode = "review_replacements"
+    budget_max_rub: Decimal | None = None
 
 
 class BuildReview(StrictModel):
@@ -423,6 +467,11 @@ class ChatRequestContext(StrictModel):
     draft: BuildDraftInput | None = None
     message: str = Field(default="", max_length=4000)
     has_image_attachment: bool = False
+    # Deterministically parsed explicit customer maximum budget (RUB), never
+    # taken from model text. `hard_total_budget_rub` is the same maximum when it
+    # constrains the complete configuration (no single component named).
+    hard_budget_rub: Decimal | None = None
+    hard_total_budget_rub: Decimal | None = None
 
 
 class ForwardedProps(StrictModel):
@@ -462,6 +511,8 @@ class ProposalValidationRequest(StrictModel):
     current_signature: str | None = Field(default=None, max_length=200)
     proposal_id: str | None = Field(default=None, max_length=128)
     expected_total_rub: Decimal | None = Field(default=None, ge=0)
+    # Hard customer maximum the proposal was created under, if any.
+    max_total_rub: Decimal | None = Field(default=None, ge=0)
 
 
 class ProposalValidationResponse(StrictModel):
@@ -524,9 +575,24 @@ class ValueTask(StrictModel):
 class CatalogResult(StrictModel):
     agent: Literal["catalog"] = "catalog"
     invoked: bool = True
+    status: ResultStatus = "success"
     products: list[ProductReference] = Field(default_factory=list, max_length=12)
     notes: list[str] = Field(default_factory=list, max_length=6)
     error: ToolError | None = None
+
+    @model_validator(mode="after")
+    def _honest_status(self) -> CatalogResult:
+        if self.error is not None and self.status == "success":
+            self.status = "partial" if self.products else "failed"
+        if (
+            self.invoked
+            and self.error is None
+            and self.status == "success"
+            and not self.products
+            and not self.notes
+        ):
+            raise ValueError("CatalogResult cannot be an empty success")
+        return self
 
 
 class ProductDetailsResult(StrictModel):
@@ -585,6 +651,7 @@ class CompatibilityToolResult(StrictModel):
 
 class ProposalToolResult(StrictModel):
     build_proposal: BuildProposal | None = None
+    notes: list[str] = Field(default_factory=list, max_length=4)
     error: ToolError | None = None
 
 
@@ -601,6 +668,7 @@ class ReviewToolResult(StrictModel):
 class BuilderResult(StrictModel):
     agent: Literal["builder"] = "builder"
     invoked: bool = True
+    status: ResultStatus = "success"
     build_proposal: BuildProposal | None = None
     build_changeset: BuildChangeSet | None = None
     build_review: BuildReview | None = None
@@ -609,6 +677,39 @@ class BuilderResult(StrictModel):
     saved_builds: list[OwnedBuildSummary] = Field(default_factory=list, max_length=5)
     notes: list[str] = Field(default_factory=list, max_length=6)
     error: ToolError | None = None
+
+    def has_payload(self) -> bool:
+        return any(
+            (
+                self.build_proposal is not None,
+                self.build_changeset is not None,
+                self.build_review is not None,
+                self.compatibility is not None,
+                self.snapshot is not None,
+                bool(self.saved_builds),
+            )
+        )
+
+    @model_validator(mode="after")
+    def _honest_status(self) -> BuilderResult:
+        if self.error is not None and self.status == "success":
+            # A later failure never erases a validated payload: that is a partial result.
+            self.status = "partial" if self.has_payload() else "failed"
+        # An empty BuilderResult is never a successful execution. A justified
+        # clarification / no-change answer must be declared explicitly with
+        # `notes`, otherwise the contract rejects it.
+        if (
+            self.invoked
+            and self.error is None
+            and self.status == "success"
+            and not self.has_payload()
+            and not self.notes
+        ):
+            raise ValueError(
+                "BuilderResult cannot be an empty success: a payload, "
+                "explicit notes or a non-success status is required"
+            )
+        return self
 
 
 class PriceSnapshot(StrictModel):
@@ -634,6 +735,7 @@ class BudgetAssessmentResult(StrictModel):
 class ValueResult(StrictModel):
     agent: Literal["value"] = "value"
     invoked: bool = True
+    status: ResultStatus = "success"
     price_snapshot: PriceSnapshot | None = None
     product_comparison: ProductComparison | None = None
     build_price_comparison: BuildPriceComparison | None = None
@@ -641,6 +743,29 @@ class ValueResult(StrictModel):
     budget_assessment: BudgetAssessment | None = None
     notes: list[str] = Field(default_factory=list, max_length=6)
     error: ToolError | None = None
+
+    @model_validator(mode="after")
+    def _honest_status(self) -> ValueResult:
+        has_payload = any(
+            (
+                self.price_snapshot is not None,
+                self.product_comparison is not None,
+                self.build_price_comparison is not None,
+                self.money_delta is not None,
+                self.budget_assessment is not None,
+            )
+        )
+        if self.error is not None and self.status == "success":
+            self.status = "partial" if has_payload else "failed"
+        if (
+            self.invoked
+            and self.error is None
+            and self.status == "success"
+            and not has_payload
+            and not self.notes
+        ):
+            raise ValueError("ValueResult cannot be an empty success")
+        return self
 
 
 # Rebuild ProposalValidationRequest now that BuildItemRef exists.

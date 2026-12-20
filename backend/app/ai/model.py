@@ -21,7 +21,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.providers.deepseek import DeepSeekProvider
 from pydantic_ai.settings import ModelSettings
 
-from app.ai.guards import ModelRequestGate
+from app.ai.guards import ModelRequestGate, current_model_call
 from app.core.security import get_settings
 from app.services.errors import ServiceUnavailableError
 
@@ -38,11 +38,52 @@ DeepSeekSettings = OpenAIChatModelSettings
 
 
 class CountingModel(WrapperModel):
-    """Counts each attempted provider request and enforces the process cap."""
+    """Counts each attempted provider request and enforces the process cap.
+
+    Budget-aware: before a provider attempt, the whole-request deadline and the
+    aggregate execution budget are checked with the diagnostics context of the
+    currently running agent. Nothing is charged when the attempt is refused.
+    """
 
     @property
     def model_name(self) -> str:  # pragma: no cover - delegated
         return self.wrapped.model_name
+
+    @staticmethod
+    def _prepare_attempt(*, stream: bool) -> tuple[int, str]:
+        diag = current_model_call()
+        run_id = diag.run_id if diag else "-"
+        agent = diag.agent if diag else "-"
+        if diag is not None:
+            diag.request_seq += 1
+            if diag.budget is not None:
+                # Deadline/aggregate refusal happens before the provider is called.
+                diag.budget.charge_model_request(reserve_seconds=diag.reserve_seconds)
+        attempt = ModelRequestGate.consume()
+        if diag is not None and diag.budget is not None:
+            remaining = round(diag.budget.remaining(), 2)
+            elapsed = round(diag.budget.elapsed(), 2)
+        else:
+            remaining = -1.0
+            elapsed = -1.0
+        logger.info(
+            "uxo_model_request run_id=%s agent=%s stream=%s attempt=%d "
+            "request_seq=%d/%d tool_calls=%d/%d remaining_s=%.2f elapsed_s=%.2f "
+            "results_available=%s temp_used=%d",
+            run_id,
+            agent,
+            "true" if stream else "false",
+            attempt,
+            diag.request_seq if diag else 0,
+            diag.request_limit if diag else 0,
+            diag.tool_calls if diag else 0,
+            diag.tool_calls_limit if diag else 0,
+            remaining,
+            elapsed,
+            bool(diag.results_available) if diag else False,
+            ModelRequestGate.temporary_used(),
+        )
+        return attempt, run_id
 
     async def request(  # type: ignore[override]
         self,
@@ -50,12 +91,7 @@ class CountingModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        attempt = ModelRequestGate.consume()
-        logger.info(
-            "uxo_model_request attempt=%d stream=false temp_used=%d",
-            attempt,
-            ModelRequestGate.temporary_used(),
-        )
+        self._prepare_attempt(stream=False)
         return await self.wrapped.request(
             messages, model_settings, model_request_parameters
         )
@@ -68,12 +104,7 @@ class CountingModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[Any] | None = None,
     ) -> AsyncGenerator[Any]:
-        attempt = ModelRequestGate.consume()
-        logger.info(
-            "uxo_model_request attempt=%d stream=true temp_used=%d",
-            attempt,
-            ModelRequestGate.temporary_used(),
-        )
+        self._prepare_attempt(stream=True)
         async with self.wrapped.request_stream(
             messages, model_settings, model_request_parameters, run_context
         ) as stream:
@@ -109,7 +140,7 @@ def default_model_settings() -> DeepSeekSettings:
     settings = get_settings()
     return OpenAIChatModelSettings(
         thinking=False,
-        timeout=min(settings.ai_run_timeout_seconds, 25.0),
+        timeout=settings.effective_provider_attempt_timeout,
         max_retries=0,
     )
 

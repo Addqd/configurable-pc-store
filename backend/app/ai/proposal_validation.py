@@ -146,6 +146,10 @@ def validate_proposal(
     if request.expected_total_rub is not None and request.expected_total_rub != total:
         price_changed = True
         reasons.append("price_changed")
+    # Fresh pre-application enforcement of the customer's explicit maximum: an
+    # over-budget selection can never be applied under the original constraint.
+    if request.max_total_rub is not None and total > request.max_total_rub:
+        reasons.append("budget_exceeded")
 
     return ProposalValidationResponse(
         valid=not reasons,

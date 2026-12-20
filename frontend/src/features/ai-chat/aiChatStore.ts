@@ -83,6 +83,9 @@ const messageSchema = z.object({
   status: z.enum(['pending', 'complete', 'failed', 'cancelled']),
   errorKey: z.string().max(120).optional(),
   activitiesOpen: z.boolean(),
+  // Completed duration is additive: snapshots written before timing existed are
+  // still accepted and simply restore without timing data.
+  durationMs: z.number().finite().nonnegative().nullable().optional(),
 })
 
 const snapshotSchema = z.object({
@@ -192,7 +195,30 @@ export interface AIChatState {
 
 /** One active run at a time, so the abort handle lives outside the store state. */
 let activeRun: { runId: string; controller: AbortController } | null = null
+/**
+ * Monotonic start of the run whose answer is being produced. Kept separate from
+ * `activeRun` so a cancellation still has a valid start when the terminal event
+ * is reduced, and cleared as soon as the run settles.
+ */
+let runTiming: { runId: string; startedAt: number } | null = null
 let adapter: AgentAdapter = aguiAdapter
+
+function monotonicNow(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+}
+
+/**
+ * Completed elapsed time of the settled run. Measured once with the monotonic
+ * clock and never recalculated afterwards; `null` when no timing was recorded.
+ */
+function settleRunTiming(runId: string): number | null {
+  const current = runTiming
+  if (!current || current.runId !== runId) return null
+  runTiming = null
+  return Math.max(0, Math.round(monotonicNow() - current.startedAt))
+}
 
 /** Swaps the transport behind the adapter boundary (tests). */
 export function setAgentAdapter(next: AgentAdapter | null): void {
@@ -394,6 +420,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       results: [],
       status: 'complete',
       activitiesOpen: false,
+      durationMs: null,
     }
     const assistantMessage: ChatMessage = {
       id: assistantMessageId(runId),
@@ -405,6 +432,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       results: [],
       status: 'pending',
       activitiesOpen: true,
+      durationMs: null,
     }
     const history = state.messages
     set({
@@ -416,6 +444,9 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
 
     const controller = new AbortController()
     activeRun = { runId, controller }
+    // Execution timing starts with the submitted request, before any adapter or
+    // provider work; the frontend text-reveal animation is never part of it.
+    runTiming = { runId, startedAt: monotonicNow() }
     const { draft, previousSnapshot } = draftSnapshotForRequest()
     const request: AgentRunRequest = {
       runId,
@@ -509,11 +540,14 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       case 'activity_completed':
       case 'activity_failed': {
         const nextState = event.type === 'activity_completed' ? 'completed' : 'failed'
+        const errorKind = event.type === 'activity_failed' ? (event.errorKind ?? null) : null
         set({
           messages: replaceMessage(state.messages, messageId, (message) =>
             patchActivities(message, (activities) =>
               activities.map((activity) =>
-                activity.id === event.activityId ? { ...activity, state: nextState } : activity,
+                activity.id === event.activityId
+                  ? { ...activity, state: nextState, errorKind }
+                  : activity,
               ),
             ),
           ),
@@ -549,22 +583,26 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         break
       }
       case 'run_finished': {
+        const durationMs = settleRunTiming(event.runId)
         set({
           pendingRunId: null,
           messages: replaceMessage(state.messages, messageId, (message) => ({
             ...message,
             status: 'complete',
+            durationMs: message.durationMs ?? durationMs,
           })),
         })
         break
       }
       case 'run_failed': {
+        const durationMs = settleRunTiming(event.runId)
         set({
           pendingRunId: null,
           messages: replaceMessage(state.messages, messageId, (message) => ({
             ...message,
             status: 'failed',
             errorKey: event.errorKey,
+            durationMs: message.durationMs ?? durationMs,
             activities: message.activities.map((activity) =>
               activity.state === 'running' ? { ...activity, state: 'failed' as const } : activity,
             ),
@@ -573,11 +611,13 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         break
       }
       case 'run_cancelled': {
+        const durationMs = settleRunTiming(event.runId)
         set({
           pendingRunId: null,
           messages: replaceMessage(state.messages, messageId, (message) => ({
             ...message,
             status: 'cancelled',
+            durationMs: message.durationMs ?? durationMs,
             activities: message.activities.map((activity) =>
               activity.state === 'running' ? { ...activity, state: 'pending' as const } : activity,
             ),
@@ -595,6 +635,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
 
   dispose: () => {
     abortActiveRun()
+    runTiming = null
     releaseAllAttachmentPreviews()
     set({ messages: [], draft: '', pendingRunId: null, mode: 'closed' })
   },
@@ -606,6 +647,7 @@ export const selectIsProcessing = (state: AIChatState): boolean => state.pending
 /** Test-only seam: the store is a module singleton, exactly like the app has one. */
 export function resetAIChatStore(): void {
   abortActiveRun()
+  runTiming = null
   releaseAllAttachmentPreviews()
   adapter = aguiAdapter
   clearSnapshot()

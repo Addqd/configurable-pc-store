@@ -1,10 +1,12 @@
 import {
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
 } from 'react'
+import { useLocation } from 'react-router'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { selectSessionPhase, useAccountStore } from '../../stores/accountStore'
 import { notifications } from '../../lib/notifications'
@@ -113,6 +115,25 @@ export function PCBuilderAIHost({ hidden = false }: PCBuilderAIHostProps) {
   const accountId = useAccountStore((state) => state.activeAccountId)
   const shouldReduceMotion = useReducedMotion()
   const visibleNotifications = useSyncExternalStore(notifications.subscribe, notifications.getVisible)
+  const { pathname } = useLocation()
+  /**
+   * Pathname the chat was last evaluated against. Only a real change of the
+   * application route closes the panel; query-string/hash-only updates,
+   * rerenders, theme changes and streaming updates never touch it, and a
+   * blocked or cancelled navigation never changes the location at all.
+   */
+  const lastPathnameRef = useRef(pathname)
+
+  // A customer who followed a product card or an internal link (or used browser
+  // Back/Forward) is now looking at the destination page: the visible panel must
+  // not cover it. Closing is presentation-only — the conversation, its owner and
+  // the unsent draft stay in the store, so reopening the chat shows it again.
+  useEffect(() => {
+    if (lastPathnameRef.current === pathname) return
+    lastPathnameRef.current = pathname
+    const state = useAIChatStore.getState()
+    if (state.mode !== 'closed') state.close()
+  }, [pathname])
 
   // The conversation is adopted only once the session phase is resolved, and only
   // for the account it belongs to; another owner's history is dropped, never shown.

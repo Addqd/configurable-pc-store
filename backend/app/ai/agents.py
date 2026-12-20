@@ -11,6 +11,7 @@ or kept alive after the HTTP endpoint that created the request context returns.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from decimal import Decimal
 from typing import Literal, cast
@@ -33,23 +34,29 @@ from pydantic_ai.exceptions import (
     ModelServerError,
     ModelTimeoutError,
     ModelUnavailableError,
+    RunCancelled,
     RunTimedOut,
     UnexpectedModelBehavior,
     UsageLimitExceeded,
 )
 from pydantic_ai.models import Model
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from app.ai.dependencies import ScopedDeps, UXODeps
 from app.ai.guards import (
+    AggregateBudgetExceededError,
     DelegationBudgetExceeded,
     DelegationRejected,
+    DuplicateToolCallError,
     ModelBudgetExceededError,
     ModelRateLimitExceededError,
     RateLimitExceededError,
+    RunDeadlineExceeded,
 )
 from app.ai.model import default_model_settings
 from app.ai.prompt_loader import compose_instructions
+from app.ai.requirements import parse_requirements
 from app.ai.schemas import (
     AvailabilityResult,
     BudgetAssessment,
@@ -102,6 +109,8 @@ from app.ai.skills.builder.compatibility_analysis.handler import (
 from app.ai.skills.builder.pc_configuration.handler import (
     build_proposal_from_selection,
     construct_build,
+    minimum_complete_total,
+    repair_incompatible_proposal,
 )
 from app.ai.skills.catalog.product_filtering.handler import filter_candidates
 from app.ai.skills.catalog.product_identification.handler import (
@@ -133,17 +142,51 @@ logger = logging.getLogger("app.ai.agents")
 
 _ERROR_MESSAGES: dict[str, str] = {
     "unauthorized": "Требуется авторизация",
+    "authorization_error": "Требуется авторизация",
     "not_found": "Запись не найдена",
+    "no_results": "Подходящие товары не найдены",
     "validation": "Некорректные параметры запроса",
     "schema_error": "Некорректный формат данных от сервиса ИИ",
     "unavailable": "Сервис ИИ временно недоступен",
     "budget_exceeded": "Превышен бюджет выполнения запроса",
+    "request_limit_exceeded": (
+        "Достигнут внутренний лимит числа обращений агента к модели"
+    ),
+    "tool_calls_limit_exceeded": (
+        "Достигнут внутренний лимит числа вызовов инструментов агентом"
+    ),
+    "aggregate_budget_exceeded": ("Превышен общий бюджет выполнения запроса"),
     "timeout": "Превышено время ожидания операции",
+    "run_timeout": "Превышено общее время выполнения запроса",
+    "specialist_timeout": "Превышено время работы специалиста",
+    "tool_timeout": "Превышено время выполнения инструмента",
+    "provider_timeout": "Сервис ИИ не ответил вовремя",
     "rate_limited": "Слишком много запросов к сервису ИИ; повторите позже",
+    "provider_rate_limited": "Сервис ИИ ограничил частоту запросов",
+    "provider_quota_exceeded": "Исчерпана квота сервиса ИИ",
+    "provider_unavailable": "Сервис ИИ временно недоступен",
     "provider_error": "Ошибка сервиса ИИ",
+    "database_error": "Ошибка базы данных каталога",
+    "duplicate_delegation": "Повторный вызов специалиста отклонён",
+    "duplicate_tool_call": "Повторный вызов инструмента с теми же аргументами отклонён",
     "rejected": "Повторный вызов специалиста отклонён",
+    "cancelled": "Операция отменена",
+    "insufficient_info": "Недостаточно данных для выполнения запроса",
     "unknown": "Операция не выполнена",
 }
+
+
+def _limit_category(exc: BaseException) -> str:
+    """Allowlisted limit category from UsageLimitExceeded text; generic otherwise.
+
+    Never invents an exact category when the library text carries no evidence.
+    """
+    text = str(exc).lower()
+    if "tool_calls_limit" in text or "tool_calls=" in text:
+        return "tool_calls_limit_exceeded"
+    if "request_limit" in text or "requests=" in text:
+        return "request_limit_exceeded"
+    return "budget_exceeded"
 
 
 def _status_code(exc: BaseException) -> int | None:
@@ -161,12 +204,16 @@ def _status_code(exc: BaseException) -> int | None:
     return code if isinstance(code, int) else None
 
 
-def classify_exception(exc: BaseException) -> tuple[str, str]:
+def classify_exception(
+    exc: BaseException, *, scope: Literal["run", "specialist", "tool"] | None = None
+) -> tuple[str, str]:
     """Map an exception chain to a typed ToolError kind and safe message.
 
     The whole `__cause__`/`__context__` chain is inspected so wrappers do not hide
     the underlying timeout/provider/authorization failure. Raw exception text is
-    never returned to the model or UI for provider/internal failures.
+    never returned to the model or UI for provider/internal failures. `scope`
+    describes where the failure happened and selects `run_timeout`,
+    `specialist_timeout` or `tool_timeout` for otherwise identical timeouts.
     """
     chain: list[BaseException] = []
     current: BaseException | None = exc
@@ -176,47 +223,85 @@ def classify_exception(exc: BaseException) -> tuple[str, str]:
         chain.append(current)
         current = current.__cause__ or current.__context__
 
+    timeout_kind = (
+        "run_timeout"
+        if scope == "run"
+        else "specialist_timeout"
+        if scope == "specialist"
+        else "tool_timeout"
+        if scope == "tool"
+        else "timeout"
+    )
     kind = "unknown"
+    cancelled_seen = False
     for error in chain:
-        if isinstance(
-            error, (RunTimedOut, ModelTimeoutError, ModelRequestTimeout, TimeoutError)
-        ):
-            kind = "timeout"
+        # More specific timeout classes first; `RunTimedOut` also inherits
+        # cancellation in PydanticAI 2.83, so timeouts precede `RunCancelled`.
+        if isinstance(error, (ModelTimeoutError, ModelRequestTimeout)):
+            kind = "provider_timeout"
+            break
+        if isinstance(error, RunDeadlineExceeded):
+            kind = "run_timeout"
+            break
+        if isinstance(error, (RunTimedOut, TimeoutError)):
+            kind = timeout_kind
+            break
+        if isinstance(error, (RunCancelled, asyncio.CancelledError)):
+            # Deferred: a timeout that caused the cancellation must win.
+            cancelled_seen = True
+            continue
+        if isinstance(error, UsageLimitExceeded):
+            kind = _limit_category(error)
             break
         if isinstance(
             error,
-            (UsageLimitExceeded, ModelQuotaExceededError, ModelBudgetExceededError),
+            (
+                ModelBudgetExceededError,
+                AggregateBudgetExceededError,
+            ),
         ):
-            kind = "budget_exceeded"
+            kind = "aggregate_budget_exceeded"
             break
-        if isinstance(
-            error,
-            (RateLimitExceededError, ModelRateLimitError, ModelRateLimitExceededError),
-        ):
+        if isinstance(error, ModelQuotaExceededError):
+            kind = "provider_quota_exceeded"
+            break
+        if isinstance(error, (ModelRateLimitError, ModelRateLimitExceededError)):
+            kind = "provider_rate_limited"
+            break
+        if isinstance(error, RateLimitExceededError):
             kind = "rate_limited"
             break
         if isinstance(error, DelegationRejected):
             if error.code == "deadline_exceeded":
-                kind = "timeout"
+                kind = "run_timeout"
             elif error.code == "budget_exceeded":
-                kind = "budget_exceeded"
+                kind = "aggregate_budget_exceeded"
             else:
-                kind = "rejected"
+                kind = "duplicate_delegation"
             break
         if isinstance(error, DelegationBudgetExceeded):
-            kind = "budget_exceeded"
+            kind = "aggregate_budget_exceeded"
+            break
+        if isinstance(error, DuplicateToolCallError):
+            kind = "duplicate_tool_call"
             break
         if isinstance(error, PermissionError):
-            kind = "unauthorized"
+            kind = "authorization_error"
             break
         if isinstance(error, LookupError):
             kind = "not_found"
+            break
+        if isinstance(error, DBAPIError):
+            kind = "database_error"
+            break
+        if isinstance(error, SQLAlchemyError):
+            kind = "database_error"
             break
         if isinstance(error, ServiceError):
             if error.status_code == 429:
                 kind = "rate_limited"
             elif error.status_code in (401, 403):
-                kind = "unauthorized"
+                kind = "authorization_error"
             elif error.status_code == 404:
                 kind = "not_found"
             elif error.status_code in (408, 504):
@@ -229,22 +314,24 @@ def classify_exception(exc: BaseException) -> tuple[str, str]:
         if isinstance(error, ModelHTTPError):
             status = error.status_code
             if status in (401, 403):
-                kind = "unauthorized"
+                kind = "authorization_error"
             elif status == 404:
                 kind = "not_found"
-            elif status == 408 or status == 504:
-                kind = "timeout"
+            elif status in (408, 504):
+                kind = "provider_timeout"
             elif status == 429:
-                kind = "rate_limited"
+                kind = "provider_rate_limited"
+            elif status == 402:
+                kind = "provider_quota_exceeded"
             elif status in (400, 422):
                 kind = "provider_error"
             elif status in (502, 503):
-                kind = "unavailable"
+                kind = "provider_unavailable"
             else:
                 kind = "provider_error"
             break
         if isinstance(error, ModelAuthenticationError):
-            kind = "unauthorized"
+            kind = "authorization_error"
             break
         if isinstance(error, ModelNotFoundError):
             kind = "not_found"
@@ -268,16 +355,18 @@ def classify_exception(exc: BaseException) -> tuple[str, str]:
                 ModelOverloadedError,
             ),
         ):
-            kind = "unavailable"
+            kind = "provider_unavailable"
             break
         if isinstance(error, ModelAPIError):
             api_status = _status_code(error)
             if api_status == 429:
-                kind = "rate_limited"
+                kind = "provider_rate_limited"
             elif api_status in (401, 403):
-                kind = "unauthorized"
+                kind = "authorization_error"
+            elif api_status == 402:
+                kind = "provider_quota_exceeded"
             elif api_status in (408, 504):
-                kind = "timeout"
+                kind = "provider_timeout"
             else:
                 kind = "provider_error"
             break
@@ -287,6 +376,8 @@ def classify_exception(exc: BaseException) -> tuple[str, str]:
         if isinstance(error, ValueError):
             kind = "validation"
             break
+    if kind == "unknown" and cancelled_seen:
+        kind = "cancelled"
     message = _ERROR_MESSAGES.get(kind, _ERROR_MESSAGES["unknown"])
     if kind == "validation" and isinstance(exc, ValueError) and str(exc).strip():
         message = str(exc).strip()[:300]
@@ -299,8 +390,9 @@ def tool_error_from(
     run_id: str = "",
     stage: str = "",
     target: str | None = None,
+    scope: Literal["run", "specialist", "tool"] | None = None,
 ) -> ToolError:
-    kind, message = classify_exception(exc)
+    kind, message = classify_exception(exc, scope=scope)
     chain = [type(item).__name__ for item in _exception_chain(exc)]
     logger.warning(
         "uxo_tool_error run_id=%s stage=%s target=%s kind=%s error_class=%s status=%s chain=%s",
@@ -324,6 +416,14 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
         chain.append(current)
         current = current.__cause__ or current.__context__
     return chain
+
+
+def _guard_tool_call(
+    ctx: RunContext[UXODeps], tool_name: str, args: dict[str, object] | None = None
+) -> None:
+    """Charge the aggregate tool-call budget and reject identical repeats."""
+    ctx.deps.budget.charge_tool_call()
+    ctx.deps.tool_guard.check(tool_name, args)
 
 
 def _empty_snapshot(deps: UXODeps) -> BuildSnapshot:
@@ -365,6 +465,20 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> CatalogResult:
         """Search the real PC Builder catalog and return active product cards."""
         try:
+            _guard_tool_call(
+                ctx,
+                "catalog.search_products",
+                {
+                    "query": query,
+                    "category_slug": category_slug,
+                    "manufacturer_slug": manufacturer_slug,
+                    "min_price_rub": min_price_rub,
+                    "max_price_rub": max_price_rub,
+                    "in_stock_only": in_stock_only,
+                    "limit": limit,
+                    "sort": sort,
+                },
+            )
             filters = CatalogSearchFilters(
                 query=(query or None),
                 category_slug=(category_slug or None),
@@ -377,7 +491,13 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
             )
             with ctx.deps.session_deps() as scoped:
                 page = search_catalog(filters, scoped)
-            return CatalogResult(products=page.items, notes=page.notes)
+            if page.items:
+                ctx.deps.store_result("catalog", "catalog_products", list(page.items))
+            return CatalogResult(
+                products=page.items,
+                notes=page.notes,
+                status="success" if page.items else "no_results",
+            )
         except Exception as exc:
             return CatalogResult(
                 error=tool_error_from(
@@ -393,6 +513,11 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> ProductDetailsResult:
         """Return one real product with its verified stored characteristics."""
         try:
+            _guard_tool_call(
+                ctx,
+                "catalog.get_product_details",
+                {"product_id": product_id, "slug": slug},
+            )
             with ctx.deps.session_deps() as scoped:
                 detail = None
                 if product_id is not None:
@@ -432,6 +557,9 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> CatalogFilterOptions:
         """Return real catalog filter options (categories, types, colors, brands)."""
         try:
+            _guard_tool_call(
+                ctx, "catalog.get_category_filters", {"category_slug": category_slug}
+            )
             with ctx.deps.session_deps() as scoped:
                 options = catalog_service.get_filter_options(
                     scoped.db,
@@ -460,6 +588,7 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     def identify_product(ctx: RunContext[UXODeps], query: str) -> ProductIdentityResult:
         """Resolve an exact product slug, id or unique name; never guesses."""
         try:
+            _guard_tool_call(ctx, "catalog.identify_product", {"query": query})
             with ctx.deps.session_deps() as scoped:
                 product = resolve_product_identity(query, scoped)
             if product is None:
@@ -478,6 +607,9 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> ProductImagesResult:
         """Return the authoritative gallery URLs and cover image of one product."""
         try:
+            _guard_tool_call(
+                ctx, "catalog.get_product_images", {"product_id": product_id}
+            )
             with ctx.deps.session_deps() as scoped:
                 detail = catalog_service.get_active_product_by_id(scoped.db, product_id)
                 if detail is None:
@@ -504,6 +636,11 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
     ) -> AvailabilityResult:
         """Read active/stock state of one real catalog product."""
         try:
+            _guard_tool_call(
+                ctx,
+                "catalog.get_product_availability",
+                {"product_id": product_id},
+            )
             with ctx.deps.session_deps() as scoped:
                 detail = catalog_service.get_active_product_by_id(scoped.db, product_id)
                 if detail is None:
@@ -551,20 +688,36 @@ def _load_candidate_pools(
         for slug in SLOT_CATEGORY_SLUGS.get(slot, (slot,)):
             if slug not in category_slugs:
                 category_slugs.append(slug)
-    page_size = max(8, min(24, per_slot_limit * 3))
+    # Bounded, category-aware discovery: cheapest-first truncation excluded
+    # relevant (quieter / better-specified) products before ranking. Two bounded
+    # orderings are merged per category (up to 48 unique ids), then hydrated in
+    # one batch query.
+    page_size = max(12, min(24, per_slot_limit * 3))
+    max_ids_per_category = 48
     ids_by_category: dict[str, list[int]] = {}
     all_ids: list[int] = []
     for slug in category_slugs:
-        page = catalog_service.list_products(
-            scoped.db,
-            page=1,
-            page_size=page_size,
-            categories=[slug],
-            sort="price_asc",
-        )
-        ids = [item.id for item in page.items]
-        ids_by_category[slug] = ids
-        for pid in ids:
+        collected: list[int] = []
+        seen_local: set[int] = set()
+        for sort in ("price_asc", "price_desc"):
+            page = catalog_service.list_products(
+                scoped.db,
+                page=1,
+                page_size=page_size,
+                categories=[slug],
+                sort=sort,
+            )
+            for item in page.items:
+                if item.id in seen_local:
+                    continue
+                seen_local.add(item.id)
+                collected.append(item.id)
+                if len(collected) >= max_ids_per_category:
+                    break
+            if len(collected) >= max_ids_per_category:
+                break
+        ids_by_category[slug] = collected
+        for pid in collected:
             if pid not in all_ids:
                 all_ids.append(pid)
     if not all_ids:
@@ -573,20 +726,78 @@ def _load_candidate_pools(
     refs_by_id = {pid: to_product_reference(detail) for pid, detail in details.items()}
     pools: dict[str, list[ProductReference]] = {}
     for slot in slots:
-        collected: list[ProductReference] = []
+        collected_refs: list[ProductReference] = []
         seen: set[int] = set()
         for slug in SLOT_CATEGORY_SLUGS.get(slot, (slot,)):
             for pid in ids_by_category.get(slug, []):
                 if pid in seen or pid not in refs_by_id:
                     continue
                 seen.add(pid)
-                collected.append(refs_by_id[pid])
-                if len(collected) >= per_slot_limit:
-                    break
-            if len(collected) >= per_slot_limit:
-                break
-        pools[slot] = collected
+                collected_refs.append(refs_by_id[pid])
+        pools[slot] = collected_refs[: max(per_slot_limit, 24)]
     return pools
+
+
+def _localized(locale: str, ru: str, en: str) -> str:
+    return en if locale == "en" else ru
+
+
+def _budget_text(value: Decimal) -> str:
+    rounded = value.quantize(Decimal(1))
+    return f"{f'{rounded:,}'.replace(',', ' ')} ₽"
+
+
+def _infeasible_budget_note(
+    locale: str, hard_max: Decimal, cheapest: Decimal | None
+) -> str:
+    """Honest, localized explanation when no complete build fits the maximum."""
+    if locale == "en":
+        text = (
+            "No complete compatible configuration fits the explicit maximum budget "
+            f"of {_budget_text(hard_max)}."
+        )
+        if cheapest is not None:
+            text += (
+                " The cheapest complete configuration from available catalog items "
+                f"costs {_budget_text(cheapest)}."
+            )
+        return text + " Ask the customer whether they agree to increase the budget."
+    text = (
+        "Не удалось собрать полную совместимую конфигурацию в пределах заданного "
+        f"максимума {_budget_text(hard_max)}."
+    )
+    if cheapest is not None:
+        text += (
+            " Минимальная полная конфигурация из доступных товаров каталога стоит "
+            f"{_budget_text(cheapest)}."
+        )
+    return text + " Уточните у клиента, готов ли он увеличить бюджет."
+
+
+def _effective_target_budget(
+    ctx: RunContext[UXODeps], requirements: ComponentRequirements
+) -> tuple[Decimal | None, Decimal | None]:
+    """Return (construction target budget, authoritative customer maximum).
+
+    An explicit customer maximum is authoritative and is passed through
+    unchanged; the model can neither increase nor discard it. When the customer
+    only expressed an approximate preference the model/purpose amount stays a
+    soft construction target and is not enforced as a hard maximum.
+    """
+    slot_scope = requirements.slot is not None
+    context = ctx.deps.request_context
+    hard = context.hard_budget_rub if slot_scope else context.hard_total_budget_rub
+    parsed_purpose = parse_requirements(requirements.purpose).max_budget_rub
+    soft = [
+        amount
+        for amount in (requirements.budget_rub, parsed_purpose)
+        if amount is not None and amount > 0
+    ]
+    if hard is not None:
+        return hard, hard
+    if soft:
+        return min(soft), None
+    return None, None
 
 
 def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
@@ -603,8 +814,19 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
     @agent.tool
     def get_current_configuration(ctx: RunContext[UXODeps]) -> SnapshotResult:
         """Return the validated current draft snapshot supplied with this request."""
-        snapshot = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
-        return SnapshotResult(snapshot=snapshot)
+        try:
+            _guard_tool_call(ctx, "builder.get_current_configuration", {})
+            snapshot = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
+            ctx.deps.store_result("builder", "snapshot", snapshot)
+            return SnapshotResult(snapshot=snapshot)
+        except Exception as exc:
+            return SnapshotResult(
+                error=tool_error_from(
+                    exc,
+                    run_id=ctx.deps.run_id,
+                    stage="builder.get_current_configuration",
+                )
+            )
 
     @agent.tool
     def list_saved_builds(ctx: RunContext[UXODeps]) -> OwnedBuildList:
@@ -614,6 +836,7 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 error=ToolError(kind="unauthorized", message="Требуется авторизация")
             )
         try:
+            _guard_tool_call(ctx, "builder.list_saved_builds", {})
             with ctx.deps.session_deps() as scoped:
                 assert scoped.user is not None
                 builds = build_service.list_builds(scoped.db, scoped.user.id)
@@ -647,6 +870,7 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 error=ToolError(kind="unauthorized", message="Требуется авторизация")
             )
         try:
+            _guard_tool_call(ctx, "builder.get_saved_build", {"build_id": build_id})
             with ctx.deps.session_deps() as scoped:
                 assert scoped.user is not None
                 build = build_service.get_build(scoped.db, build_id, scoped.user.id)
@@ -685,6 +909,11 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
     ) -> CompatibilityToolResult:
         """Run the authoritative backend compatibility checker for given slots."""
         try:
+            _guard_tool_call(
+                ctx,
+                "builder.check_compatibility",
+                {"slots": [entry.model_dump() for entry in slots]},
+            )
             selection: dict[str, int] = {}
             for entry in slots[:8]:
                 if entry.slot in selection:
@@ -692,6 +921,7 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 selection[entry.slot] = entry.product_id
             with ctx.deps.session_deps() as scoped:
                 report = check_build_selection(selection, scoped)
+            ctx.deps.store_result("builder", "compatibility", report)
             return CompatibilityToolResult(report=report)
         except Exception as exc:
             return CompatibilityToolResult(
@@ -706,6 +936,11 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
     ) -> CatalogResult:
         """Find real candidate components via Catalog search (never invented)."""
         try:
+            _guard_tool_call(
+                ctx,
+                "builder.get_component_candidates",
+                requirements.model_dump(mode="json"),
+            )
             budget = requirements.budget_rub
             with ctx.deps.session_deps() as scoped:
                 if requirements.slot:
@@ -729,10 +964,15 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                             in_stock_only=requirements.in_stock_only,
                         ),
                     )
+                    found = [item.product for item in ranked.items][
+                        : requirements.limit
+                    ]
+                    if found:
+                        ctx.deps.store_result("builder", "catalog_products", found)
                     return CatalogResult(
-                        products=[item.product for item in ranked.items][
-                            : requirements.limit
-                        ]
+                        products=found,
+                        notes=[] if found else ["Кандидаты не найдены в каталоге"],
+                        status="success" if found else "no_results",
                     )
                 page = search_catalog(
                     CatalogSearchFilters(
@@ -740,11 +980,20 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                         max_price_rub=budget,
                         in_stock_only=requirements.in_stock_only,
                         limit=requirements.limit,
-                        sort="price_asc",
+                        sort="relevance",
                     ),
                     scoped,
                 )
-                return CatalogResult(products=page.items, notes=page.notes)
+                if page.items:
+                    ctx.deps.store_result(
+                        "builder", "catalog_products", list(page.items)
+                    )
+                return CatalogResult(
+                    products=page.items,
+                    notes=page.notes
+                    or ([] if page.items else ["Кандидаты не найдены в каталоге"]),
+                    status="success" if page.items else "no_results",
+                )
         except Exception as exc:
             return CatalogResult(
                 error=tool_error_from(
@@ -763,12 +1012,58 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
         When `product_ids` is omitted the tool deterministically selects real
         catalog candidates for missing slots under the total budget (preserving
         existing draft selections), so a new-build request can call this tool
-        directly.
+        directly. An explicit customer maximum budget is enforced on every path,
+        totals are always recalculated from authoritative catalog prices, and a
+        complete feasible configuration is searched for before giving up.
         """
         try:
+            _guard_tool_call(
+                ctx,
+                "builder.create_build_proposal",
+                {
+                    "requirements": requirements.model_dump(mode="json"),
+                    "product_ids": [
+                        entry.model_dump() for entry in (product_ids or [])
+                    ],
+                },
+            )
             baseline = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
             selections: dict[str, int | None] = dict(baseline.slots.as_dict())
+            slot_scope = requirements.slot is not None
+            target_budget, hard_max = _effective_target_budget(ctx, requirements)
+            locale = ctx.deps.locale
+            effective_requirements = requirements.model_copy(
+                update={"budget_rub": target_budget}
+            )
             with ctx.deps.session_deps() as scoped:
+                existing_ids = [
+                    pid for pid in baseline.slots.as_dict().values() if pid is not None
+                ]
+                baseline_products = fetch_references(
+                    scoped.db, existing_ids, include_inactive=True
+                )
+                loaded_pools: dict[str, list[ProductReference]] | None = None
+
+                def candidate_pools() -> dict[str, list[ProductReference]]:
+                    nonlocal loaded_pools
+                    if loaded_pools is None:
+                        slots: list[Slot] = (
+                            [cast(Slot, str(requirements.slot))]
+                            if slot_scope
+                            else [
+                                cast(Slot, slot)
+                                for slot in VALID_SLOTS
+                                if baseline.slots.as_dict().get(slot) is None
+                            ]
+                        )
+                        loaded_pools = _load_candidate_pools(
+                            scoped,
+                            slots,
+                            per_slot_limit=max(6, min(10, requirements.limit * 2)),
+                        )
+                    return loaded_pools
+
+                proposal: BuildProposal | None = None
                 if product_ids:
                     seen: set[str] = set()
                     provided_ids: list[int] = []
@@ -796,41 +1091,146 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     products = fetch_references(
                         scoped.db, selected_ids, include_inactive=True
                     )
-                    proposal = build_proposal_from_selection(
+                    explicit = build_proposal_from_selection(
                         selections,
                         products,
                         baseline=baseline,
                         proposal_id=f"proposal-{slots_signature(selections)}",
+                        title=(
+                            "Предложенная конфигурация"
+                            if locale != "en"
+                            else "Proposed configuration"
+                        ),
                         reason=requirements.purpose
-                        or "Предложение на основе каталога.",
+                        or (
+                            "Предложение на основе каталога."
+                            if locale != "en"
+                            else "Proposal based on the catalog."
+                        ),
+                        budget_max_rub=hard_max,
                     )
+                    over_budget = False
+                    if hard_max is not None:
+                        if slot_scope:
+                            slot_item = next(
+                                (
+                                    item
+                                    for item in explicit.items
+                                    if str(item.slot) == str(requirements.slot)
+                                ),
+                                None,
+                            )
+                            over_budget = (
+                                slot_item is None
+                                or slot_item.product is None
+                                or slot_item.product.price_rub > hard_max
+                            )
+                        else:
+                            over_budget = (
+                                bool(explicit.missing_slots)
+                                or explicit.total_price_rub > hard_max
+                            )
+                    if not over_budget:
+                        proposal = explicit
+                    else:
+                        # Explicit ids exceed the customer maximum: run the same
+                        # bounded deterministic search over real catalog pools,
+                        # preserving the customer's existing draft selections.
+                        replacement = construct_build(
+                            effective_requirements,
+                            candidate_pools(),
+                            baseline=baseline,
+                            baseline_products=baseline_products,
+                            locale=locale,
+                        )
+                        replacement_ok = (
+                            replacement.total_price_rub <= hard_max
+                            and not replacement.missing_slots
+                            if hard_max is not None and not slot_scope
+                            else True
+                        )
+                        if slot_scope:
+                            slot_item = next(
+                                (
+                                    item
+                                    for item in replacement.items
+                                    if str(item.slot) == str(requirements.slot)
+                                ),
+                                None,
+                            )
+                            replacement_ok = (
+                                replacement_ok
+                                and slot_item is not None
+                                and slot_item.product is not None
+                                and (
+                                    hard_max is None
+                                    or slot_item.product.price_rub <= hard_max
+                                )
+                            )
+                        if replacement_ok and replacement.missing_slots == []:
+                            proposal = replacement.model_copy(
+                                update={"budget_max_rub": hard_max}
+                            )
+                        elif slot_scope and replacement_ok:
+                            proposal = replacement.model_copy(
+                                update={"budget_max_rub": None}
+                            )
+                        else:
+                            cheapest = (
+                                minimum_complete_total(
+                                    effective_requirements,
+                                    candidate_pools(),
+                                    baseline,
+                                    baseline_products,
+                                )
+                                if hard_max is not None and not slot_scope
+                                else None
+                            )
+                            return ProposalToolResult(
+                                notes=[
+                                    _infeasible_budget_note(locale, hard_max, cheapest)
+                                ]
+                                if hard_max is not None
+                                else [
+                                    _localized(
+                                        locale,
+                                        "Не удалось подобрать комплектующие под требования.",
+                                        "Could not find components matching the requirements.",
+                                    )
+                                ]
+                            )
                 else:
-                    existing_ids = [
-                        pid for pid in selections.values() if pid is not None
-                    ]
-                    baseline_products = fetch_references(
-                        scoped.db, existing_ids, include_inactive=True
-                    )
-                    target_slots: list[Slot] = (
-                        [requirements.slot]
-                        if requirements.slot
-                        else [
-                            cast(Slot, slot)
-                            for slot in VALID_SLOTS
-                            if selections.get(slot) is None
-                        ]
-                    )
-                    pools = _load_candidate_pools(
-                        scoped,
-                        target_slots,
-                        per_slot_limit=max(6, min(10, requirements.limit * 2)),
-                    )
+                    pools = candidate_pools()
                     proposal = construct_build(
-                        requirements,
+                        effective_requirements,
                         pools,
                         baseline=baseline,
                         baseline_products=baseline_products,
+                        locale=locale,
                     )
+                    proposal = proposal.model_copy(update={"budget_max_rub": hard_max})
+
+                assert proposal is not None
+                # Compatibility-aware selection: repair a conflicting combination
+                # with bounded alternatives from the same pool (full builds).
+                if not slot_scope:
+                    prelim = {
+                        str(item.slot): item.product_id
+                        for item in proposal.items
+                        if item.product_id is not None
+                    }
+                    if prelim:
+                        prelim_report = check_build_selection(prelim, scoped)
+                        proposal = proposal.model_copy(
+                            update={"compatibility": prelim_report}
+                        )
+                        if prelim_report.overall_status == "incompatible":
+                            proposal = repair_incompatible_proposal(
+                                proposal,
+                                candidate_pools(),
+                                effective_requirements,
+                                lambda trial: check_build_selection(trial, scoped),
+                            )
                 selection: dict[str, int] = {
                     str(item.slot): item.product_id
                     for item in proposal.items
@@ -839,6 +1239,64 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 if selection:
                     report = check_build_selection(selection, scoped)
                     proposal = proposal.model_copy(update={"compatibility": report})
+
+                # Authoritative total: recalculated from verified catalog prices,
+                # never from model text. Enforce the customer maximum again.
+                authoritative_total = sum(
+                    (
+                        item.product.price_rub
+                        for item in proposal.items
+                        if item.product_id is not None and item.product is not None
+                    ),
+                    Decimal(0),
+                )
+                unreferenced = any(
+                    item.product_id is not None and item.product is None
+                    for item in proposal.items
+                )
+                proposal = proposal.model_copy(
+                    update={"total_price_rub": authoritative_total}
+                )
+                if hard_max is not None:
+                    if slot_scope:
+                        slot_item = next(
+                            (
+                                item
+                                for item in proposal.items
+                                if str(item.slot) == str(requirements.slot)
+                            ),
+                            None,
+                        )
+                        if (
+                            slot_item is None
+                            or slot_item.product is None
+                            or slot_item.product.price_rub > hard_max
+                        ):
+                            return ProposalToolResult(
+                                notes=[_infeasible_budget_note(locale, hard_max, None)]
+                            )
+                        proposal = proposal.model_copy(update={"budget_max_rub": None})
+                    else:
+                        if (
+                            proposal.missing_slots
+                            or unreferenced
+                            or authoritative_total > hard_max
+                        ):
+                            cheapest = minimum_complete_total(
+                                effective_requirements,
+                                candidate_pools(),
+                                baseline,
+                                baseline_products,
+                            )
+                            return ProposalToolResult(
+                                notes=[
+                                    _infeasible_budget_note(locale, hard_max, cheapest)
+                                ]
+                            )
+                        proposal = proposal.model_copy(
+                            update={"budget_max_rub": hard_max}
+                        )
+            ctx.deps.store_result("builder", "build_proposal", proposal)
             return ProposalToolResult(build_proposal=proposal)
         except Exception as exc:
             return ProposalToolResult(
@@ -855,6 +1313,14 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
     ) -> ChangesetToolResult:
         """Create an explicit add/replace/remove change set against the current draft."""
         try:
+            _guard_tool_call(
+                ctx,
+                "builder.create_build_changeset",
+                {
+                    "changes": [entry.model_dump() for entry in changes],
+                    "reason": reason,
+                },
+            )
             if not changes:
                 raise ValueError("Список изменений пуст")
             baseline = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
@@ -883,6 +1349,11 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     baseline,
                     candidates,
                     proposal_id=f"changeset-{ctx.deps.run_id}",
+                    title=_localized(
+                        ctx.deps.locale,
+                        "Предлагаемые изменения",
+                        "Proposed changes",
+                    ),
                     reason=reason[:300],
                     baseline_products=baseline_products,
                 )
@@ -897,6 +1368,60 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     }
                     report = check_build_selection(selection, scoped)
                     changeset = changeset.model_copy(update={"compatibility": report})
+
+                # Hard customer budget: a total maximum applies to the resulting
+                # configuration; a single-component maximum applies to the named
+                # component's new product. Neither may be bypassed by an upgrade.
+                context = ctx.deps.request_context
+                hard_total = context.hard_total_budget_rub
+                if (
+                    hard_total is not None
+                    and changeset.total_after is not None
+                    and changeset.total_after > hard_total
+                ):
+                    return ChangesetToolResult(
+                        error=ToolError(
+                            kind="budget_exceeded",
+                            message=_infeasible_budget_note(
+                                ctx.deps.locale, hard_total, changeset.total_after
+                            ),
+                        )
+                    )
+                hard_slot = context.hard_budget_rub
+                customer_category = parse_requirements(context.message).category_slug
+                if (
+                    hard_slot is not None
+                    and hard_slot != hard_total
+                    and customer_category is not None
+                ):
+                    for change in changeset.changes:
+                        if (
+                            str(change.slot) != customer_category
+                            and customer_category
+                            not in SLOT_CATEGORY_SLUGS.get(
+                                str(change.slot), (str(change.slot),)
+                            )
+                        ):
+                            continue
+                        if (
+                            change.new_product is not None
+                            and change.new_product.price_rub > hard_slot
+                        ):
+                            return ChangesetToolResult(
+                                error=ToolError(
+                                    kind="budget_exceeded",
+                                    message=_infeasible_budget_note(
+                                        ctx.deps.locale,
+                                        hard_slot,
+                                        change.new_product.price_rub,
+                                    ),
+                                )
+                            )
+                if hard_total is not None:
+                    changeset = changeset.model_copy(
+                        update={"budget_max_rub": hard_total}
+                    )
+            ctx.deps.store_result("builder", "build_changeset", changeset)
             return ChangesetToolResult(build_changeset=changeset)
         except Exception as exc:
             return ChangesetToolResult(
@@ -911,6 +1436,11 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
     ) -> ChangesetToolResult:
         """Create the exact inverse of the changes from the verified previous snapshot."""
         try:
+            _guard_tool_call(
+                ctx,
+                "builder.propose_rollback",
+                {"previous_snapshot_ref": previous_snapshot_ref},
+            )
             stored_previous = ctx.deps.previous_snapshot
             if stored_previous is None:
                 return ChangesetToolResult(
@@ -961,6 +1491,7 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     }
                     report = check_build_selection(selection, scoped)
                     changeset = changeset.model_copy(update={"compatibility": report})
+            ctx.deps.store_result("builder", "build_changeset", changeset)
             return ChangesetToolResult(build_changeset=changeset)
         except Exception as exc:
             return ChangesetToolResult(
@@ -1004,6 +1535,11 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
     ) -> PriceSnapshot:
         """Return current confirmed RUB prices for real catalog product ids."""
         try:
+            _guard_tool_call(
+                ctx,
+                "value.get_current_prices",
+                {"product_ids": list(product_ids)[:16]},
+            )
             with ctx.deps.session_deps() as scoped:
                 refs = _load_references(scoped, product_ids)
             if not refs:
@@ -1013,7 +1549,7 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
                         message="Товары не найдены в каталоге",
                     )
                 )
-            return PriceSnapshot(
+            snapshot = PriceSnapshot(
                 prices=[
                     PriceEntry(
                         product_id=ref.product_id,
@@ -1024,6 +1560,8 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
                     for ref in refs
                 ]
             )
+            ctx.deps.store_result("value", "price_snapshot", snapshot)
+            return snapshot
         except Exception as exc:
             return PriceSnapshot(
                 error=tool_error_from(
@@ -1039,6 +1577,14 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
     ) -> ProductComparisonResult:
         """Compare verified prices of real products; no invented benchmarks."""
         try:
+            _guard_tool_call(
+                ctx,
+                "value.compare_products",
+                {
+                    "product_ids": list(product_ids)[:16],
+                    "criteria": criteria.model_dump(mode="json"),
+                },
+            )
             with ctx.deps.session_deps() as scoped:
                 refs = _load_references(scoped, product_ids)
             if not refs:
@@ -1058,11 +1604,16 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
                 summary.append(
                     f"Разница между крайними ценами: {comparison.spread_rub} ₽"
                 )
-            return ProductComparisonResult(
+            comparison_result = ProductComparisonResult(
                 comparison=ProductComparison(
                     items=refs[:6], comparison=comparison, summary=summary[:6]
                 )
             )
+            if comparison_result.comparison is not None:
+                ctx.deps.store_result(
+                    "value", "value_comparison", comparison_result.comparison
+                )
+            return comparison_result
         except Exception as exc:
             return ProductComparisonResult(
                 error=tool_error_from(
@@ -1078,6 +1629,14 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
     ) -> BuildPriceComparisonResult:
         """Compare the real total prices of two eight-slot selections."""
         try:
+            _guard_tool_call(
+                ctx,
+                "value.compare_configurations",
+                {
+                    "a": [entry.model_dump() for entry in a[:8]],
+                    "b": [entry.model_dump() for entry in b[:8]],
+                },
+            )
             with ctx.deps.session_deps() as scoped:
                 ids = [entry.product_id for entry in a + b][:16]
                 refs = fetch_references(scoped.db, ids)
@@ -1117,6 +1676,18 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
         ctx: RunContext[UXODeps], before_rub: Decimal, after_rub: Decimal
     ) -> MoneyDelta:
         """Exact Decimal difference between two confirmed RUB amounts."""
+        try:
+            _guard_tool_call(
+                ctx,
+                "value.calculate_price_difference",
+                {"before_rub": str(before_rub), "after_rub": str(after_rub)},
+            )
+        except Exception as exc:  # pure arithmetic: safe to answer without a repeat
+            logger.info(
+                "uxo_tool_guard run_id=%s stage=value.calculate_price_difference error_class=%s",
+                ctx.deps.run_id,
+                type(exc).__name__,
+            )
         return money_delta(before_rub, after_rub)
 
     @agent.tool
@@ -1125,6 +1696,14 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
     ) -> BudgetAssessmentResult:
         """Assess the exact total of selected products against a RUB budget."""
         try:
+            _guard_tool_call(
+                ctx,
+                "value.evaluate_budget",
+                {
+                    "product_ids": list(product_ids)[:16],
+                    "budget_rub": str(budget_rub),
+                },
+            )
             with ctx.deps.session_deps() as scoped:
                 refs = _load_references(scoped, product_ids)
             if not refs:
@@ -1133,24 +1712,24 @@ def build_value_agent(model: Model) -> Agent[UXODeps, ValueResult]:
                 )
             total = sum((ref.price_rub for ref in refs), Decimal(0))
             remaining = (budget_rub - total).quantize(Decimal("0.01"))
-            return BudgetAssessmentResult(
-                assessment=BudgetAssessment(
-                    budget_rub=budget_rub,
-                    total_rub=total,
-                    remaining_rub=remaining,
-                    within_budget=total <= budget_rub,
-                    over_budget_by_rub=max(Decimal(0), -remaining),
-                    items=[
-                        PriceEntry(
-                            product_id=ref.product_id,
-                            name=ref.name,
-                            price_rub=ref.price_rub,
-                            availability=ref.availability,
-                        )
-                        for ref in refs
-                    ],
-                )
+            assessment = BudgetAssessment(
+                budget_rub=budget_rub,
+                total_rub=total,
+                remaining_rub=remaining,
+                within_budget=total <= budget_rub,
+                over_budget_by_rub=max(Decimal(0), -remaining),
+                items=[
+                    PriceEntry(
+                        product_id=ref.product_id,
+                        name=ref.name,
+                        price_rub=ref.price_rub,
+                        availability=ref.availability,
+                    )
+                    for ref in refs
+                ],
             )
+            ctx.deps.store_result("value", "budget_assessment", assessment)
+            return BudgetAssessmentResult(assessment=assessment)
         except Exception as exc:
             return BudgetAssessmentResult(
                 error=tool_error_from(

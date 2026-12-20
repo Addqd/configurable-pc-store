@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useReducedMotion } from 'motion/react'
 import { LuSparkles } from 'react-icons/lu'
 import { AIAnswerCard } from './AIAnswerCard'
 import { AIBuildCard } from './AIBuildCard'
@@ -7,7 +8,10 @@ import { AIChangeCard } from './AIChangeCard'
 import { AIProductCard } from './AIProductCard'
 import { AgentActivity } from './AgentActivity'
 import { CompatibilitySummary } from './CompatibilitySummary'
+import { ThinkingIndicator } from './ThinkingIndicator'
 import { getAttachmentPreviewUrl } from './attachments'
+import { SmoothScrollFollower } from './scrollFollower'
+import { useStreamingText } from './streamingText'
 import type { ChatMessage, ChatMode, ProductCardModel } from './types'
 
 interface AIChatMessagesProps {
@@ -22,9 +26,6 @@ interface AIChatMessagesProps {
   onToggleActivities: (messageId: string) => void
 }
 
-/** Distance from the bottom within which the view is treated as "following". */
-const PIN_THRESHOLD_PX = 64
-
 export function AIChatMessages({
   messages,
   ready,
@@ -35,48 +36,52 @@ export function AIChatMessages({
 }: AIChatMessagesProps) {
   const { t } = useTranslation()
   const scrollerRef = useRef<HTMLDivElement>(null)
-  const pinnedRef = useRef(true)
-  const frameRef = useRef<number | null>(null)
+  const shouldReduceMotion = useReducedMotion() ?? false
+  // One stable follower instance per mounted messages container.
+  const [follower] = useState(() => new SmoothScrollFollower())
   const lastCountRef = useRef(0)
 
   const handleScroll = useCallback(() => {
+    follower.handleScroll()
+  }, [follower])
+
+  useEffect(() => {
+    follower.setReducedMotion(shouldReduceMotion)
+    if (shouldReduceMotion) follower.follow()
+  }, [follower, shouldReduceMotion])
+
+  // Attached once: the single coordinated scrolling controller per container.
+  useEffect(() => {
     const element = scrollerRef.current
     if (!element) return
-    pinnedRef.current = element.scrollHeight - element.scrollTop - element.clientHeight <= PIN_THRESHOLD_PX
-  }, [])
+    follower.attach(element)
+    return () => follower.detach()
+  }, [follower])
 
-  /**
-   * Follows the bottom at most once per frame and only while the view is pinned.
-   */
-  const followBottom = useCallback(() => {
-    if (frameRef.current !== null) return
-    frameRef.current = requestAnimationFrame(() => {
-      frameRef.current = null
-      const element = scrollerRef.current
-      if (!element || !pinnedRef.current) return
-      element.scrollTop = element.scrollHeight
-    })
-  }, [])
+  // Any real growth of a message box (text, cards, images) moves the target.
+  useEffect(() => {
+    const element = scrollerRef.current
+    if (!element) return
+    follower.follow()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => follower.noteContentChanged())
+    observer.observe(element)
+    for (const child of Array.from(element.children)) observer.observe(child)
+    return () => observer.disconnect()
+  }, [follower, messages.length, ready, mode])
 
   useEffect(() => {
     const grew = messages.length > lastCountRef.current
     const previous = messages[messages.length - 2]
     lastCountRef.current = messages.length
-    if (grew && previous?.role === 'user') pinnedRef.current = true
-    if (pinnedRef.current) followBottom()
-  }, [messages, followBottom])
+    // Sending a message is an explicit request to see the new turn.
+    if (grew && previous?.role === 'user') follower.pinToBottom()
+    else follower.follow()
+  }, [follower, messages])
 
   useEffect(() => {
-    if (pinnedRef.current) followBottom()
-  }, [mode, followBottom])
-
-  useEffect(
-    () => () => {
-      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)
-      frameRef.current = null
-    },
-    [],
-  )
+    follower.follow()
+  }, [follower, mode])
 
   return (
     <div
@@ -193,6 +198,10 @@ function AssistantMessage({
 }) {
   const { t } = useTranslation()
   const running = message.status === 'pending'
+  const shouldReduceMotion = useReducedMotion() ?? false
+  // The store keeps the full authoritative text; only the painted prefix is
+  // animated while this answer is streaming in.
+  const displayedText = useStreamingText(message.text, running, shouldReduceMotion)
   const proposal = message.results.find((result) => result.kind === 'build_proposal')
   const changeset = message.results.find((result) => result.kind === 'build_changeset')
   const reports = message.results.filter((result) => result.kind === 'compatibility_report')
@@ -205,11 +214,13 @@ function AssistantMessage({
       activities={message.activities}
       open={message.activitiesOpen}
       running={running}
+      durationMs={message.durationMs ?? null}
       onToggle={() => onToggleActivities(message.id)}
     />
   ) : null
 
-  const text = message.text.trim()
+  const text = displayedText.trim()
+  const hasVisibleText = text.length > 0
 
   return (
     <div className="pc-ai-message pc-ai-message--assistant">
@@ -222,16 +233,22 @@ function AssistantMessage({
 
       {activity && !hasStructured && activity}
 
-      {!hasStructured && text.length > 0 && <AIAnswerCard text={message.text} running={running} />}
+      {!hasStructured && hasVisibleText && (
+        <AIAnswerCard
+          text={displayedText}
+          running={running}
+          knownProductNames={products.map((product) => product.name)}
+        />
+      )}
 
       {proposal && proposal.kind === 'build_proposal' && (
-        <AIBuildCard proposal={proposal.proposal} text={message.text}>
+        <AIBuildCard proposal={proposal.proposal} text={displayedText}>
           {activity}
         </AIBuildCard>
       )}
 
       {changeset && changeset.kind === 'build_changeset' && (
-        <AIChangeCard changeset={changeset.changeset} text={message.text}>
+        <AIChangeCard changeset={changeset.changeset} text={displayedText}>
           {!proposal ? activity : null}
         </AIChangeCard>
       )}
@@ -243,8 +260,10 @@ function AssistantMessage({
           ) : null,
         )}
 
-      {running && !hasStructured && text.length === 0 && (
-        <p className="pc-ai-message__hint">{t('ai_chat.status.pendingHint')}</p>
+      {/* One localized thinking state while the agent is working and no meaningful
+          answer content (text or structured result) is visible yet. */}
+      {running && !hasStructured && !hasVisibleText && (
+        <ThinkingIndicator label={t('ai_chat.status.thinking')} />
       )}
 
       {products.length > 0 && (

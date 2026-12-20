@@ -176,6 +176,7 @@ describe('AG-UI adapter', () => {
       type: 'activity_failed',
       runId: 'run-1',
       activityId: 'run-1-call-2',
+      errorKind: 'unauthorized',
     })
     expect(events.some((event) => event.type === 'result')).toBe(false)
   })
@@ -231,11 +232,13 @@ describe('AG-UI adapter', () => {
       runId: 'run-1',
       activityId: 'run-1-call-2',
     })
-    expect(events).not.toContainEqual({
-      type: 'activity_failed',
-      runId: 'run-1',
-      activityId: 'run-1-call-2',
-    })
+    expect(events).not.toContainEqual(
+      expect.objectContaining({
+        type: 'activity_failed',
+        runId: 'run-1',
+        activityId: 'run-1-call-2',
+      }),
+    )
     expect(events).toContainEqual({
       type: 'activity_completed',
       runId: 'run-1',

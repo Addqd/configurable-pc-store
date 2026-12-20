@@ -92,7 +92,12 @@ describe('AI chat contracts', () => {
       },
     ])
     const invalid = parseToolResult('delegate_to_catalog', 'not json', 'id-2')
-    expect(invalid).toEqual({ failed: true, invoked: true, results: [] })
+    expect(invalid).toEqual({
+      failed: true,
+      errorKind: 'unknown',
+      invoked: true,
+      results: [],
+    })
     const missingFields = parseToolResult('delegate_to_catalog', JSON.stringify({ products: [{ id: 1 }] }), 'id-3')
     expect(missingFields.failed).toBe(true)
     expect(missingFields.invoked).toBe(true)
@@ -158,6 +163,7 @@ describe('AI chat contracts', () => {
   it('never maps non-delegation tools to structured results', () => {
     expect(parseToolResult('get_store_info', JSON.stringify({ facts: [] }), 'id-s')).toEqual({
       failed: false,
+      errorKind: null,
       invoked: true,
       results: [],
     })

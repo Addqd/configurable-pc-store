@@ -10,7 +10,6 @@ from typing import Annotated, Any
 from ag_ui.core import AssistantMessage, RunAgentInput, UserMessage
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import ValidationError
-from pydantic_ai import UsageLimits
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from sqlalchemy.orm import Session
 from starlette.requests import Request as StarletteRequest
@@ -22,9 +21,17 @@ from app.ai.dependencies import (
     UXODeps,
     get_ai_session_factory,
 )
-from app.ai.guards import RunBudget, chat_rate_limiter, clean_text
-from app.ai.orchestrator import get_agent_suite
+from app.ai.guards import (
+    ModelCallDiagnostics,
+    RunBudget,
+    chat_rate_limiter,
+    clean_text,
+    reset_model_call_context,
+    set_model_call_context,
+)
+from app.ai.orchestrator import get_agent_suite, orchestrator_limits
 from app.ai.proposal_validation import build_draft_snapshot, validate_proposal
+from app.ai.requirements import parse_requirements
 from app.ai.schemas import (
     ChatRequestContext,
     ForwardedProps,
@@ -151,6 +158,17 @@ async def chat(
     ]
 
     owner_scope = f"user:{user.id}" if user is not None else "guest"
+    # The explicit customer maximum budget is parsed deterministically from the
+    # customer's own message (never from model output) and carried through the
+    # whole request. It constrains the complete configuration when no single
+    # component is named; a named component keeps it as that component's limit.
+    parsed_customer = parse_requirements(current_text)
+    hard_budget = parsed_customer.max_budget_rub
+    hard_total_budget = (
+        hard_budget
+        if hard_budget is not None and parsed_customer.category_slug is None
+        else None
+    )
     context = ChatRequestContext(
         locale=forwarded.locale,
         thread_id=thread_id,
@@ -160,6 +178,8 @@ async def chat(
         draft=forwarded.draft,
         message=current_text[:4000],
         has_image_attachment=has_image,
+        hard_budget_rub=hard_budget,
+        hard_total_budget_rub=hard_total_budget,
     )
     bounded = prepare_context(
         history,
@@ -186,9 +206,12 @@ async def chat(
         budget=RunBudget(
             max_delegations=settings.ai_max_delegations_per_run,
             timeout_seconds=settings.ai_run_timeout_seconds,
+            max_total_requests=settings.ai_aggregate_request_limit,
+            max_total_tool_calls=settings.ai_aggregate_tool_call_limit,
         ),
         session_factory=session_factory,
     )
+    budget = deps.budget
 
     # Rebuild a bounded, tool-free AG-UI input for the adapter.
     sanitized_messages: list[Any] = []
@@ -220,28 +243,36 @@ async def chat(
         raise ServiceUnavailableError("AI service is not configured") from exc
 
     started = time.monotonic()
+    limits = orchestrator_limits()
     logger.info(
-        "uxo_chat_start run_id=%s scope=%s locale=%s history=%d",
+        "uxo_chat_start run_id=%s scope=%s locale=%s history=%d "
+        "limits=requests:%d/tools:%d aggregate=requests:%d/tools:%d timeout_s=%.1f",
         run_id,
         owner_scope,
         bounded.locale,
         len(bounded.history),
+        limits.request_limit,
+        limits.tool_calls_limit,
+        budget.max_total_requests,
+        budget.max_total_tool_calls,
+        budget.timeout_seconds,
     )
     try:
         response = await AGUIAdapter.dispatch_request(
             inner_request,
             agent=suite.orchestrator,
             deps=deps,
-            usage_limits=UsageLimits(
-                request_limit=settings.ai_run_request_limit,
-                tool_calls_limit=settings.ai_run_tool_call_limit,
-            ),
+            usage_limits=limits.usage_limits(),
             timeout=deps.budget.remaining(),
             manage_message_history="client",
         )
     except ServiceUnavailableError:
+        if deps.results is not None:
+            deps.results.discard_all()
         raise
     except Exception as exc:
+        if deps.results is not None:
+            deps.results.discard_all()
         logger.exception(
             "uxo_chat_failed run_id=%s error_class=%s elapsed=%.2f",
             run_id,
@@ -252,6 +283,52 @@ async def chat(
     logger.info(
         "uxo_chat_dispatched run_id=%s elapsed=%.2f", run_id, time.monotonic() - started
     )
+    # The streamed body runs in the same request task; the diagnostics context
+    # (run_id, agent, limits, remaining budget) must therefore be attached while
+    # the body is consumed and always reset afterwards.
+    response = _with_run_diagnostics(response, deps, limits)
+    return response
+
+
+def _with_run_diagnostics(response: Response, deps: UXODeps, limits) -> Response:
+    body_iterator = getattr(response, "body_iterator", None)
+    if body_iterator is None:
+        return response
+    diagnostics = ModelCallDiagnostics(
+        run_id=deps.run_id,
+        agent="orchestrator",
+        stage="chat",
+        request_limit=limits.request_limit,
+        tool_calls_limit=limits.tool_calls_limit,
+        results_available=False,
+        reserve_seconds=0.0,
+        budget=deps.budget,
+    )
+
+    async def streaming():
+        token = set_model_call_context(diagnostics)
+        try:
+            async for chunk in body_iterator:
+                diagnostics.tool_calls = deps.budget.tool_calls_used
+                diagnostics.results_available = bool(
+                    deps.results and deps.results.has_results("builder")
+                )
+                yield chunk
+        except BaseException:
+            # Cancellation / disconnect: never recover cancelled results later.
+            if deps.results is not None:
+                deps.results.discard_all()
+            raise
+        finally:
+            reset_model_call_context(token)
+            logger.info(
+                "uxo_chat_finished run_id=%s elapsed=%.2f bus=%s",
+                deps.run_id,
+                deps.budget.elapsed(),
+                deps.budget.snapshot(),
+            )
+
+    response.body_iterator = streaming()
     return response
 
 

@@ -1,0 +1,94 @@
+import type { AgentId } from './types'
+
+/**
+ * Safe typed failure categories of a specialist run.
+ *
+ * The backend never sends raw exception text to the browser; only an
+ * allowlisted `kind` travels with the tool result. This mapping turns that kind
+ * into one honest localized message so an internal execution limit is never
+ * presented as a compatibility problem or as the customer's purchase budget.
+ */
+export type FailureCategory =
+  | 'executionLimit'
+  | 'timeout'
+  | 'providerUnavailable'
+  | 'catalogUnavailable'
+  | 'noResults'
+  | 'insufficientInfo'
+  | 'compatibilityUnverified'
+  | 'authRequired'
+  | 'partial'
+  | 'cancelled'
+  | 'unexpected'
+
+const EXECUTION_LIMIT = new Set([
+  'request_limit_exceeded',
+  'tool_calls_limit_exceeded',
+  'aggregate_budget_exceeded',
+  'budget_exceeded',
+  'rate_limited',
+  'duplicate_delegation',
+  'duplicate_tool_call',
+])
+
+const TIMEOUT = new Set([
+  'timeout',
+  'run_timeout',
+  'specialist_timeout',
+  'tool_timeout',
+  'provider_timeout',
+])
+
+const PROVIDER = new Set([
+  'provider_unavailable',
+  'provider_error',
+  'provider_rate_limited',
+  'provider_quota_exceeded',
+  'unavailable',
+])
+
+const NO_RESULTS = new Set(['not_found', 'no_results'])
+const INSUFFICIENT_INFO = new Set(['validation', 'insufficient_info'])
+const AUTH = new Set(['authorization_error', 'unauthorized'])
+
+export function failureCategory(kind: string | null | undefined, agent: AgentId): FailureCategory {
+  const value = (kind ?? '').trim()
+  if (!value) return agent === 'builder' ? 'compatibilityUnverified' : 'unexpected'
+  if (value === 'cancelled') return 'cancelled'
+  if (EXECUTION_LIMIT.has(value)) return 'executionLimit'
+  if (TIMEOUT.has(value)) return 'timeout'
+  if (AUTH.has(value)) return 'authRequired'
+  if (NO_RESULTS.has(value)) return 'noResults'
+  if (INSUFFICIENT_INFO.has(value)) return 'insufficientInfo'
+  if (value === 'database_error') {
+    return agent === 'catalog' ? 'catalogUnavailable' : 'unexpected'
+  }
+  if (PROVIDER.has(value)) {
+    return agent === 'catalog' ? 'catalogUnavailable' : 'providerUnavailable'
+  }
+  if (value === 'schema_error') {
+    return agent === 'builder' ? 'compatibilityUnverified' : 'unexpected'
+  }
+  return agent === 'builder' ? 'compatibilityUnverified' : 'unexpected'
+}
+
+/** Localization key of the accurate failure reason for one activity row. */
+export function failureMessageKey(kind: string | null | undefined, agent: AgentId): string {
+  return `ai_chat.failure.${failureCategory(kind, agent)}`
+}
+
+/** Run-level error key derived from an AG-UI RUN_ERROR message (allowlisted). */
+export function runErrorKeyFromMessage(message: string | null | undefined): string {
+  const text = (message ?? '').toLowerCase()
+  if (text.includes('request_limit') || text.includes('tool_calls_limit')) {
+    return 'ai_chat.failure.executionLimit'
+  }
+  if (text.includes('timeout') || text.includes('timed out')) {
+    return 'ai_chat.failure.timeout'
+  }
+  if (text.includes('429') || text.includes('rate limit')) {
+    return 'ai_chat.errors.rateLimited'
+  }
+  if (text.includes('cancel')) return 'ai_chat.failure.cancelled'
+  return 'ai_chat.errors.failed'
+}
