@@ -15,6 +15,7 @@ import {
   type ProposedSlotModel,
   type RunDraftSnapshot,
   type Slot,
+  type ValidationErrorCode,
 } from './types'
 
 /**
@@ -34,6 +35,9 @@ const availabilitySchema = z.enum(['in_stock', 'out_of_stock', 'unknown'])
 const compatibilityOverallSchema = z.enum(['compatible', 'incompatible', 'unknown'])
 const applyModeSchema = z.enum(['fill_empty', 'review_replacements', 'replace_all_with_confirmation'])
 const operationSchema = z.enum(['add', 'replace', 'remove'])
+const authorizedOperationSchema = z
+  .enum(['general', 'review', 'new_build', 'modify_slots', 'rollback'])
+  .catch('general')
 
 const rawProductSchema = z.object({
   product_id: z.number().int().positive(),
@@ -88,6 +92,7 @@ const rawCompatItemSchema = z.object({
   product_name: z.string().nullish(),
   status: compatibilityOverallSchema,
   message: z.string().nullish(),
+  code: z.string().nullish(),
   details: z.array(rawCompatDetailSchema).nullish(),
 })
 
@@ -95,6 +100,9 @@ const rawCompatSchema = z.object({
   overall_status: compatibilityOverallSchema,
   items: z.array(rawCompatItemSchema).nullish(),
   checked_product_ids: z.array(z.number().int()).nullish(),
+  checked: z.boolean().nullish(),
+  complete: z.boolean().nullish(),
+  missing_slots: z.array(slotSchema).nullish(),
   source: z.literal('backend').catch('backend'),
 })
 
@@ -121,13 +129,19 @@ export function parseCompatibility(raw: unknown): CompatibilityReportModel | nul
     productName: item.product_name ?? null,
     status: item.status as CompatibilityOverall,
     message: item.message ?? null,
+    code: item.code ?? null,
     details: (item.details ?? []).map(details),
   }))
+  const missingSlots = (value.missing_slots ?? []) as Slot[]
+  const checked = value.checked ?? true
   return {
     overallStatus: value.overall_status as CompatibilityOverall,
     items,
     checkedProductIds: value.checked_product_ids ?? [],
     source: 'backend',
+    checked,
+    complete: value.complete ?? (checked && missingSlots.length === 0),
+    missingSlots,
   }
 }
 
@@ -136,6 +150,21 @@ const rawProposedSlotSchema = z.object({
   product_id: z.number().int().nullish(),
   product: rawProductSchema.nullish(),
 })
+
+const errorCodeSchema = z
+  .enum([
+    'ok',
+    'malformed_proposal',
+    'unauthorized_operation',
+    'stale_proposal',
+    'changed_draft',
+    'changed_price',
+    'unavailable_product',
+    'invalid_category',
+    'compatibility_failure',
+    'budget_exceeded',
+  ])
+  .catch('malformed_proposal')
 
 const rawProposalSchema = z.object({
   proposal_id: z.string().min(1),
@@ -149,6 +178,11 @@ const rawProposalSchema = z.object({
   apply_mode: applyModeSchema,
   editing_build_id: z.number().int().nullish(),
   budget_max_rub: moneySchema.nullish(),
+  operation: authorizedOperationSchema.optional(),
+  allowed_slots: z.array(slotSchema).nullish(),
+  removal_allowed: z.boolean().nullish(),
+  draft_id: z.string().nullish(),
+  draft_revision: z.number().int().nullish(),
 })
 
 const rawChangeSchema = z.object({
@@ -173,6 +207,13 @@ const rawChangeSetSchema = z.object({
   reversal_of: z.string().nullish(),
   apply_mode: applyModeSchema.default('review_replacements'),
   budget_max_rub: moneySchema.nullish(),
+  outcome: z.enum(['changes', 'unchanged']).nullish(),
+  unchanged_message: z.string().nullish(),
+  operation: authorizedOperationSchema.optional(),
+  allowed_slots: z.array(slotSchema).nullish(),
+  removal_allowed: z.boolean().nullish(),
+  draft_id: z.string().nullish(),
+  draft_revision: z.number().int().nullish(),
 })
 
 const toolErrorSchema = z
@@ -200,6 +241,11 @@ export function parseBuildProposal(raw: unknown): BuildProposalModel | null {
     applyMode: value.apply_mode as ApplyMode,
     editingBuildId: value.editing_build_id ?? null,
     budgetMaxRub: value.budget_max_rub ?? null,
+    operation: value.operation ?? 'review',
+    allowedSlots: (value.allowed_slots ?? []) as Slot[],
+    removalAllowed: value.removal_allowed ?? false,
+    draftId: value.draft_id ?? null,
+    draftRevision: value.draft_revision ?? null,
   }
 }
 
@@ -228,6 +274,14 @@ export function parseChangeSet(raw: unknown): BuildChangeSetModel | null {
     reversalOf: value.reversal_of ?? null,
     applyMode: value.apply_mode as ApplyMode,
     budgetMaxRub: value.budget_max_rub ?? null,
+    outcome:
+      value.outcome ?? (changes.length === 0 ? 'unchanged' : 'changes'),
+    unchangedMessage: value.unchanged_message ?? null,
+    operation: value.operation ?? 'review',
+    allowedSlots: (value.allowed_slots ?? []) as Slot[],
+    removalAllowed: value.removal_allowed ?? false,
+    draftId: value.draft_id ?? null,
+    draftRevision: value.draft_revision ?? null,
   }
 }
 
@@ -246,6 +300,8 @@ const rawBuilderResultSchema = z.object({
   build_changeset: rawChangeSetSchema.nullish(),
   build_review: z.object({ compatibility: rawCompatSchema.nullish() }).nullish(),
   compatibility: rawCompatSchema.nullish(),
+  unchanged: z.boolean().default(false),
+  unchanged_message: z.string().nullish(),
   notes: z.array(z.string()).default([]),
   error: toolErrorSchema,
 })
@@ -311,7 +367,23 @@ export function parseToolResult(toolName: string, content: string, baseId: strin
       ? parseCompatibility(value.build_review.compatibility)
       : null
     const directReport = value.compatibility ? parseCompatibility(value.compatibility) : null
-    if (proposal) results.push({ kind: 'build_proposal', id: baseId, proposal })
+    if (value.unchanged) {
+      const total = changeset?.totalAfter ?? changeset?.totalBefore ?? proposal?.totalPriceRub ?? null
+      results.push({
+        kind: 'unchanged',
+        id: baseId,
+        message: value.unchanged_message ?? changeset?.unchangedMessage ?? null,
+        totalRub: total,
+      })
+    } else if (changeset && (changeset.changes.length === 0 || changeset.outcome === 'unchanged')) {
+      // A non-null empty change set is never an actionable modification.
+      results.push({
+        kind: 'unchanged',
+        id: baseId,
+        message: changeset.unchangedMessage ?? null,
+        totalRub: changeset.totalAfter ?? changeset.totalBefore,
+      })
+    } else if (proposal) results.push({ kind: 'build_proposal', id: baseId, proposal })
     else if (changeset) results.push({ kind: 'build_changeset', id: baseId, changeset })
     else if (reviewReport ?? directReport) {
       results.push({
@@ -352,6 +424,12 @@ export interface ProposalValidationRequestModel {
   expected_total_rub?: number
   /** Explicit customer maximum the proposal was built against, if any. */
   max_total_rub?: number
+  run_id?: string
+  draft_id?: string
+  draft_revision?: number
+  operation?: string
+  allowed_slots?: Slot[]
+  removal_allowed?: boolean
 }
 
 const rawSlotsSchema = z.object({
@@ -367,6 +445,9 @@ const rawSlotsSchema = z.object({
 
 const rawValidationResponseSchema = z.object({
   valid: z.boolean(),
+  code: errorCodeSchema.optional(),
+  stage: z.string().optional(),
+  affected_slots: z.array(slotSchema).nullish(),
   reasons: z.array(z.string()).default([]),
   slots: rawSlotsSchema,
   signature: z.string(),
@@ -379,6 +460,9 @@ const rawValidationResponseSchema = z.object({
 
 export interface ProposalValidationResponseModel {
   valid: boolean
+  code?: ValidationErrorCode
+  stage?: string
+  affectedSlots?: Slot[]
   reasons: string[]
   slots: BuildValidationSlots
   signature: string
@@ -397,19 +481,28 @@ export const proposalValidationResponseSchema = rawValidationResponseSchema.tran
     for (const slot of BUILDER_SLOTS) {
       slots[slot] = value.slots[slot] ?? null
     }
+    const code =
+      !value.valid && (!value.code || value.code === 'ok')
+        ? 'malformed_proposal'
+        : (value.code ?? 'ok')
     return {
       valid: value.valid,
+      code,
+      stage: value.stage ?? (value.valid ? 'ok' : 'request'),
+      affectedSlots: (value.affected_slots ?? []) as Slot[],
       reasons: value.reasons,
       slots,
       signature: value.signature,
       totalPriceRub: value.total_price_rub,
-      compatibility:
-        parseCompatibility(value.compatibility) ?? {
-          overallStatus: 'unknown',
-          items: [],
-          checkedProductIds: [],
-          source: 'backend',
-        },
+      compatibility: parseCompatibility(value.compatibility) ?? {
+        overallStatus: 'unknown',
+        items: [],
+        checkedProductIds: [],
+        source: 'backend',
+        checked: false,
+        complete: false,
+        missingSlots: [],
+      },
       products: value.products.map(toProduct),
       stale: value.stale,
       priceChanged: value.price_changed,
@@ -460,6 +553,7 @@ const compatibilityItemModelSchema = z.object({
   productName: z.string().nullable(),
   status: compatibilityOverallSchema,
   message: z.string().nullable(),
+  code: z.string().nullable().optional().transform((value) => value ?? null),
   details: z.array(compatibilityDetailModelSchema),
 })
 
@@ -468,6 +562,9 @@ const compatibilityReportModelSchema = z.object({
   items: z.array(compatibilityItemModelSchema),
   checkedProductIds: z.array(z.number().int()),
   source: z.literal('backend'),
+  checked: z.boolean().optional().transform((value) => value ?? true),
+  complete: z.boolean().optional().transform((value) => value ?? false),
+  missingSlots: z.array(slotSchema).optional().transform((value) => value ?? []),
 })
 
 const proposedSlotModelSchema = z
@@ -494,6 +591,11 @@ const buildProposalModelSchema = z.object({
   applyMode: applyModeSchema,
   editingBuildId: z.number().int().nullable(),
   budgetMaxRub: z.number().nullable().optional(),
+  operation: authorizedOperationSchema.optional().transform((value) => value ?? 'review'),
+  allowedSlots: z.array(slotSchema).optional().transform((value) => value ?? []),
+  removalAllowed: z.boolean().optional().transform((value) => value ?? false),
+  draftId: z.string().nullable().optional().transform((value) => value ?? null),
+  draftRevision: z.number().int().nullable().optional().transform((value) => value ?? null),
 })
 
 const buildChangeModelSchema = z.object({
@@ -518,11 +620,27 @@ const buildChangeSetModelSchema = z.object({
   reversalOf: z.string().nullable(),
   applyMode: applyModeSchema,
   budgetMaxRub: z.number().nullable().optional(),
-})
+  outcome: z.enum(['changes', 'unchanged']).optional(),
+  unchangedMessage: z.string().nullable().optional().transform((value) => value ?? null),
+  operation: authorizedOperationSchema.optional().transform((value) => value ?? 'review'),
+  allowedSlots: z.array(slotSchema).optional().transform((value) => value ?? []),
+  removalAllowed: z.boolean().optional().transform((value) => value ?? false),
+  draftId: z.string().nullable().optional().transform((value) => value ?? null),
+  draftRevision: z.number().int().nullable().optional().transform((value) => value ?? null),
+}).transform((value) => ({
+  ...value,
+  outcome: value.outcome ?? (value.changes.length === 0 ? 'unchanged' : 'changes'),
+}))
 
 export const chatResultSnapshotSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('products'), id: z.string(), products: z.array(productCardModelSchema) }),
   z.object({ kind: z.literal('build_proposal'), id: z.string(), proposal: buildProposalModelSchema }),
   z.object({ kind: z.literal('build_changeset'), id: z.string(), changeset: buildChangeSetModelSchema }),
   z.object({ kind: z.literal('compatibility_report'), id: z.string(), report: compatibilityReportModelSchema }),
+  z.object({
+    kind: z.literal('unchanged'),
+    id: z.string(),
+    message: z.string().nullable(),
+    totalRub: z.number().nullable(),
+  }),
 ])

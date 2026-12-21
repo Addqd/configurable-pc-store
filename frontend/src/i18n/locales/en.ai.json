@@ -14,7 +14,7 @@
     },
     "status": {
       "working": "Working on the answer",
-      "thinking": "Thinking....",
+      "thinking": "Thinking...",
       "cancelled": "Response stopped."
     },
     "errors": {
@@ -45,24 +45,24 @@
     "agents": {
       "catalog": {
         "name": "Catalog Agent",
-        "pending": "Waiting to start the selection.",
-        "running": "Searching the catalog for components for the budget and the use case.",
-        "completed": "Selected components for the budget and the use case.",
-        "failed": "Could not select components."
+        "pending": "Waiting to start.",
+        "running": "Searching and checking products in the catalog.",
+        "completed": "Retrieved verified catalog data.",
+        "failed": "Could not retrieve catalog data."
       },
       "builder": {
-        "name": "Builder Agent",
-        "pending": "Waiting for the selection results.",
-        "running": "Checking the compatibility of the chosen components.",
-        "completed": "Assembled the configuration and checked compatibility.",
-        "failed": "Could not check compatibility."
+        "name": "Configuration Agent",
+        "pending": "Waiting for configuration data.",
+        "running": "Preparing a configuration proposal.",
+        "completed": "Produced a verified configuration result.",
+        "failed": "Could not produce a configuration result."
       },
       "value": {
         "name": "Value Agent",
-        "pending": "Waiting for the build check results.",
-        "running": "Weighing price against specifications.",
-        "completed": "Compared the cost and justified the chosen components.",
-        "failed": "Could not estimate the cost."
+        "pending": "Waiting for price data.",
+        "running": "Calculating cost and price differences.",
+        "completed": "Prepared the cost calculation.",
+        "failed": "Could not complete the cost calculation."
       }
     },
     "failure": {
@@ -114,7 +114,32 @@
         "unknown": "Unknown"
       },
       "source": "Checked by the server against catalog specifications.",
-      "unchecked": "Compatibility was not checked."
+      "incompleteSource": "Checked against the available slots; the complete build composition is not confirmed.",
+      "unchecked": "Compatibility was not checked.",
+      "componentLabel": "Component",
+      "codes": {
+        "required_component_missing": "A component is not selected.",
+        "category_mismatch": "The product category does not match this slot.",
+        "product_unavailable": "The product is unavailable.",
+        "invalid_slot": "Invalid component slot.",
+        "category_ok": "The category matches the slot.",
+        "incompatible_found": "A verified incompatibility was found.",
+        "unknown_data": "Not enough specifications to verify compatibility.",
+        "all_passed": "All documented checks passed.",
+        "rule_conflict": "Component specifications are incompatible.",
+        "compatibility_issue": "Components are incompatible according to catalog data."
+      },
+      "missing": {
+        "cpu": "A processor is not selected. Full build compatibility cannot be confirmed yet.",
+        "mobo": "A motherboard is not selected. Full build compatibility cannot be confirmed yet.",
+        "gpu": "A graphics card is not selected. Full build compatibility cannot be confirmed yet.",
+        "ram": "Memory is not selected. Full build compatibility cannot be confirmed yet.",
+        "storage": "Storage is not selected. Full build compatibility cannot be confirmed yet.",
+        "psu": "A power supply is not selected. Full build compatibility cannot be confirmed yet.",
+        "case": "A case is not selected. Full build compatibility cannot be confirmed yet.",
+        "cooling": "Cooling is not selected. Full build compatibility cannot be confirmed yet.",
+        "generic": "{{slot}} is not selected. Full build compatibility cannot be confirmed yet."
+      }
     },
     "product": {
       "photo": "Product photo",
@@ -127,21 +152,41 @@
       "changes": "Apply changes",
       "applying": "Applying…",
       "confirmTitle": "Replace the selected components?",
-      "confirmNote": "Populated slots will be replaced or removed. Changes apply only to the configurator draft; saving remains a separate action.",
+      "confirmNote": "Populated slots will be replaced or removed within the confirmed change. Changes apply only to the configurator draft; saving remains a separate action.",
       "cancel": "Cancel",
       "applied": "The configuration was applied to the configurator. Saving remains manual.",
       "noChanges": "This configuration is already selected in the draft — nothing to apply.",
       "stale": "The draft changed while the answer was being prepared. Ask for a fresh proposal.",
-      "invalid": "The proposal did not pass validation:",
+      "invalid": "The proposal is invalid:",
       "emptySlot": "Not selected",
       "removed": "Remove",
       "newValue": "New value",
       "errors": {
         "validationUnavailable": "Could not validate the proposal. Please try again.",
+        "validationService": "The proposal validation service is temporarily unavailable. No changes were applied.",
+        "network": "Could not reach the validation server. No changes were applied.",
+        "unauthorized": "You are not allowed to apply these changes. Sign in and try again.",
         "unavailableProduct": "One of the products is no longer available in the catalog."
+      },
+      "codes": {
+        "ok": "The proposal was validated.",
+        "malformed_proposal": "The proposal is malformed and cannot be applied.",
+        "unauthorized_operation": "This operation is not authorized for the request: it changes slots outside the confirmed scope or removes components without permission.",
+        "stale_proposal": "The proposal is stale and no longer matches the current draft.",
+        "changed_draft": "The draft changed after the proposal was created.",
+        "changed_price": "The price changed — the proposal must be created again.",
+        "unavailable_product": "The product is unavailable in the catalog.",
+        "invalid_category": "The product does not match the selected slot.",
+        "compatibility_failure": "The components are incompatible according to the server data.",
+        "budget_exceeded": "The total exceeds the requested budget."
       },
       "reasons": {
         "staleBaseline": "The draft changed after the proposal was created.",
+        "changedDraft": "The draft changed after the proposal was created.",
+        "noChanges": "Nothing to apply.",
+        "unauthorized": "Removing or changing this component is not authorized for this request.",
+        "unexpectedSlot": "The change touches a slot outside the request.",
+        "emptySelection": "All build components cannot be removed.",
         "incompatible": "The components are incompatible according to the server data.",
         "priceChanged": "The price changed — the proposal needs to be refreshed.",
         "budgetExceeded": "The total exceeds the requested budget.",
@@ -153,6 +198,20 @@
         "duplicateProduct": "The same product is specified in two slots.",
         "generic": "The proposal is invalid."
       }
+    },
+    "unchanged": {
+      "withTotal": "The selected configuration is already in your build. No changes are needed. The current build total is {{total}}.",
+      "generic": "The selected configuration is already in your build. No changes are needed."
+    },
+    "slots": {
+      "cpu": "Processor",
+      "mobo": "Motherboard",
+      "gpu": "Graphics card",
+      "ram": "Memory",
+      "storage": "Storage",
+      "psu": "Power supply",
+      "case": "Case",
+      "cooling": "Cooling"
     },
     "products": {
       "title": "Matching components"

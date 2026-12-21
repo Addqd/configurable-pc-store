@@ -114,11 +114,10 @@ describe('AI product card', () => {
 })
 
 describe('AI build proposal card', () => {
-  it('is visible by default with all eight slots, total, compatibility and apply action', () => {
-    renderWithProviders(<AIBuildCard proposal={proposal} text="Пояснение ассистента." />)
+  it('is visible by default with all eight slots and the authoritative total', () => {
+    renderWithProviders(<AIBuildCard proposal={proposal} />)
     expect(screen.getByTestId('ai-build-proposal')).toBeTruthy()
     expect(screen.getByText('Предложенная конфигурация')).toBeTruthy()
-    expect(screen.getByText('Пояснение ассистента.')).toBeTruthy()
     expect(screen.getByText('Видеокарта Test RTX 15')).toBeTruthy()
     // Eight named slots are always listed.
     expect(screen.getByText('Процессор')).toBeTruthy()
@@ -126,15 +125,24 @@ describe('AI build proposal card', () => {
     expect(screen.getByText('Блок питания')).toBeTruthy()
     expect(screen.getByText('Охлаждение')).toBeTruthy()
     expect(screen.getByText('Итого')).toBeTruthy()
-    expect(screen.getByText('Неизвестно')).toBeTruthy()
-    expect(screen.getByText(/Проверено сервером/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Применить конфигурацию' })).toBeTruthy()
     expect(screen.queryByText('Посмотреть вариант')).toBeNull()
     expect(screen.queryByText(/Демонстрационные данные/)).toBeNull()
   })
 
   it('states explicitly when compatibility was not checked', () => {
-    renderWithProviders(<AIBuildCard proposal={{ ...proposal, compatibility: null }} />)
+    renderWithProviders(
+      <CompatibilitySummary
+        report={{
+          overallStatus: 'unknown',
+          items: [],
+          checkedProductIds: [15],
+          source: 'backend',
+          checked: false,
+          complete: false,
+          missingSlots: [],
+        }}
+      />,
+    )
     expect(screen.getByText('Совместимость не проверялась.')).toBeTruthy()
     expect(screen.queryByText('Совместимо')).toBeNull()
   })
@@ -161,7 +169,6 @@ describe('AI build proposal card', () => {
     expect(gpuRow?.textContent).toContain('Товар недоступен')
     expect(gpuRow?.textContent).not.toContain('Не выбран')
     expect(screen.getAllByText('Не выбран')).toHaveLength(7)
-    expect(screen.getByRole('button', { name: 'Применить конфигурацию' })).toBeTruthy()
   })
 })
 
@@ -180,12 +187,17 @@ describe('AI answer card', () => {
 })
 
 describe('AI change set card', () => {
-  it('shows before/after products, totals and the apply-changes action', () => {
+  it('shows before/after products and totals', () => {
     renderWithProviders(<AIChangeCard changeset={changeset} />)
     expect(screen.getByText('Замена видеокарты')).toBeTruthy()
     expect(screen.getByText('Старая видеокарта')).toBeTruthy()
     expect(screen.getByText('Видеокарта Test RTX 15')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Применить изменения' })).toBeTruthy()
-    expect(screen.getByText('Совместимость не проверялась.')).toBeTruthy()
+  })
+
+  it('never renders an empty change set card', () => {
+    const { container } = renderWithProviders(
+      <AIChangeCard changeset={{ ...changeset, changes: [], outcome: 'unchanged' }} />,
+    )
+    expect(container.querySelector('[data-testid="ai-build-changeset"]')).toBeNull()
   })
 })

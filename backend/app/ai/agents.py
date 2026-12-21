@@ -43,6 +43,13 @@ from pydantic_ai.models import Model
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
+from app.ai.authorization import (
+    Authorization,
+    affected_slots,
+    changeset_violations,
+    proposal_violations,
+    unchanged_message,
+)
 from app.ai.dependencies import ScopedDeps, UXODeps
 from app.ai.guards import (
     AggregateBudgetExceededError,
@@ -774,6 +781,117 @@ def _infeasible_budget_note(
     return text + " Уточните у клиента, готов ли он увеличить бюджет."
 
 
+def _request_authorization(ctx: RunContext[UXODeps]) -> Authorization:
+    context = ctx.deps.request_context
+    return Authorization(
+        operation=context.authorized_operation,
+        allowed_slots=tuple(context.authorized_slots),
+        removal_allowed=context.removal_allowed,
+        explicit_rollback=context.explicit_rollback,
+        clarification=context.clarification_required,
+    )
+
+
+def _clarification_note(locale: str) -> str:
+    if locale == "en":
+        return "Please clarify which exact product option you mean before I change the build."
+    return (
+        "Уточните, пожалуйста, какой именно вариант товара имеется в виду, "
+        "прежде чем менять сборку."
+    )
+
+
+def _authorization_guard(ctx: RunContext[UXODeps], auth: Authorization) -> str | None:
+    """Deterministic refusal note when no mutation is authorized for this request."""
+    if auth.clarification:
+        return auth.clarification
+    snapshot = ctx.deps.draft_snapshot
+    if snapshot is not None and snapshot.invalid_slots:
+        return _localized(
+            ctx.deps.locale,
+            "В черновике есть товары, которые не удалось подтвердить в каталоге, "
+            "поэтому изменять сборку нельзя.",
+            "The draft contains products that could not be verified in the catalog, "
+            "so the build cannot be changed.",
+        )
+    if not auth.mutations_allowed:
+        return _localized(
+            ctx.deps.locale,
+            "Проверка и обзор не изменяют сборку. Укажите, какой компонент нужно "
+            "установить, заменить или удалить.",
+            "Reviewing does not change the build. Tell me which component to install, "
+            "replace or remove.",
+        )
+    return None
+
+
+def _rejected_note(locale: str, violations: list[str]) -> str:
+    codes = ", ".join(sorted({code.split(":")[0] for code in violations})[:4])
+    if locale == "en":
+        return (
+            "The change was rejected by the server authorization check "
+            f"({codes}); the build was not changed."
+        )
+    return (
+        f"Изменение отклонено серверной проверкой прав ({codes}); сборка не изменена."
+    )
+
+
+def _finalize_proposal(
+    proposal: BuildProposal,
+    baseline: BuildSnapshot,
+    auth: Authorization,
+    locale: str,
+) -> BuildProposal:
+    """Recompute proposal metadata against the real draft and bind authorization."""
+    selections: dict[str, int | None] = {slot: None for slot in VALID_SLOTS}
+    products: dict[int, ProductReference] = {}
+    for item in proposal.items:
+        selections[str(item.slot)] = item.product_id
+        if item.product_id is not None and item.product is not None:
+            products[item.product_id] = item.product
+    finalized = build_proposal_from_selection(
+        selections,
+        products,
+        baseline=baseline,
+        proposal_id=proposal.proposal_id,
+        title=proposal.title,
+        reason=proposal.reason,
+        budget_max_rub=proposal.budget_max_rub,
+    )
+    return finalized.model_copy(
+        update={
+            "compatibility": proposal.compatibility,
+            "total_price_rub": proposal.total_price_rub,
+            "operation": auth.operation,
+            "allowed_slots": list(auth.allowed_slots),
+            "removal_allowed": auth.removal_allowed,
+            "draft_id": baseline.draft_id,
+            "draft_revision": baseline.draft_revision,
+        }
+    )
+
+
+def _unchanged_from_baseline(
+    ctx: RunContext[UXODeps],
+    baseline: BuildSnapshot,
+    products: dict[int, ProductReference],
+    preferred_name: str | None = None,
+) -> str:
+    """Localized unchanged sentence with the authoritative current total."""
+    ids = [pid for pid in baseline.slots.as_dict().values() if pid is not None]
+    total = (
+        sum((products[pid].price_rub for pid in ids if pid in products), Decimal(0))
+        if ids
+        else Decimal(0)
+    )
+    total_value = total if any(pid in products for pid in ids) else None
+    name = preferred_name
+    if name is None and len(ids) == 1 and ids[0] in products:
+        name = products[ids[0]].name
+    return unchanged_message(name, total_value, ctx.deps.locale)
+
+
 def _effective_target_budget(
     ctx: RunContext[UXODeps], requirements: ComponentRequirements
 ) -> tuple[Decimal | None, Decimal | None]:
@@ -919,8 +1037,29 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 if entry.slot in selection:
                     raise ValueError(f"Duplicate slot: {entry.slot}")
                 selection[entry.slot] = entry.product_id
+            draft = ctx.deps.draft_snapshot
+            if draft is not None and draft.invalid_slots:
+                return CompatibilityToolResult(
+                    error=ToolError(
+                        kind="validation",
+                        message=_localized(
+                            ctx.deps.locale,
+                            "В черновике есть неподтверждённые товары — совместимость не проверена.",
+                            "The draft contains unverified products — compatibility was not checked.",
+                        ),
+                    )
+                )
+            # Always evaluate the merged candidate: the complete current draft
+            # with only the supplied slots replaced. An isolated component (for
+            # example one SSD) is never treated as the whole computer.
+            merged: dict[str, int] = {
+                str(slot): int(pid)
+                for slot, pid in (draft.slots.as_dict().items() if draft else [])
+                if isinstance(pid, int) and pid > 0
+            }
+            merged.update(selection)
             with ctx.deps.session_deps() as scoped:
-                report = check_build_selection(selection, scoped)
+                report = check_build_selection(merged, scoped)
             ctx.deps.store_result("builder", "compatibility", report)
             return CompatibilityToolResult(report=report)
         except Exception as exc:
@@ -1027,6 +1166,29 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     ],
                 },
             )
+            auth = _request_authorization(ctx)
+            guard_note = _authorization_guard(ctx, auth)
+            if guard_note is not None:
+                return ProposalToolResult(notes=[guard_note])
+            if auth.operation == "modify_slots":
+                allowed_slots = list(auth.allowed_slots)
+                if len(allowed_slots) != 1:
+                    return ProposalToolResult(
+                        notes=[_clarification_note(ctx.deps.locale)]
+                    )
+                scoped_slot = allowed_slots[0]
+                if product_ids and any(
+                    entry.slot != scoped_slot for entry in product_ids[:8]
+                ):
+                    return ProposalToolResult(
+                        error=ToolError(
+                            kind="validation",
+                            message=_rejected_note(
+                                ctx.deps.locale, ["unexpected_slot"]
+                            ),
+                        )
+                    )
+                requirements = requirements.model_copy(update={"slot": scoped_slot})
             baseline = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
             selections: dict[str, int | None] = dict(baseline.slots.as_dict())
             slot_scope = requirements.slot is not None
@@ -1042,6 +1204,19 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 baseline_products = fetch_references(
                     scoped.db, existing_ids, include_inactive=True
                 )
+                # A slot-scoped modification may replace an already occupied slot:
+                # construction sees that one slot as empty while every other
+                # baseline selection stays untouched. Metadata is recomputed
+                # against the real draft afterwards.
+                construction_baseline = baseline
+                if slot_scope:
+                    scoped_slot_name = str(requirements.slot)
+                    if baseline.slots.as_dict().get(scoped_slot_name) is not None:
+                        cleared_slots = dict(baseline.slots.as_dict())
+                        cleared_slots[scoped_slot_name] = None
+                        construction_baseline = baseline.model_copy(
+                            update={"slots": BuildSlots(**cleared_slots)}
+                        )
                 loaded_pools: dict[str, list[ProductReference]] | None = None
 
                 def candidate_pools() -> dict[str, list[ProductReference]]:
@@ -1139,7 +1314,7 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                         replacement = construct_build(
                             effective_requirements,
                             candidate_pools(),
-                            baseline=baseline,
+                            baseline=construction_baseline,
                             baseline_products=baseline_products,
                             locale=locale,
                         )
@@ -1204,7 +1379,7 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     proposal = construct_build(
                         effective_requirements,
                         pools,
-                        baseline=baseline,
+                        baseline=construction_baseline,
                         baseline_products=baseline_products,
                         locale=locale,
                     )
@@ -1296,6 +1471,44 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                         proposal = proposal.model_copy(
                             update={"budget_max_rub": hard_max}
                         )
+                proposal = _finalize_proposal(proposal, baseline, auth, locale)
+                before_map = baseline.slots.as_dict()
+                after_map = {str(item.slot): item.product_id for item in proposal.items}
+                if not affected_slots(before_map, after_map):
+                    preferred_name = (
+                        ctx.deps.request_context.resolved_reference.product_name
+                        if ctx.deps.request_context.resolved_reference is not None
+                        else None
+                    )
+                    message = _unchanged_from_baseline(
+                        ctx, baseline, baseline_products, preferred_name
+                    )
+                    ctx.deps.store_result("builder", "unchanged_message", message)
+                    return ProposalToolResult(
+                        unchanged=True,
+                        unchanged_message=message,
+                        notes=[message],
+                    )
+                violations = [
+                    code
+                    for code in proposal_violations(proposal, baseline, auth)
+                    if code != "no_changes"
+                ]
+                if violations:
+                    logger.warning(
+                        "uxo_proposal_rejected run_id=%s tool=create_build_proposal "
+                        "operation=%s slots=%s stage=tool reasons=%s",
+                        ctx.deps.run_id,
+                        auth.operation,
+                        sorted(str(item.slot) for item in proposal.items),
+                        violations[:6],
+                    )
+                    return ProposalToolResult(
+                        error=ToolError(
+                            kind="validation",
+                            message=_rejected_note(ctx.deps.locale, violations),
+                        )
+                    )
             ctx.deps.store_result("builder", "build_proposal", proposal)
             return ProposalToolResult(build_proposal=proposal)
         except Exception as exc:
@@ -1323,6 +1536,25 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
             )
             if not changes:
                 raise ValueError("Список изменений пуст")
+            auth = _request_authorization(ctx)
+            guard_note = _authorization_guard(ctx, auth)
+            if guard_note is not None:
+                return ChangesetToolResult(notes=[guard_note])
+            unauthorized_slots = [
+                str(entry.slot)
+                for entry in changes[:8]
+                if not auth.slot_allowed(str(entry.slot))
+            ]
+            if unauthorized_slots:
+                return ChangesetToolResult(
+                    error=ToolError(
+                        kind="validation",
+                        message=_rejected_note(
+                            ctx.deps.locale,
+                            [f"unexpected_slot:{slot}" for slot in unauthorized_slots],
+                        ),
+                    )
+                )
             baseline = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
             with ctx.deps.session_deps() as scoped:
                 baseline_ids = [
@@ -1368,6 +1600,27 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     }
                     report = check_build_selection(selection, scoped)
                     changeset = changeset.model_copy(update={"compatibility": report})
+
+                if not changeset.changes:
+                    product_name = (
+                        refs[changes[0].product_id].name
+                        if len(changes) == 1 and changes[0].product_id in refs
+                        else None
+                    )
+                    total_value = (
+                        changeset.total_after
+                        if changeset.total_after is not None
+                        else changeset.total_before
+                    )
+                    message = unchanged_message(
+                        product_name, total_value, ctx.deps.locale
+                    )
+                    ctx.deps.store_result("builder", "unchanged_message", message)
+                    return ChangesetToolResult(
+                        unchanged=True,
+                        unchanged_message=message,
+                        notes=[message],
+                    )
 
                 # Hard customer budget: a total maximum applies to the resulting
                 # configuration; a single-component maximum applies to the named
@@ -1421,6 +1674,32 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     changeset = changeset.model_copy(
                         update={"budget_max_rub": hard_total}
                     )
+                changeset = changeset.model_copy(
+                    update={
+                        "outcome": "changes",
+                        "operation": auth.operation,
+                        "allowed_slots": list(auth.allowed_slots),
+                        "removal_allowed": auth.removal_allowed,
+                        "draft_id": baseline.draft_id,
+                        "draft_revision": baseline.draft_revision,
+                    }
+                )
+                violations = changeset_violations(changeset, baseline, auth)
+                if violations:
+                    logger.warning(
+                        "uxo_proposal_rejected run_id=%s tool=create_build_changeset "
+                        "operation=%s slots=%s stage=tool reasons=%s",
+                        ctx.deps.run_id,
+                        auth.operation,
+                        sorted(str(change.slot) for change in changeset.changes),
+                        violations[:6],
+                    )
+                    return ChangesetToolResult(
+                        error=ToolError(
+                            kind="validation",
+                            message=_rejected_note(ctx.deps.locale, violations),
+                        )
+                    )
             ctx.deps.store_result("builder", "build_changeset", changeset)
             return ChangesetToolResult(build_changeset=changeset)
         except Exception as exc:
@@ -1441,12 +1720,34 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 "builder.propose_rollback",
                 {"previous_snapshot_ref": previous_snapshot_ref},
             )
+            auth = _request_authorization(ctx)
+            if not auth.explicit_rollback or auth.operation != "rollback":
+                logger.warning(
+                    "uxo_proposal_rejected run_id=%s tool=propose_rollback "
+                    "operation=%s stage=authorization reasons=unauthorized_rollback",
+                    ctx.deps.run_id,
+                    auth.operation,
+                )
+                return ChangesetToolResult(
+                    error=ToolError(
+                        kind="validation",
+                        message=_localized(
+                            ctx.deps.locale,
+                            "Возврат возможен только по явному запросу клиента.",
+                            "A rollback is possible only on an explicit customer request.",
+                        ),
+                    )
+                )
             stored_previous = ctx.deps.previous_snapshot
             if stored_previous is None:
                 return ChangesetToolResult(
                     error=ToolError(
                         kind="not_found",
-                        message="Нет проверенного предыдущего снимка конфигурации",
+                        message=_localized(
+                            ctx.deps.locale,
+                            "Нет проверенного предыдущего снимка конфигурации",
+                            "No verified previous configuration snapshot exists",
+                        ),
                     )
                 )
             if (
@@ -1456,10 +1757,67 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                 return ChangesetToolResult(
                     error=ToolError(
                         kind="unauthorized",
-                        message="Снимок принадлежит другой сессии",
+                        message=_localized(
+                            ctx.deps.locale,
+                            "Снимок принадлежит другой сессии",
+                            "The snapshot belongs to another session",
+                        ),
                     )
                 )
             current = ctx.deps.draft_snapshot or _empty_snapshot(ctx.deps)
+            previous_map = stored_previous.slots.as_dict()
+            if not any(pid is not None for pid in previous_map.values()):
+                return ChangesetToolResult(
+                    error=ToolError(
+                        kind="validation",
+                        message=_localized(
+                            ctx.deps.locale,
+                            "Пустой снимок нельзя использовать для возврата.",
+                            "An empty snapshot cannot be used for a rollback.",
+                        ),
+                    )
+                )
+            if stored_previous.invalid_slots or current.invalid_slots:
+                return ChangesetToolResult(
+                    error=ToolError(
+                        kind="validation",
+                        message=_localized(
+                            ctx.deps.locale,
+                            "Снимок содержит неподтверждённые товары — возврат невозможен.",
+                            "The snapshot contains unverified products — rollback is not possible.",
+                        ),
+                    )
+                )
+            expected_post = ctx.deps.previous_post_snapshot
+            if (
+                expected_post is None
+                or expected_post.baseline_signature != current.baseline_signature
+            ):
+                return ChangesetToolResult(
+                    error=ToolError(
+                        kind="validation",
+                        message=_localized(
+                            ctx.deps.locale,
+                            "Черновик не соответствует состоянию после прошлого применения — возврат невозможен.",
+                            "The draft does not match the state after the previous application — rollback is not possible.",
+                        ),
+                    )
+                )
+            if (
+                stored_previous.draft_id is not None
+                and current.draft_id is not None
+                and stored_previous.draft_id != current.draft_id
+            ):
+                return ChangesetToolResult(
+                    error=ToolError(
+                        kind="validation",
+                        message=_localized(
+                            ctx.deps.locale,
+                            "Снимок относится к другому черновику — возврат невозможен.",
+                            "The snapshot belongs to a different draft — rollback is not possible.",
+                        ),
+                    )
+                )
             with ctx.deps.session_deps() as scoped:
                 current_ids = [
                     pid for pid in current.slots.as_dict().values() if pid is not None
@@ -1483,14 +1841,51 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                     proposal_id=f"rollback-{ctx.deps.run_id}",
                     reversal_of=previous_snapshot_ref[:80],
                 )
-                if changeset.changes:
-                    selection = {
-                        slot: pid
-                        for slot, pid in stored_previous.slots.as_dict().items()
-                        if pid is not None
+                if not changeset.changes:
+                    message = unchanged_message(
+                        None,
+                        changeset.total_after
+                        if changeset.total_after is not None
+                        else changeset.total_before,
+                        ctx.deps.locale,
+                    )
+                    ctx.deps.store_result("builder", "unchanged_message", message)
+                    return ChangesetToolResult(
+                        unchanged=True,
+                        unchanged_message=message,
+                        notes=[message],
+                    )
+                selection = {
+                    slot: pid
+                    for slot, pid in stored_previous.slots.as_dict().items()
+                    if pid is not None
+                }
+                report = check_build_selection(selection, scoped)
+                changeset = changeset.model_copy(
+                    update={
+                        "compatibility": report,
+                        "outcome": "changes",
+                        "operation": "rollback",
+                        "allowed_slots": [change.slot for change in changeset.changes],
+                        "removal_allowed": True,
+                        "draft_id": current.draft_id,
+                        "draft_revision": current.draft_revision,
                     }
-                    report = check_build_selection(selection, scoped)
-                    changeset = changeset.model_copy(update={"compatibility": report})
+                )
+                violations = changeset_violations(changeset, current, auth)
+                if violations:
+                    logger.warning(
+                        "uxo_proposal_rejected run_id=%s tool=propose_rollback "
+                        "operation=rollback stage=tool reasons=%s",
+                        ctx.deps.run_id,
+                        violations[:6],
+                    )
+                    return ChangesetToolResult(
+                        error=ToolError(
+                            kind="validation",
+                            message=_rejected_note(ctx.deps.locale, violations),
+                        )
+                    )
             ctx.deps.store_result("builder", "build_changeset", changeset)
             return ChangesetToolResult(build_changeset=changeset)
         except Exception as exc:

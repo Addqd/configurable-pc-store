@@ -81,6 +81,9 @@ class UXODeps:
     draft_input: BuildDraftInput | None = None
     draft_snapshot: BuildSnapshot | None = None
     previous_snapshot: BuildSnapshot | None = None
+    # Expected post-application draft the previous snapshot belongs to; a
+    # rollback is valid only while the current draft still equals this state.
+    previous_post_snapshot: BuildSnapshot | None = None
     budget: RunBudget = field(default_factory=RunBudget)
     session_factory: SessionFactory = default_session_factory
     request_audit: dict[str, Any] = field(default_factory=dict)

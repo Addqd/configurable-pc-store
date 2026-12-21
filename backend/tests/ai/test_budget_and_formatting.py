@@ -116,6 +116,19 @@ def _deps(
             message=message,
             hard_budget_rub=Decimal(hard_budget) if hard_budget else None,
             hard_total_budget_rub=Decimal(hard_total) if hard_total else None,
+            # These tests construct the request context directly (bypassing the
+            # HTTP layer, which derives authorization deterministically).
+            authorized_operation="new_build",
+            authorized_slots=[
+                "cpu",
+                "mobo",
+                "gpu",
+                "ram",
+                "storage",
+                "psu",
+                "case",
+                "cooling",
+            ],
         ),
         draft_snapshot=draft,
         budget=RunBudget(max_delegations=4, timeout_seconds=60.0),

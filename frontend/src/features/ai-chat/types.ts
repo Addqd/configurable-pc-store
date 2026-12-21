@@ -41,6 +41,19 @@ export type Availability = 'in_stock' | 'out_of_stock' | 'unknown'
 export type CompatibilityOverall = 'compatible' | 'incompatible' | 'unknown'
 export type ApplyMode = 'fill_empty' | 'review_replacements' | 'replace_all_with_confirmation'
 export type ChangeOperation = 'add' | 'replace' | 'remove'
+/** Deterministic authorization bound to a proposal/change set. */
+export type AuthorizedOperation = 'general' | 'review' | 'new_build' | 'modify_slots' | 'rollback'
+export type ValidationErrorCode =
+  | 'ok'
+  | 'malformed_proposal'
+  | 'unauthorized_operation'
+  | 'stale_proposal'
+  | 'changed_draft'
+  | 'changed_price'
+  | 'unavailable_product'
+  | 'invalid_category'
+  | 'compatibility_failure'
+  | 'budget_exceeded'
 
 /** One real catalog product, validated from a backend `ProductReference`. */
 export interface ProductCardModel {
@@ -77,6 +90,7 @@ export interface CompatibilityItem {
   productName: string | null
   status: CompatibilityOverall
   message: string | null
+  code?: string | null
   details: CompatibilityDetail[]
 }
 
@@ -85,6 +99,11 @@ export interface CompatibilityReportModel {
   items: CompatibilityItem[]
   checkedProductIds: number[]
   source: 'backend'
+  /** Whether the server check actually ran. */
+  checked?: boolean
+  /** Whether all eight slots were covered by the check. */
+  complete?: boolean
+  missingSlots?: Slot[]
 }
 
 export interface ProposedSlotModel {
@@ -107,6 +126,12 @@ export interface BuildProposalModel {
   editingBuildId: number | null
   /** Explicit customer maximum this proposal was built against, if any. */
   budgetMaxRub?: number | null
+  /** Deterministic authorization: a model cannot widen these slots. */
+  operation?: AuthorizedOperation
+  allowedSlots?: Slot[]
+  removalAllowed?: boolean
+  draftId?: string | null
+  draftRevision?: number | null
 }
 
 export interface BuildChangeModel {
@@ -132,6 +157,13 @@ export interface BuildChangeSetModel {
   applyMode: ApplyMode
   /** Explicit customer maximum the resulting configuration was checked against. */
   budgetMaxRub?: number | null
+  outcome?: 'changes' | 'unchanged'
+  unchangedMessage?: string | null
+  operation?: AuthorizedOperation
+  allowedSlots?: Slot[]
+  removalAllowed?: boolean
+  draftId?: string | null
+  draftRevision?: number | null
 }
 
 /** Structured results a real specialist result can attach to an answer. */
@@ -140,6 +172,7 @@ export type ChatResult =
   | { kind: 'build_proposal'; id: string; proposal: BuildProposalModel }
   | { kind: 'build_changeset'; id: string; changeset: BuildChangeSetModel }
   | { kind: 'compatibility_report'; id: string; report: CompatibilityReportModel }
+  | { kind: 'unchanged'; id: string; message: string | null; totalRub: number | null }
 
 export type AgentActivityState = 'pending' | 'running' | 'completed' | 'failed'
 
@@ -181,6 +214,8 @@ export type AgentUiEvent =
   | { type: 'activity_failed'; runId: string; activityId: string; errorKind?: string | null }
   | { type: 'activity_removed'; runId: string; activityId: string }
   | { type: 'text_delta'; runId: string; delta: string }
+  /** Retracts preliminary planning text emitted before a tool call. */
+  | { type: 'text_reset'; runId: string }
   | { type: 'result'; runId: string; result: ChatResult }
   | { type: 'run_finished'; runId: string }
   | { type: 'run_failed'; runId: string; errorKey: string }
@@ -190,6 +225,19 @@ export type AgentUiEvent =
 export interface RunDraftSnapshot {
   slots: Record<Slot, number | null>
   editing_build_id: number | null
+  draft_id?: string | null
+  revision?: number | null
+}
+
+/** Bounded structured conversational context forwarded to the server. */
+export interface ConversationContextModel {
+  offeredProductIds: number[]
+  pendingProposalId: string | null
+  pendingOperation: AuthorizedOperation
+  pendingAllowedSlots: Slot[]
+  pendingRemovalAllowed: boolean
+  applied: boolean
+  lastTotalRub: number | null
 }
 
 /** Everything an adapter needs for one run. */
@@ -203,8 +251,13 @@ export interface AgentRunRequest {
   history: readonly ChatMessage[]
   /** Validated ids of the current configurator draft. */
   draft?: RunDraftSnapshot | null
+  draftId?: string | null
+  draftRevision?: number | null
   /** Validated ids of the latest pre-apply snapshot for rollback proposals. */
   previousSnapshot?: RunDraftSnapshot | null
+  /** Expected post-application state the previous snapshot belongs to. */
+  previousSnapshotPost?: RunDraftSnapshot | null
+  conversation?: ConversationContextModel | null
 }
 
 export interface AgentRunContext {

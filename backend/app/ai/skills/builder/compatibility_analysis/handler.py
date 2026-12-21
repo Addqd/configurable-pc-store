@@ -10,8 +10,42 @@ from app.ai.schemas import (
     CompatibilityReport,
     slots_signature,
 )
-from app.schemas.build import VALID_SLOTS
+from app.schemas.build import VALID_SLOTS, Slot
 from app.services import compatibility as compatibility_service
+
+# Backend service messages are technical strings. Customer-visible wording is
+# localized on the frontend from these stable structured codes.
+_MESSAGE_CODES: tuple[tuple[str, str], ...] = (
+    ("Required component is missing", "required_component_missing"),
+    ("Product category does not match slot", "category_mismatch"),
+    ("Product not available", "product_unavailable"),
+    ("Invalid component slot", "invalid_slot"),
+    ("Product belongs to required category", "category_ok"),
+    ("A verified incompatibility was found", "incompatible_found"),
+    (
+        "Compatibility cannot be verified with available technical data",
+        "unknown_data",
+    ),
+    ("All documented compatibility checks passed", "all_passed"),
+)
+
+
+def message_code(message: str | None) -> str | None:
+    """Map one backend message to a stable reason code (never raw prose)."""
+    if not message:
+        return None
+    text = message.strip()
+    for phrase, code in _MESSAGE_CODES:
+        if text == phrase:
+            return code
+    if (
+        "must equal" in text
+        or "must be listed" in text
+        or "must not exceed" in text
+        or "must cover" in text
+    ):
+        return "rule_conflict"
+    return "compatibility_issue"
 
 
 def _detail_dict(evidence: Any) -> dict[str, str | None]:
@@ -43,6 +77,7 @@ def map_compatibility_result(result: Any) -> CompatibilityReport:
                 product_name=getattr(row, "product_name", None) or None,
                 status=getattr(row, "status", "unknown"),
                 message=getattr(row, "message", None),
+                code=message_code(getattr(row, "message", None)),
                 details=[
                     _detail_dict(evidence) for evidence in (row.details or [])[:8]
                 ],
@@ -61,6 +96,8 @@ def map_compatibility_result(result: Any) -> CompatibilityReport:
             }
         )[:8],
         source="backend",
+        checked=True,
+        complete=False,
     )
 
 
@@ -82,7 +119,30 @@ def check_build_selection(
     # rows that passed the slot validation.
     checked = sorted(set(clean.values()))
     report.checked_product_ids = checked[:8]
+    # Build completeness is separate from component compatibility: a valid
+    # storage category never proves that the whole build is compatible.
+    missing = [slot for slot in VALID_SLOTS if slot not in clean]
+    report.missing_slots = missing[:8]  # type: ignore[assignment]
+    report.complete = len(missing) == 0
+    report.checked = True
     return report
+
+
+def build_slot_map(selection_ids: Mapping[str, int | None]) -> dict[str, int]:
+    """Only positive ids participate in a check."""
+    return {
+        slot: int(pid)
+        for slot, pid in selection_ids.items()
+        if slot in VALID_SLOTS and isinstance(pid, int) and pid > 0
+    }
+
+
+def missing_slots_of(selection_ids: Mapping[str, int | None]) -> list[Slot]:
+    return [
+        slot  # type: ignore[misc]
+        for slot in VALID_SLOTS
+        if not selection_ids.get(slot)
+    ]
 
 
 def signature_of(selection_ids: dict[str, int | None]) -> str:

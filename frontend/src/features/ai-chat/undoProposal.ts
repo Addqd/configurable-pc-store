@@ -1,6 +1,7 @@
 import { currentSessionIdentity, type SessionIdentity } from '../../stores/accountStore'
 import {
   BUILDER_CATEGORIES,
+  useBuilderStore,
   type BuilderSelections,
 } from '../../stores/builderStore'
 import { BUILDER_SLOTS, type RunDraftSnapshot, type Slot } from './types'
@@ -11,19 +12,39 @@ import { BUILDER_SLOTS, type RunDraftSnapshot, type Slot } from './types'
  * No database table is created: a bounded list (max 5) of pre-apply selections
  * lives in `sessionStorage`, tagged with the account id and the session epoch.
  * An entry is ignored and discarded as soon as the session/account changes.
+ *
+ * Each entry is bound to the exact applied change: the draft identity, the
+ * revision before/after, the proposal identity and operation, and the expected
+ * post-application selections. A rollback is only valid against the draft whose
+ * current state still equals those post-application selections.
  */
 
 export const UNDO_STORAGE_KEY = 'pc-builder-ai-undo'
 export const MAX_UNDO_SNAPSHOTS = 5
-const STORAGE_VERSION = 1
+const STORAGE_VERSION = 2
 
 interface StoredSnapshot {
   version: typeof STORAGE_VERSION
   ownerAccountId: string | null
   generation: number
   editingBuildId: number | null
+  draftId: string
   capturedAt: number
   slots: Record<Slot, number | null>
+  postSlots: Record<Slot, number | null>
+  revision: number
+  postRevision: number
+  proposalId: string | null
+  operation: string | null
+}
+
+export interface UndoMeta {
+  draftId?: string
+  revision?: number
+  postSelections?: BuilderSelections | null
+  postRevision?: number
+  proposalId?: string | null
+  operation?: string | null
 }
 
 function sameIdentity(entry: StoredSnapshot, identity: SessionIdentity): boolean {
@@ -36,6 +57,29 @@ function emptySlots(): Record<Slot, number | null> {
   return slots
 }
 
+function slotsFromSelections(selections: BuilderSelections): Record<Slot, number | null> {
+  const slots = emptySlots()
+  for (const category of BUILDER_CATEGORIES) {
+    const product = selections[category]
+    if (product && Number.isSafeInteger(product.id) && product.id > 0) {
+      slots[category] = product.id
+    }
+  }
+  return slots
+}
+
+function sanitizeSlots(raw: unknown): Record<Slot, number | null> | null {
+  if (!raw || typeof raw !== 'object') return null
+  const slots = emptySlots()
+  for (const slot of BUILDER_SLOTS) {
+    const value = (raw as Record<string, unknown>)[slot]
+    if (value === null || value === undefined) continue
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) return null
+    slots[slot] = value
+  }
+  return slots
+}
+
 function sanitize(entry: unknown): StoredSnapshot | null {
   if (!entry || typeof entry !== 'object') return null
   const raw = entry as Record<string, unknown>
@@ -45,22 +89,33 @@ function sanitize(entry: unknown): StoredSnapshot | null {
   if (typeof raw.generation !== 'number' || !Number.isFinite(raw.generation)) return null
   const editing = raw.editingBuildId
   if (editing !== null && (typeof editing !== 'number' || !Number.isSafeInteger(editing))) return null
-  const rawSlots = raw.slots
-  if (!rawSlots || typeof rawSlots !== 'object') return null
-  const slots = emptySlots()
-  for (const slot of BUILDER_SLOTS) {
-    const value = (rawSlots as Record<string, unknown>)[slot]
-    if (value === null) continue
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) return null
-    slots[slot] = value
+  if (typeof raw.draftId !== 'string' || raw.draftId.length === 0) return null
+  const slots = sanitizeSlots(raw.slots)
+  const postSlots = sanitizeSlots(raw.postSlots ?? raw.slots)
+  if (!slots || !postSlots) return null
+  const revision = raw.revision
+  const postRevision = raw.postRevision
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) return null
+  if (
+    typeof postRevision !== 'number' ||
+    !Number.isSafeInteger(postRevision) ||
+    postRevision < 0
+  ) {
+    return null
   }
   return {
     version: STORAGE_VERSION,
     ownerAccountId: owner ?? null,
     generation: raw.generation,
     editingBuildId: editing ?? null,
+    draftId: raw.draftId,
     capturedAt: typeof raw.capturedAt === 'number' ? raw.capturedAt : 0,
     slots,
+    postSlots,
+    revision,
+    postRevision,
+    proposalId: typeof raw.proposalId === 'string' ? raw.proposalId : null,
+    operation: typeof raw.operation === 'string' ? raw.operation : null,
   }
 }
 
@@ -97,27 +152,33 @@ function loadOwned(): StoredSnapshot[] {
   return owned
 }
 
-/** Record the selections that existed right before an AI change is applied. */
+/** Record the exact applied change: previous state, post state and identity. */
 export function recordAppliedSnapshot(
   selections: BuilderSelections,
   editingBuildId: number | null,
+  meta: UndoMeta = {},
 ): void {
   const identity = currentSessionIdentity()
   const entries = loadOwned()
-  const slots = emptySlots()
-  for (const category of BUILDER_CATEGORIES) {
-    const product = selections[category]
-    if (product && Number.isSafeInteger(product.id) && product.id > 0) {
-      slots[category] = product.id
-    }
-  }
+  const storeState = useBuilderStore.getState()
+  const preSlots = slotsFromSelections(selections)
+  const postSlots = meta.postSelections
+    ? slotsFromSelections(meta.postSelections)
+    : { ...preSlots }
+  const revision = meta.revision ?? storeState.revision ?? 0
   entries.push({
     version: STORAGE_VERSION,
     ownerAccountId: identity.accountId,
     generation: identity.generation,
     editingBuildId,
+    draftId: meta.draftId ?? storeState.draftId ?? '',
     capturedAt: Date.now(),
-    slots,
+    slots: preSlots,
+    postSlots,
+    revision,
+    postRevision: meta.postRevision ?? revision + 1,
+    proposalId: meta.proposalId ?? null,
+    operation: meta.operation ?? null,
   })
   writeStorage(entries.slice(-MAX_UNDO_SNAPSHOTS))
 }
@@ -127,7 +188,54 @@ export function latestAppliedSnapshot(): RunDraftSnapshot | null {
   const entries = loadOwned()
   const entry = entries[entries.length - 1]
   if (!entry) return null
-  return { slots: { ...entry.slots }, editing_build_id: entry.editingBuildId }
+  return {
+    slots: { ...entry.slots },
+    editing_build_id: entry.editingBuildId,
+    draft_id: entry.draftId,
+    revision: entry.revision,
+  }
+}
+
+/** Expected post-application snapshot that a rollback must still match. */
+export function latestAppliedSnapshotPost(): RunDraftSnapshot | null {
+  const entries = loadOwned()
+  const entry = entries[entries.length - 1]
+  if (!entry) return null
+  return {
+    slots: { ...entry.postSlots },
+    editing_build_id: entry.editingBuildId,
+    draft_id: entry.draftId,
+    revision: entry.postRevision,
+  }
+}
+
+export interface AppliedSnapshotContext {
+  previous: RunDraftSnapshot
+  post: RunDraftSnapshot
+  proposalId: string | null
+  operation: string | null
+}
+
+export function latestAppliedSnapshotContext(): AppliedSnapshotContext | null {
+  const entries = loadOwned()
+  const entry = entries[entries.length - 1]
+  if (!entry) return null
+  return {
+    previous: {
+      slots: { ...entry.slots },
+      editing_build_id: entry.editingBuildId,
+      draft_id: entry.draftId,
+      revision: entry.revision,
+    },
+    post: {
+      slots: { ...entry.postSlots },
+      editing_build_id: entry.editingBuildId,
+      draft_id: entry.draftId,
+      revision: entry.postRevision,
+    },
+    proposalId: entry.proposalId,
+    operation: entry.operation,
+  }
 }
 
 export function hasAppliedSnapshot(): boolean {

@@ -23,17 +23,24 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const closeChat = useAIChatStore((state) => state.close)
+  const markProposalApplied = useAIChatStore((state) => state.markProposalApplied)
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<ApplyOutcome | null>(null)
   const [pending, setPending] = useState<ApplyTarget | null>(null)
   /** Synchronous guard: rapid repeated clicks can never start two applications. */
   const busyRef = useRef(false)
 
-  const run = async (requireConfirmation: boolean) => {
+  const run = async (requireConfirmation: boolean, frozen?: ApplyTarget | null) => {
     if (busyRef.current) return
-    const target = makeTarget()
+    const target = frozen ?? makeTarget()
     // A proposal/changeset that changes nothing is never applied and never navigates.
-    if (!target.stale && !targetHasChanges(target)) {
+    if (
+      !frozen &&
+      !target.stale &&
+      !target.unauthorized &&
+      !target.malformed &&
+      !targetHasChanges(target)
+    ) {
       setPending(null)
       setOutcome({ status: 'unchanged' })
       return
@@ -47,7 +54,8 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
         requireConfirmation,
       })
       if (result.status === 'needs_confirmation') {
-        setPending(target)
+        // Freeze the exact validated target and difference shown to the user.
+        setPending(result.target)
         setOutcome(result)
         return
       }
@@ -57,19 +65,24 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
         // Only a real, backend-validated application closes the chat and reveals
         // the updated configuration in the configurator. Already being on the
         // configurator needs no navigation (and no duplicate history entry).
+        markProposalApplied(target.proposalId)
         closeChat()
         if (pathname !== BUILDER_ROUTE) navigate(BUILDER_ROUTE)
       }
     } catch {
       setPending(null)
-      setOutcome({ status: 'failed', errorKey: 'ai_chat.apply.errors.validationUnavailable' })
+      setOutcome({
+        status: 'failed',
+        errorKind: 'validation_service',
+        errorKey: 'ai_chat.apply.errors.validationService',
+      })
     } finally {
       busyRef.current = false
       setBusy(false)
     }
   }
 
-  const slotLabel = (slot: Slot) => t(`builder.components.${slot}`, { defaultValue: slot })
+  const slotLabel = (slot: Slot) => t(`ai_chat.slots.${slot}`, { defaultValue: slot })
 
   return (
     <div className="pc-ai-apply">
@@ -95,7 +108,7 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
           setPending(null)
           setOutcome(null)
         }}
-        onConfirm={() => void run(false)}
+        onConfirm={() => void run(false, pending)}
       >
         {pending && (
           <ul className="pc-ai-apply__conflicts">
@@ -134,12 +147,20 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
       )}
       {outcome?.status === 'invalid' && (
         <div className="pc-ai-apply__note" data-tone="error" role="status">
-          <p>{t('ai_chat.apply.invalid')}</p>
-          <ul className="pc-ai-apply__reasons">
-            {outcome.reasons.map((reason) => (
-              <li key={reason}>{t(`ai_chat.apply.reasons.${reasonKey(reason)}`, { defaultValue: reason })}</li>
-            ))}
-          </ul>
+          <p>{t(`ai_chat.apply.codes.${outcome.code}`, { defaultValue: t('ai_chat.apply.invalid') })}</p>
+          {outcome.reasons.length > 0 && (
+            <ul className="pc-ai-apply__reasons">
+              {outcome.reasons.map((reason) => (
+                <li key={reason}>
+                  {t(`ai_chat.apply.reasons.${reasonKey(reason)}`, {
+                    defaultValue: t(`ai_chat.apply.codes.${outcome.code}`, {
+                      defaultValue: t('ai_chat.apply.invalid'),
+                    }),
+                  })}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       {outcome?.status === 'failed' && (
@@ -156,6 +177,10 @@ function reasonKey(reason: string): string {
   switch (code) {
     case 'stale_baseline':
       return 'staleBaseline'
+    case 'changed_draft':
+      return 'changedDraft'
+    case 'no_changes':
+      return 'noChanges'
     case 'incompatible_configuration':
       return 'incompatible'
     case 'price_changed':
@@ -174,6 +199,13 @@ function reasonKey(reason: string): string {
       return 'duplicateSlot'
     case 'duplicate_product':
       return 'duplicateProduct'
+    case 'unauthorized_operation':
+    case 'unauthorized_removal':
+      return 'unauthorized'
+    case 'unexpected_slot':
+      return 'unexpectedSlot'
+    case 'empty_selection':
+      return 'emptySelection'
     default:
       return 'generic'
   }

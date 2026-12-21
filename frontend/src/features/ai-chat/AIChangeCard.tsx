@@ -1,46 +1,36 @@
-import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ApplyPanel } from './ApplyPanel'
-import { CompatibilitySummary } from './CompatibilitySummary'
 import { MarkdownContent } from './MarkdownContent'
-import { isDuplicateExplanation } from './answerText'
-import { targetFromChangeSet } from './applyProposal'
 import { pruneDuplicateTables } from './markdownTables'
 import type { BuildChangeSetModel, Slot } from './types'
 import { useFormatPrice } from '../../utils/useFormatPrice'
 
 interface AIChangeCardProps {
   changeset: BuildChangeSetModel
-  text?: string
-  children?: ReactNode
 }
 
-/** Explicit before/after change set (upgrades and rollback proposals). */
-export function AIChangeCard({ changeset, text, children }: AIChangeCardProps) {
+/**
+ * Explicit before/after change set (upgrades and rollback proposals). An empty
+ * or unchanged change set never renders a card at all.
+ */
+export function AIChangeCard({ changeset }: AIChangeCardProps) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
-  const slotLabel = (slot: Slot) => t(`builder.components.${slot}`, { defaultValue: slot })
-  const title = changeset.title || (changeset.reversalOf ? t('ai_chat.changes.rollbackTitle') : t('ai_chat.changes.title'))
-  const explanation = text?.trim() ?? ''
-  const showExplanation =
-    explanation.length > 0 &&
-    explanation !== changeset.reason.trim() &&
-    !isDuplicateExplanation(explanation, changeset.reason)
+  if (changeset.changes.length === 0 || changeset.outcome === 'unchanged') return null
+  const slotLabel = (slot: Slot) => t(`ai_chat.slots.${slot}`, { defaultValue: slot })
+  const title =
+    changeset.title ||
+    (changeset.reversalOf ? t('ai_chat.changes.rollbackTitle') : t('ai_chat.changes.title'))
   const knownProductNames = changeset.changes
     .flatMap((change) => [change.oldProduct?.name, change.newProduct?.name])
     .filter((name): name is string => Boolean(name))
   const reasonContent = pruneDuplicateTables(changeset.reason, knownProductNames)
-  const explanationContent = showExplanation
-    ? pruneDuplicateTables(explanation, knownProductNames)
-    : ''
 
   return (
     <article className="pc-ai-build pc-ai-changes" data-testid="ai-build-changeset">
       <header className="pc-ai-build__header">
         <h3 className="pc-ai-build__title">{title}</h3>
-        {reasonContent && <MarkdownContent content={reasonContent} className="pc-ai-build__markdown" />}
-        {explanationContent && (
-          <MarkdownContent content={explanationContent} className="pc-ai-build__markdown" />
+        {reasonContent && (
+          <MarkdownContent content={reasonContent} className="pc-ai-build__markdown" />
         )}
       </header>
 
@@ -95,23 +85,6 @@ export function AIChangeCard({ changeset, text, children }: AIChangeCardProps) {
           </strong>
         </div>
       )}
-
-      {changeset.compatibility ? (
-        <CompatibilitySummary report={changeset.compatibility} />
-      ) : (
-        <p className="pc-ai-compat__unchecked" data-status="unknown">
-          {t('ai_chat.compat.unchecked')}
-        </p>
-      )}
-
-      {changeset.changes.length > 0 && (
-        <ApplyPanel
-          makeTarget={() => targetFromChangeSet(changeset)}
-          labelKey="ai_chat.apply.changes"
-        />
-      )}
-
-      {children}
     </article>
   )
 }

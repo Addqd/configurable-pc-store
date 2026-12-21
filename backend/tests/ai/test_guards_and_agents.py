@@ -477,7 +477,7 @@ def test_proposal_validation_rejects_stale_and_bad_products(monkeypatch) -> None
     assert not price.valid and price.price_changed
 
 
-def test_build_draft_snapshot_drops_unknown_ids(monkeypatch) -> None:
+def test_build_draft_snapshot_flags_unknown_ids_without_removals(monkeypatch) -> None:
     from app.services import catalog as catalog_service
 
     monkeypatch.setattr(
@@ -491,7 +491,10 @@ def test_build_draft_snapshot_drops_unknown_ids(monkeypatch) -> None:
         owner_scope="user:1",
     )
     assert result is not None
-    assert result.slots.cpu == 5 and result.slots.gpu is None
+    # A resolvable id stays; an unverifiable id is flagged instead of being
+    # silently dropped (which would turn a data error into a removal).
+    assert result.slots.cpu == 5 and result.slots.gpu == 999
+    assert result.invalid_slots == ["gpu"]
     assert result.editing_build_id == 3
     assert result.owner_scope == "user:1"
     assert build_draft_snapshot(SimpleNamespace(), None, owner_scope="guest") is None

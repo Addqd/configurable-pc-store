@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response
 
+from app.ai.authorization import authorize_request, resolve_reference
 from app.ai.dependencies import (
     SessionFactory,
     UserIdentity,
@@ -30,7 +31,12 @@ from app.ai.guards import (
     set_model_call_context,
 )
 from app.ai.orchestrator import get_agent_suite, orchestrator_limits
-from app.ai.proposal_validation import build_draft_snapshot, validate_proposal
+from app.ai.proposal_validation import (
+    build_draft_snapshot,
+    proposal_diagnostics,
+    reject_malformed_request,
+    validate_proposal,
+)
 from app.ai.requirements import parse_requirements
 from app.ai.schemas import (
     ChatRequestContext,
@@ -38,10 +44,12 @@ from app.ai.schemas import (
     ProposalValidationRequest,
     ProposalValidationResponse,
 )
+from app.ai.skills.catalog.product_search.handler import to_product_reference
 from app.ai.skills.orchestrator.conversation_management.handler import prepare_context
 from app.api.deps import OptionalUserDep
 from app.core.security import get_settings
 from app.db.session import get_db_session
+from app.services import catalog as catalog_service
 from app.services.errors import (
     InvalidInputError,
     PayloadTooLargeError,
@@ -169,6 +177,49 @@ async def chat(
         if hard_budget is not None and parsed_customer.category_slug is None
         else None
     )
+    draft_snapshot = build_draft_snapshot(
+        db, forwarded.draft, owner_scope=owner_scope, source="current_draft"
+    )
+    previous_snapshot = build_draft_snapshot(
+        db, forwarded.previous_snapshot, owner_scope=owner_scope, source="proposed"
+    )
+    previous_post_snapshot = build_draft_snapshot(
+        db,
+        forwarded.previous_snapshot_post,
+        owner_scope=owner_scope,
+        source="proposed",
+    )
+    # Conversational product references are resolved against re-verified catalog
+    # records, never trusted from model output or client-supplied ids.
+    conversation = forwarded.conversation
+    candidate_ids: list[int] = []
+    if conversation is not None:
+        for pid in conversation.offered_product_ids:
+            if isinstance(pid, int) and pid > 0 and pid not in candidate_ids:
+                candidate_ids.append(pid)
+    candidate_refs = []
+    if candidate_ids:
+        details_by_id = catalog_service.get_products_by_ids(
+            db, candidate_ids[:6], include_inactive=True
+        )
+        ordered = [pid for pid in candidate_ids[:6] if pid in details_by_id]
+        candidate_refs = [to_product_reference(details_by_id[pid]) for pid in ordered]
+    history_dicts = [{"role": role, "content": content} for role, content in history]
+    resolved = resolve_reference(
+        current_text,
+        candidate_refs,
+        conversation=conversation,
+        history=history_dicts,
+        draft_snapshot=draft_snapshot,
+    )
+    authorization = authorize_request(
+        current_text,
+        locale=forwarded.locale,
+        conversation=conversation,
+        resolved=resolved,
+        parsed_category_slug=parsed_customer.category_slug,
+        draft_snapshot=draft_snapshot,
+    )
     context = ChatRequestContext(
         locale=forwarded.locale,
         thread_id=thread_id,
@@ -180,6 +231,13 @@ async def chat(
         has_image_attachment=has_image,
         hard_budget_rub=hard_budget,
         hard_total_budget_rub=hard_total_budget,
+        conversation=conversation,
+        resolved_reference=resolved,
+        authorized_operation=authorization.operation,
+        authorized_slots=list(authorization.allowed_slots),
+        removal_allowed=authorization.removal_allowed,
+        explicit_rollback=authorization.explicit_rollback,
+        clarification_required=authorization.clarification,
     )
     bounded = prepare_context(
         history,
@@ -188,12 +246,6 @@ async def chat(
         max_chars=max(4000, settings.ai_max_history_messages * 2000),
     )
 
-    draft_snapshot = build_draft_snapshot(
-        db, forwarded.draft, owner_scope=owner_scope, source="current_draft"
-    )
-    previous_snapshot = build_draft_snapshot(
-        db, forwarded.previous_snapshot, owner_scope=owner_scope, source="proposed"
-    )
     deps = UXODeps(
         user=UserIdentity(id=user.id, role=user.role) if user is not None else None,
         locale=bounded.locale,
@@ -203,6 +255,7 @@ async def chat(
         draft_input=forwarded.draft,
         draft_snapshot=draft_snapshot,
         previous_snapshot=previous_snapshot,
+        previous_post_snapshot=previous_post_snapshot,
         budget=RunBudget(
             max_delegations=settings.ai_max_delegations_per_run,
             timeout_seconds=settings.ai_run_timeout_seconds,
@@ -333,16 +386,85 @@ def _with_run_diagnostics(response: Response, deps: UXODeps, limits) -> Response
 
 
 @router.post("/proposals/validate", response_model=ProposalValidationResponse)
-def validate_proposal_endpoint(
-    body: ProposalValidationRequest,
+async def validate_proposal_endpoint(
     request: Request,
     user: OptionalUserDep,
     db: Annotated[Session, Depends(get_db_session, scope="function")],
 ) -> ProposalValidationResponse:
-    """Read-only deterministic validation of a proposed configuration."""
+    """Read-only deterministic validation of a proposed configuration.
+
+    The strict request schema keeps its `min_length=1` constraint. An empty
+    selection (which would remove every component) or a schema-invalid body is
+    rejected with a structured code instead of a generic 422 collapse.
+    """
     key, limit = _rate_limit_key(request, user)
     chat_rate_limiter.check(key, limit)
-    return validate_proposal(db, body)
+    try:
+        payload = await request.json()
+    except Exception:
+        return reject_malformed_request(["invalid_json"])
+    if not isinstance(payload, dict):
+        return reject_malformed_request(["invalid_body"])
+    proposal_id = payload.get("proposal_id")
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list) or len(raw_items) == 0:
+        response = reject_malformed_request(
+            ["empty_selection"],
+            code="unauthorized_operation",
+            stage="authorization",
+            proposal_id=proposal_id if isinstance(proposal_id, str) else None,
+        )
+        logger.warning(
+            "uxo_proposal_rejected proposal_id=%s operation=%s code=%s stage=%s reasons=%s",
+            proposal_id if isinstance(proposal_id, str) else None,
+            payload.get("operation"),
+            response.code,
+            response.stage,
+            response.reasons[:4],
+        )
+        return response
+    try:
+        body = ProposalValidationRequest.model_validate(payload)
+    except ValidationError as exc:
+        response = reject_malformed_request(
+            [f"schema_invalid:{len(exc.errors())}"],
+            code="malformed_proposal",
+            stage="request",
+            proposal_id=proposal_id if isinstance(proposal_id, str) else None,
+        )
+        logger.warning(
+            "uxo_proposal_rejected proposal_id=%s code=%s stage=%s errors=%d",
+            proposal_id if isinstance(proposal_id, str) else None,
+            response.code,
+            response.stage,
+            len(exc.errors()),
+        )
+        return response
+    result = validate_proposal(db, body)
+    diagnostics = proposal_diagnostics(body)
+    if result.valid:
+        logger.info(
+            "uxo_proposal_valid run_id=%s proposal_id=%s operation=%s slots=%s total=%s",
+            diagnostics["run_id"],
+            diagnostics["proposal_id"],
+            diagnostics["operation"],
+            diagnostics["slots"],
+            result.total_price_rub,
+        )
+    else:
+        logger.warning(
+            "uxo_proposal_rejected run_id=%s proposal_id=%s operation=%s slots=%s "
+            "removal_allowed=%s code=%s stage=%s reasons=%s",
+            diagnostics["run_id"],
+            diagnostics["proposal_id"],
+            diagnostics["operation"],
+            diagnostics["slots"],
+            diagnostics["removal_allowed"],
+            result.code,
+            result.stage,
+            result.reasons[:6],
+        )
+    return result
 
 
 __all__ = ["router"]

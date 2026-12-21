@@ -63,7 +63,20 @@ def _deps(*, draft=None, timeout: float = 60.0, run_id: str = "run-1") -> UXODep
         thread_id="t1",
         run_id=run_id,
         request_context=ChatRequestContext(
-            thread_id="t1", run_id=run_id, message="Собери тихую конфигурацию"
+            thread_id="t1",
+            run_id=run_id,
+            message="Собери тихую конфигурацию",
+            authorized_operation="new_build",
+            authorized_slots=[
+                "cpu",
+                "mobo",
+                "gpu",
+                "ram",
+                "storage",
+                "psu",
+                "case",
+                "cooling",
+            ],
         ),
         draft_snapshot=draft,
         budget=RunBudget(max_delegations=4, timeout_seconds=timeout),

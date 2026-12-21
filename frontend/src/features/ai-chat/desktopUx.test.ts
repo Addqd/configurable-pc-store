@@ -622,7 +622,7 @@ describe('smooth scroll follower', () => {
 describe('thinking indicator localisation', () => {
   it('uses the exact requested localized texts', () => {
     expect(i18n.getFixedT('ru')('ai_chat.status.thinking')).toBe('Думает...')
-    expect(i18n.getFixedT('en')('ai_chat.status.thinking')).toBe('Thinking....')
+    expect(i18n.getFixedT('en')('ai_chat.status.thinking')).toBe('Thinking...')
   })
 
   it('no longer ships the old placeholder text', () => {

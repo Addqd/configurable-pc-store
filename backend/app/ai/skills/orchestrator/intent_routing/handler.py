@@ -7,8 +7,16 @@ which specialists a plan needs.
 
 from __future__ import annotations
 
-import re
-
+from app.ai.authorization import (
+    AFFIRMATION_MARKERS,
+    FULL_REPLACEMENT_MARKERS,
+    MODIFY_MARKERS,
+    NEW_BUILD_MARKERS,
+    REFERENCE_MARKERS,
+    REMOVE_MARKERS,
+    REVIEW_MARKERS,
+    normalize_text,
+)
 from app.ai.schemas import ChatRequestContext, IntentDecision, IntentKind, SpecialistId
 
 ROLLBACK_MARKERS = (
@@ -16,6 +24,7 @@ ROLLBACK_MARKERS = (
     "верни все как было",
     "верни как было",
     "отмени изменения",
+    "откати",
     "restore previous",
     "rollback",
     "undo",
@@ -38,16 +47,9 @@ CURRENT_REVIEW_MARKERS = (
     "improve my build",
 )
 UPGRADE_MARKERS = ("апгрейд", "обновить", "заменить", "улучшить", "upgrade")
-BUILD_NEW_MARKERS = (
-    "собери",
-    "подбери",
-    "подобрать",
-    "конфигурац",
-    "сборк",
-    "build me",
-    "assemble",
-    "configure",
-)
+# Creation markers only. The bare word "сборка"/"сборку" is deliberately NOT a
+# new-build marker: "засунь его в сборку" modifies the existing draft.
+BUILD_NEW_MARKERS = NEW_BUILD_MARKERS
 COMPARISON_MARKERS = (
     "сравн",
     "что лучше",
@@ -107,8 +109,13 @@ def _has(text: str, markers: tuple[str, ...]) -> bool:
 
 
 def classify_intent(request_context: ChatRequestContext) -> IntentDecision:
-    """Classify one customer message into the approved intent set."""
-    text = re.sub(r"\s+", " ", (request_context.message or "").lower()).strip()
+    """Classify one customer message into the approved intent set.
+
+    Context-aware: a short affirmative / reference to a previously offered
+    candidate modifies the current draft; the word "сборка" alone never
+    classifies a request as a new build.
+    """
+    text = normalize_text(request_context.message or "")
     if not text:
         return IntentDecision(intent="general", plan=[], confidence="low")
 
@@ -125,6 +132,38 @@ def classify_intent(request_context: ChatRequestContext) -> IntentDecision:
         )
     if _has(text, STORE_MARKERS) and not _has(text, PRODUCT_MARKERS):
         return IntentDecision(intent="store_info", plan=[], confidence="high")
+
+    resolved = request_context.resolved_reference
+    conversation = request_context.conversation
+    has_change_verb = _has(text, MODIFY_MARKERS) or _has(text, REMOVE_MARKERS)
+    has_new_build = _has(text, BUILD_NEW_MARKERS)
+    has_review = _has(text, REVIEW_MARKERS)
+
+    if has_review and not has_change_verb and not has_new_build:
+        return IntentDecision(
+            intent="build_review", plan=PLANS["build_review"], confidence="medium"
+        )
+    if has_change_verb:
+        if has_new_build and request_context.draft is None:
+            return IntentDecision(
+                intent="build_new", plan=PLANS["build_new"], confidence="medium"
+            )
+        return IntentDecision(
+            intent="build_upgrade", plan=PLANS["build_upgrade"], confidence="high"
+        )
+    if (
+        resolved is not None
+        and resolved.status == "resolved"
+        and (
+            _has(text, AFFIRMATION_MARKERS)
+            or _has(text, REFERENCE_MARKERS)
+            or (conversation is not None and conversation.offered_product_ids)
+        )
+        and request_context.draft is not None
+    ):
+        return IntentDecision(
+            intent="build_upgrade", plan=PLANS["build_upgrade"], confidence="medium"
+        )
     if _has(text, CURRENT_REVIEW_MARKERS) or (
         _has(text, UPGRADE_MARKERS) and request_context.draft is not None
     ):
@@ -136,7 +175,11 @@ def classify_intent(request_context: ChatRequestContext) -> IntentDecision:
         if _has(text, BUILD_NEW_MARKERS):
             plan = ["catalog", "builder", "value"]
         return IntentDecision(intent="price_comparison", plan=plan, confidence="medium")
-    if _has(text, BUILD_NEW_MARKERS):
+    if has_new_build:
+        if _has(text, FULL_REPLACEMENT_MARKERS) or request_context.draft is None:
+            return IntentDecision(
+                intent="build_new", plan=PLANS["build_new"], confidence="medium"
+            )
         return IntentDecision(
             intent="build_new", plan=PLANS["build_new"], confidence="medium"
         )

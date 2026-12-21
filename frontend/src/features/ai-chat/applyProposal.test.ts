@@ -2,6 +2,7 @@
 import {
   applyTarget,
   configuratorProduct,
+  slotsSignature,
   targetFromChangeSet,
   targetFromProposal,
 } from './applyProposal'
@@ -68,15 +69,16 @@ const emptyProposal = (items: BuildProposalModel['items'], signature: string): B
   baselineSignature: signature,
   applyMode: 'review_replacements',
   editingBuildId: null,
+  operation: 'modify_slots',
+  allowedSlots: ['cpu', 'gpu', 'ram'],
+  removalAllowed: false,
 })
 
 const validResponse = (
   products: ProductCardModel[],
   slots: Record<string, number | null>,
-): ProposalValidationResponseModel => ({
-  valid: true,
-  reasons: [],
-  slots: {
+): ProposalValidationResponseModel => {
+  const completeSlots = {
     cpu: null,
     mobo: null,
     gpu: null,
@@ -86,14 +88,22 @@ const validResponse = (
     case: null,
     cooling: null,
     ...slots,
-  } as ProposalValidationResponseModel['slots'],
-  signature: 'sig',
-  totalPriceRub: products.reduce((sum, item) => sum + item.priceRub, 0),
-  compatibility: { overallStatus: 'unknown', items: [], checkedProductIds: [], source: 'backend' },
-  products,
-  stale: false,
-  priceChanged: false,
-})
+  } as Record<string, number | null>
+  return {
+    valid: true,
+    code: 'ok',
+    stage: 'ok',
+    affectedSlots: [],
+    reasons: [],
+    slots: completeSlots as ProposalValidationResponseModel['slots'],
+    signature: slotsSignature(completeSlots as Parameters<typeof slotsSignature>[0]),
+    totalPriceRub: products.reduce((sum, item) => sum + item.priceRub, 0),
+    compatibility: { overallStatus: 'unknown', items: [], checkedProductIds: [], source: 'backend' },
+    products,
+    stale: false,
+    priceChanged: false,
+  }
+}
 
 beforeEach(() => {
   sessionStorage.clear()
@@ -131,6 +141,8 @@ describe('deterministic configuration apply', () => {
       { slot: 'gpu', product_id: 2 },
     ])
     expect(request.baseline_signature).toBe(request.current_signature)
+    expect(request.operation).toBe('modify_slots')
+    expect(request.allowed_slots).toEqual(['cpu', 'gpu', 'ram'])
     expect(useBuilderStore.getState().selections.cpu?.id).toBe(1)
     expect(useBuilderStore.getState().selections.gpu?.id).toBe(2)
     expect(undoSnapshotCount()).toBe(1)
@@ -161,7 +173,7 @@ describe('deterministic configuration apply', () => {
         }),
       ])
     }
-    expect(validate).not.toHaveBeenCalled()
+    expect(validate).toHaveBeenCalledTimes(1)
     expect(useBuilderStore.getState().selections.gpu?.id).toBe(50)
     expect(undoSnapshotCount()).toBe(0)
 
@@ -171,19 +183,21 @@ describe('deterministic configuration apply', () => {
     // editingBuildId is preserved; no automatic save happens.
     expect(useBuilderStore.getState().editingBuildId).toBe(77)
     expect(undoSnapshotCount()).toBe(1)
-    expect(latestAppliedSnapshot()).toEqual({
-      slots: {
-        cpu: null,
-        mobo: null,
-        gpu: 50,
-        ram: null,
-        storage: null,
-        psu: null,
-        case: null,
-        cooling: null,
-      },
-      editing_build_id: 77,
-    })
+    expect(latestAppliedSnapshot()).toEqual(
+      expect.objectContaining({
+        slots: {
+          cpu: null,
+          mobo: null,
+          gpu: 50,
+          ram: null,
+          storage: null,
+          psu: null,
+          case: null,
+          cooling: null,
+        },
+        editing_build_id: 77,
+      }),
+    )
 
     // Re-applying the same stale target cannot overwrite the newer draft.
     const third = await applyTarget(target, { validate, requireConfirmation: false })
@@ -209,10 +223,19 @@ describe('deterministic configuration apply', () => {
     )
     const target = targetFromProposal(proposal)
     const invalid = await applyTarget(target, {
-      validate: async () => ({ ...validResponse([card(2, 'gpu')], { gpu: 2 }), valid: false, reasons: ['price_changed'] }),
+      validate: async () => ({
+        ...validResponse([card(2, 'gpu')], { gpu: 2 }),
+        valid: false,
+        code: 'changed_price',
+        reasons: ['price_changed'],
+      }),
       requireConfirmation: true,
     })
-    expect(invalid).toEqual({ status: 'invalid', reasons: ['price_changed'] })
+    expect(invalid).toEqual({
+      status: 'invalid',
+      code: 'changed_price',
+      reasons: ['price_changed'],
+    })
     const stale = await applyTarget(target, {
       validate: async () => ({ ...validResponse([card(2, 'gpu')], { gpu: 2 }), stale: true }),
       requireConfirmation: true,
@@ -233,7 +256,11 @@ describe('deterministic configuration apply', () => {
       validate: async () => validResponse([], { gpu: 2 }),
       requireConfirmation: true,
     })
-    expect(result).toEqual({ status: 'failed', errorKey: 'ai_chat.apply.errors.unavailableProduct' })
+    expect(result).toEqual({
+      status: 'invalid',
+      code: 'unavailable_product',
+      reasons: ['unavailable_product:2'],
+    })
   })
 
   it('applies change sets only when their old ids match the draft', async () => {
@@ -260,6 +287,10 @@ describe('deterministic configuration apply', () => {
       compatibility: null,
       reversalOf: null,
       applyMode: 'review_replacements',
+      outcome: 'changes',
+      operation: 'modify_slots',
+      allowedSlots: ['gpu'],
+      removalAllowed: false,
     }
     expect(targetFromChangeSet(staleSet).stale).toBe(true)
     const result = await applyTarget(targetFromChangeSet(staleSet), {
@@ -293,6 +324,10 @@ describe('deterministic configuration apply', () => {
       compatibility: null,
       reversalOf: null,
       applyMode: 'review_replacements',
+      outcome: 'changes',
+      operation: 'modify_slots',
+      allowedSlots: ['gpu'],
+      removalAllowed: false,
     })
     expect(
       (await applyTarget(applyNew, {
@@ -322,6 +357,10 @@ describe('deterministic configuration apply', () => {
       compatibility: null,
       reversalOf: 'c-1',
       applyMode: 'review_replacements',
+      outcome: 'changes',
+      operation: 'rollback',
+      allowedSlots: ['gpu'],
+      removalAllowed: true,
     })
     expect(
       (await applyTarget(rollback, {

@@ -23,6 +23,15 @@ export const BUILDER_CATEGORY_KEYS: Record<BuilderCategory, string> = {
 export function emptyBuilderSelections(): BuilderSelections {
   return { cpu: null, mobo: null, gpu: null, ram: null, storage: null, psu: null, case: null, cooling: null }
 }
+
+/** Stable identity of one configurator draft (two drafts may hold identical parts). */
+export function createDraftId(): string {
+  const globalCrypto = typeof crypto === 'undefined' ? undefined : crypto
+  if (globalCrypto && typeof globalCrypto.randomUUID === 'function') {
+    return `draft-${globalCrypto.randomUUID()}`
+  }
+  return `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
 export const countSelected = (selections: BuilderSelections) => BUILDER_CATEGORIES.filter(slot => selections[slot] !== null).length
 export const calculateBuilderPrice = (selections: BuilderSelections) => BUILDER_CATEGORIES.reduce((sum, slot) => sum + (selections[slot]?.price ?? 0), 0)
 
@@ -66,6 +75,10 @@ export function selectionSignature(selections: BuilderSelections): string {
 interface BuilderState {
   selections: BuilderSelections
   editingBuildId: number | null
+  /** Identity of this draft; a new empty/saved draft gets a distinct id. */
+  draftId: string
+  /** Monotonic revision incremented by every draft mutation. */
+  revision: number
   /**
    * Account that owns the persisted draft (#8).
    *
@@ -149,22 +162,31 @@ function mergePersistedDraft(persisted: unknown, current: BuilderState): Builder
     selections,
     editingBuildId: typeof editing === 'number' && Number.isSafeInteger(editing) ? editing : null,
     draftOwnerAccountId: typeof owner === 'string' && owner ? owner : null,
+    draftId:
+      typeof draft.draftId === 'string' && draft.draftId.length > 0
+        ? draft.draftId
+        : createDraftId(),
+    revision:
+      typeof draft.revision === 'number' && Number.isSafeInteger(draft.revision) && draft.revision >= 0
+        ? draft.revision
+        : 0,
   }
 }
 
 /** Only an unsaved in-memory draft belongs here; saved builds live on the server. */
 export const useBuilderStore = create<BuilderState>()(persist((set, get) => ({
   selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null,
+  draftId: createDraftId(), revision: 0,
   setProduct: (category, product) => {
     if (product.category !== CATALOG_CATEGORY_MAP[category] || !Number.isFinite(product.price) || product.price < 0) return
-    set(state => ({ selections: { ...state.selections, [category]: product }, verification: null }))
+    set(state => ({ selections: { ...state.selections, [category]: product }, verification: null, revision: state.revision + 1 }))
   },
-  removeProduct: category => set(state => ({ selections: { ...state.selections, [category]: null }, verification: null })),
-  clearAll: () => set({ selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null }),
-  startNewBuild: () => set({ selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null }),
+  removeProduct: category => set(state => ({ selections: { ...state.selections, [category]: null }, verification: null, revision: state.revision + 1 })),
+  clearAll: () => set(state => ({ selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null, draftId: createDraftId(), revision: state.revision + 1 })),
+  startNewBuild: () => set(state => ({ selections: emptyBuilderSelections(), editingBuildId: null, draftOwnerAccountId: null, verification: null, draftId: createDraftId(), revision: state.revision + 1 })),
   claimDraft: accountId => set(state => (state.draftOwnerAccountId === accountId ? state : { ...state, draftOwnerAccountId: accountId })),
-  openSavedBuild: (selections, buildId) => set({ selections, editingBuildId: buildId, verification: null }),
-  applyConfiguration: selections => set({ selections, verification: null }),
+  openSavedBuild: (selections, buildId) => set(state => ({ selections, editingBuildId: buildId, verification: null, draftId: createDraftId(), revision: state.revision + 1 })),
+  applyConfiguration: selections => set(state => ({ selections, verification: null, revision: state.revision + 1 })),
   startVerification: signature => {
     lastVerificationRequestId += 1
     const requestId = lastVerificationRequestId
@@ -203,6 +225,8 @@ export const useBuilderStore = create<BuilderState>()(persist((set, get) => ({
     selections: state.selections,
     editingBuildId: state.editingBuildId,
     draftOwnerAccountId: state.draftOwnerAccountId,
+    draftId: state.draftId,
+    revision: state.revision,
   }),
   /**
    * Rejects anything that is not a usable draft.

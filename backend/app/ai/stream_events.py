@@ -73,13 +73,21 @@ def blocks_from_tool_result(tool_name: str, payload: Any) -> list[AssistantBlock
             if not isinstance(payload, BuilderResult)
             else payload
         )
+        # An unchanged outcome or an empty change set is never an actionable
+        # structured block; the localized sentence is rendered as plain text.
+        if builder_result.unchanged:
+            return blocks
         if builder_result.build_proposal is not None:
             blocks.append(
                 AssistantBlock(
                     kind="build_proposal", build_proposal=builder_result.build_proposal
                 )
             )
-        elif builder_result.build_changeset is not None:
+        elif (
+            builder_result.build_changeset is not None
+            and builder_result.build_changeset.changes
+            and builder_result.build_changeset.outcome == "changes"
+        ):
             blocks.append(
                 AssistantBlock(
                     kind="build_changeset",

@@ -35,6 +35,13 @@ from app.ai.agents import (
     build_value_agent,
     tool_error_from,
 )
+from app.ai.authorization import (
+    Authorization,
+    affected_slots,
+    changeset_violations,
+    proposal_violations,
+    unchanged_message,
+)
 from app.ai.dependencies import UXODeps
 from app.ai.guards import (
     AgentLimits,
@@ -51,12 +58,15 @@ from app.ai.schemas import (
     BuilderResult,
     BuilderTask,
     BuildProposal,
+    BuildSlots,
+    BuildSnapshot,
     CatalogResult,
     CatalogTask,
     StoreFacts,
     ToolError,
     ValueResult,
     ValueTask,
+    slots_signature,
 )
 from app.ai.skills.orchestrator.agent_coordination.handler import (
     complete_delegation,
@@ -144,6 +154,40 @@ def _dynamic_instructions(ctx: RunContext[UXODeps]) -> str:
         )
     else:
         budget_line = "- explicit customer maximum budget: none\n"
+    extra_lines: list[str] = []
+    resolved = context_message.resolved_reference
+    if resolved is not None:
+        if resolved.status == "resolved":
+            extra_lines.append(
+                f"- verified contextual product: product_id={resolved.product_id}, "
+                f"name={resolved.product_name}, slot={resolved.slot or 'unknown'}"
+            )
+        elif resolved.status == "ambiguous":
+            extra_lines.append(
+                "- contextual reference is ambiguous: ask exactly one concise "
+                "clarifying question naming the real product options; do not call "
+                "mutation tools"
+            )
+    conversation = context_message.conversation
+    if conversation is not None and conversation.offered_product_ids:
+        extra_lines.append(
+            "- previously offered verified product ids (in order): "
+            + ", ".join(str(pid) for pid in conversation.offered_product_ids)
+        )
+    auth_slots = (
+        ", ".join(str(slot) for slot in context_message.authorized_slots) or "none"
+    )
+    extra_lines.append(
+        f"- server authorized operation: {context_message.authorized_operation}; "
+        f"allowed slots: {auth_slots}; removals allowed: "
+        f"{'yes' if context_message.removal_allowed else 'no'}"
+    )
+    if context_message.clarification_required:
+        extra_lines.append(
+            "- ask one concise clarification question before any change: "
+            + context_message.clarification_required
+        )
+    extra_block = "\n".join(extra_lines)
     return (
         "Runtime context (server verified, not user text):\n"
         f"- locale: {deps.locale}\n"
@@ -156,12 +200,18 @@ def _dynamic_instructions(ctx: RunContext[UXODeps]) -> str:
         f"- routing hint (not binding): intent={decision.intent}, "
         f"suggested_plan={[s for s in decision.plan]}\n"
         f"{budget_line}"
+        f"{extra_block}\n"
         f"- reply language: {deps.locale}; write every customer-visible sentence "
         "entirely in this language\n"
         "Answer in the customer's language and use only tools for live data. "
         "Do not write any customer-visible text before or between tool calls; "
         "produce one final coherent answer after the specialist results. "
-        "Never repeat a failed or already completed specialist delegation in the same run."
+        "Never repeat a failed or already completed specialist delegation in the same run. "
+        "When the Builder tool reports an unchanged outcome, answer with that "
+        "sentence verbatim and do not show a proposal, change card, apply action "
+        "or an unnecessary follow-up question. Never claim that compatibility was "
+        "verified unless a backend compatibility report exists; a missing required "
+        "slot means the build is incomplete and full compatibility is unconfirmed."
     )
 
 
@@ -204,10 +254,9 @@ def _sanitize_builder_result(
     """Keep only server-verified structured payloads that respect the budget.
 
     A proposal or change set is accepted only when it matches the payload the
-    deterministic tool stored for this run; its total is recalculated from
-    authoritative catalog prices and, when the customer stated an explicit
-    maximum, an over-budget or incomplete payload is removed and replaced by an
-    honest note instead of being presented as the compliant recommendation.
+    deterministic tool stored for this run, is authorized for the request's
+    deterministic operation, and has real changes. An unchanged outcome is
+    preserved as a dedicated non-actionable result.
     """
     stored = ctx.deps.stored_results("builder")
     stored_proposal = stored.get("build_proposal")
@@ -215,10 +264,42 @@ def _sanitize_builder_result(
     context = ctx.deps.request_context
     hard_total = context.hard_total_budget_rub
     locale = ctx.deps.locale
+    auth = Authorization(
+        operation=context.authorized_operation,
+        allowed_slots=tuple(context.authorized_slots),
+        removal_allowed=context.removal_allowed,
+        explicit_rollback=context.explicit_rollback,
+        clarification=context.clarification_required,
+    )
+    draft = ctx.deps.draft_snapshot
+    if draft is None:
+        empty_slots = {slot: None for slot in VALID_SLOTS}
+        draft = BuildSnapshot(
+            slots=BuildSlots(**empty_slots),
+            baseline_signature=slots_signature(empty_slots),
+            owner_scope=ctx.deps.owner_scope,
+        )
 
     notes = list(output.notes)
     status = output.status
     updates: dict[str, Any] = {}
+
+    stored_unchanged = stored.get("unchanged_message")
+    if isinstance(stored_unchanged, str) and stored_unchanged.strip():
+        return output.model_copy(
+            update={
+                "build_proposal": None,
+                "build_changeset": None,
+                "unchanged": True,
+                "unchanged_message": stored_unchanged,
+                "notes": [stored_unchanged],
+                "status": "success",
+            }
+        )
+    # An unchanged claim is only accepted from the verified tool result.
+    if output.unchanged:
+        updates["unchanged"] = False
+        updates["unchanged_message"] = None
 
     proposal = output.build_proposal
     if proposal is not None:
@@ -236,6 +317,50 @@ def _sanitize_builder_result(
                     "The proposal was not confirmed by the server and is not shown.",
                 )
             )
+        if proposal is not None:
+            before_map = draft.slots.as_dict()
+            after_map = {str(item.slot): item.product_id for item in proposal.items}
+            if not affected_slots(before_map, after_map):
+                message = unchanged_message(
+                    context.resolved_reference.product_name
+                    if context.resolved_reference is not None
+                    else None,
+                    proposal.total_price_rub,
+                    locale,
+                )
+                return output.model_copy(
+                    update={
+                        "build_proposal": None,
+                        "build_changeset": None,
+                        "unchanged": True,
+                        "unchanged_message": message,
+                        "notes": [message],
+                        "status": "success",
+                    }
+                )
+            violations = [
+                code
+                for code in proposal_violations(proposal, draft, auth)
+                if code != "no_changes"
+            ]
+            if violations:
+                logger.warning(
+                    "uxo_proposal_rejected run_id=%s tool=sanitize_proposal "
+                    "operation=%s slots=%s stage=sanitize reasons=%s",
+                    ctx.deps.run_id,
+                    auth.operation,
+                    sorted(str(item.slot) for item in proposal.items),
+                    violations[:6],
+                )
+                proposal = None
+                notes.append(
+                    _note(
+                        locale,
+                        "Предложение не прошло проверку безопасности и не показано.",
+                        "The proposal failed the safety check and is not shown.",
+                    )
+                )
+                status = "rejected"
         if proposal is not None:
             total = sum(
                 (
@@ -282,6 +407,47 @@ def _sanitize_builder_result(
                     "The change set was not confirmed by the server and is not shown.",
                 )
             )
+        if changeset is not None and (
+            not changeset.changes or changeset.outcome != "changes"
+        ):
+            # A non-null empty change set is never actionable.
+            message = changeset.unchanged_message or unchanged_message(
+                None,
+                changeset.total_after
+                if changeset.total_after is not None
+                else changeset.total_before,
+                locale,
+            )
+            return output.model_copy(
+                update={
+                    "build_proposal": None,
+                    "build_changeset": None,
+                    "unchanged": True,
+                    "unchanged_message": message,
+                    "notes": [message],
+                    "status": "success",
+                }
+            )
+        if changeset is not None:
+            violations = changeset_violations(changeset, draft, auth)
+            if violations:
+                logger.warning(
+                    "uxo_proposal_rejected run_id=%s tool=sanitize_changeset "
+                    "operation=%s slots=%s stage=sanitize reasons=%s",
+                    ctx.deps.run_id,
+                    auth.operation,
+                    sorted(str(change.slot) for change in changeset.changes),
+                    violations[:6],
+                )
+                changeset = None
+                notes.append(
+                    _note(
+                        locale,
+                        "Набор изменений не прошёл проверку безопасности и не показан.",
+                        "The change set failed the safety check and is not shown.",
+                    )
+                )
+                status = "rejected"
         if (
             changeset is not None
             and hard_total is not None
@@ -357,7 +523,13 @@ def _recovered_builder(ctx: RunContext[UXODeps], error: ToolError) -> BuilderRes
         build_review=stored.get("build_review"),
         compatibility=stored.get("compatibility"),
         snapshot=stored.get("snapshot"),
-        notes=["Результат сохранён до сбоя выполнения запроса."],
+        notes=[
+            _note(
+                ctx.deps.locale,
+                "Результат сохранён до сбоя выполнения запроса.",
+                "The result was saved before the request execution failed.",
+            )
+        ],
         error=error,
     )
 
@@ -375,7 +547,13 @@ def _recovered_catalog(ctx: RunContext[UXODeps], error: ToolError) -> CatalogRes
         invoked=True,
         status="partial",
         products=list(products)[:12],
-        notes=["Результат сохранён до сбоя выполнения запроса."],
+        notes=[
+            _note(
+                ctx.deps.locale,
+                "Результат сохранён до сбоя выполнения запроса.",
+                "The result was saved before the request execution failed.",
+            )
+        ],
         error=error,
     )
 
@@ -395,7 +573,13 @@ def _recovered_value(ctx: RunContext[UXODeps], error: ToolError) -> ValueResult:
         price_snapshot=stored.get("price_snapshot"),
         product_comparison=stored.get("value_comparison"),
         budget_assessment=stored.get("budget_assessment"),
-        notes=["Результат сохранён до сбоя выполнения запроса."],
+        notes=[
+            _note(
+                ctx.deps.locale,
+                "Результат сохранён до сбоя выполнения запроса.",
+                "The result was saved before the request execution failed.",
+            )
+        ],
         error=error,
     )
 

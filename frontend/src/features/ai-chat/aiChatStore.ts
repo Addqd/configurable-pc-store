@@ -5,7 +5,7 @@ import { getLanguage } from '../../i18n'
 import { releaseAllAttachmentPreviews, releaseAttachmentPreviews } from './attachments'
 import { aguiAdapter, isAbortError } from './aguiAdapter'
 import { chatResultSnapshotSchema, emptyDraftSnapshot } from './contracts'
-import { latestAppliedSnapshot } from './undoProposal'
+import { latestAppliedSnapshotContext } from './undoProposal'
 import { useBuilderStore } from '../../stores/builderStore'
 import { BUILDER_SLOTS } from './types'
 import type {
@@ -17,6 +17,7 @@ import type {
   ChatMessage,
   ChatMode,
   ChatResult,
+  ConversationContextModel,
 } from './types'
 
 /**
@@ -94,6 +95,19 @@ const snapshotSchema = z.object({
   threadId: z.string().min(1),
   draft: z.string().max(AI_CHAT_LIMITS.draft),
   messages: z.array(messageSchema).max(AI_CHAT_LIMITS.messages),
+  conversation: z
+    .object({
+      offeredProductIds: z.array(z.number().int().positive()).max(6),
+      pendingProposalId: z.string().max(128).nullable(),
+      pendingOperation: z
+        .enum(['general', 'review', 'new_build', 'modify_slots', 'rollback'])
+        .catch('general'),
+      pendingAllowedSlots: z.array(z.string()).max(8),
+      pendingRemovalAllowed: z.boolean(),
+      applied: z.boolean(),
+      lastTotalRub: z.number().nullable(),
+    })
+    .optional(),
 })
 
 type Snapshot = z.infer<typeof snapshotSchema>
@@ -176,6 +190,8 @@ export interface AIChatState {
   messages: ChatMessage[]
   draft: string
   pendingRunId: string | null
+  /** Bounded structured context of the last verified products/proposal. */
+  conversation: ConversationContextModel
 
   open: () => void
   close: () => void
@@ -183,6 +199,8 @@ export interface AIChatState {
   collapse: () => void
   setDraft: (draft: string) => void
   toggleActivities: (messageId: string) => void
+  /** Marks the pending proposal as actually applied (for the next turns). */
+  markProposalApplied: (proposalId: string) => void
   /** Loads the snapshot of this owner, or clears everything that belongs to another one. */
   hydrateFor: (phase: SessionPhase, accountId: string | null) => void
   /** Sends a message and starts one mock run. Returns the run id, or `null`. */
@@ -225,16 +243,70 @@ export function setAgentAdapter(next: AgentAdapter | null): void {
   adapter = next ?? aguiAdapter
 }
 
+function emptyConversationContext(): ConversationContextModel {
+  return {
+    offeredProductIds: [],
+    pendingProposalId: null,
+    pendingOperation: 'general',
+    pendingAllowedSlots: [],
+    pendingRemovalAllowed: false,
+    applied: false,
+    lastTotalRub: null,
+  }
+}
+
+function conversationFromMessages(messages: readonly ChatMessage[]): ConversationContextModel {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message.role !== 'assistant') continue
+    for (const result of message.results) {
+      if (result.kind === 'products' && result.products.length > 0) {
+        return {
+          ...emptyConversationContext(),
+          offeredProductIds: result.products.slice(0, 6).map((item) => item.productId),
+        }
+      }
+      if (result.kind === 'build_proposal') {
+        return {
+          ...emptyConversationContext(),
+          pendingProposalId: result.proposal.proposalId,
+          pendingOperation: result.proposal.operation ?? 'general',
+          pendingAllowedSlots: result.proposal.allowedSlots ?? [],
+          pendingRemovalAllowed: result.proposal.removalAllowed ?? false,
+          lastTotalRub: result.proposal.totalPriceRub,
+        }
+      }
+      if (result.kind === 'build_changeset') {
+        return {
+          ...emptyConversationContext(),
+          pendingProposalId: result.changeset.proposalId,
+          pendingOperation: result.changeset.operation ?? 'general',
+          pendingAllowedSlots: result.changeset.allowedSlots ?? [],
+          pendingRemovalAllowed: result.changeset.removalAllowed ?? false,
+          lastTotalRub: result.changeset.totalAfter,
+        }
+      }
+    }
+  }
+  return emptyConversationContext()
+}
+
 function draftSnapshotForRequest() {
-  const { selections, editingBuildId } = useBuilderStore.getState()
+  const { selections, editingBuildId, draftId, revision } = useBuilderStore.getState()
   const draft = emptyDraftSnapshot()
   for (const slot of BUILDER_SLOTS) {
     draft.slots[slot] = selections[slot]?.id ?? null
   }
   draft.editing_build_id = editingBuildId
+  draft.draft_id = draftId
+  draft.revision = revision
+  const applied = latestAppliedSnapshotContext()
   return {
     draft,
-    previousSnapshot: latestAppliedSnapshot(),
+    draftId,
+    draftRevision: revision,
+    previousSnapshot: applied?.previous ?? null,
+    previousSnapshotPost: applied?.post ?? null,
   }
 }
 
@@ -248,7 +320,8 @@ function abortActiveRun(): void {
 }
 
 function persist(): void {
-  const { ready, sessionVerified, ownerAccountId, threadId, messages, draft } = useAIChatStore.getState()
+  const { ready, sessionVerified, ownerAccountId, threadId, messages, draft, conversation } =
+    useAIChatStore.getState()
   // Only a definitively resolved session may write: an unverified one must never
   // replace another owner's stored conversation.
   if (!ready || !sessionVerified) return
@@ -257,7 +330,10 @@ function persist(): void {
     ownerAccountId,
     threadId,
     draft,
-    messages,
+    // The persisted schema normalizes optional UI-only fields; the in-memory
+    // message list is the same shape with optional defaults omitted.
+    messages: messages as unknown as Snapshot['messages'],
+    conversation,
   })
 }
 
@@ -294,6 +370,48 @@ function addResult(results: readonly ChatResult[], result: ChatResult): ChatResu
   return results.some((item) => item.id === result.id) ? [...results] : [...results, result]
 }
 
+/** Keep bounded structured context in sync with real, parsed results only. */
+function conversationAfterResult(
+  current: ConversationContextModel,
+  result: ChatResult,
+): ConversationContextModel {
+  if (result.kind === 'products') {
+    return {
+      ...current,
+      offeredProductIds: result.products.slice(0, 6).map((item) => item.productId),
+    }
+  }
+  if (result.kind === 'build_proposal') {
+    return {
+      ...current,
+      pendingProposalId: result.proposal.proposalId,
+      pendingOperation: result.proposal.operation ?? 'general',
+      pendingAllowedSlots: result.proposal.allowedSlots ?? [],
+      pendingRemovalAllowed: result.proposal.removalAllowed ?? false,
+      applied: false,
+      lastTotalRub: result.proposal.totalPriceRub,
+    }
+  }
+  if (result.kind === 'build_changeset') {
+    return {
+      ...current,
+      pendingProposalId: result.changeset.proposalId,
+      pendingOperation: result.changeset.operation ?? 'general',
+      pendingAllowedSlots: result.changeset.allowedSlots ?? [],
+      pendingRemovalAllowed: result.changeset.removalAllowed ?? false,
+      applied: false,
+      lastTotalRub: result.changeset.totalAfter,
+    }
+  }
+  if (result.kind === 'unchanged') {
+    return {
+      ...current,
+      lastTotalRub: result.totalRub ?? current.lastTotalRub,
+    }
+  }
+  return current
+}
+
 export const useAIChatStore = create<AIChatState>()((set, get) => ({
   mode: 'closed',
   ready: false,
@@ -303,6 +421,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
   messages: [],
   draft: '',
   pendingRunId: null,
+  conversation: emptyConversationContext(),
 
   open: () => set({ mode: 'compact' }),
   close: () => set({ mode: 'closed' }),
@@ -324,13 +443,32 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
     persist()
   },
 
+  markProposalApplied: (proposalId) => {
+    const current = get().conversation
+    set({
+      conversation: {
+        ...current,
+        pendingProposalId: current.pendingProposalId ?? proposalId,
+        applied: true,
+      },
+    })
+    persist()
+  },
+
   hydrateFor: (phase, accountId) => {
     // The session is still being resolved: show nothing that could belong to
     // somebody else, and leave storage untouched.
     if (phase === 'restoring') {
       if (get().ready) {
         abortActiveRun()
-        set({ ready: false, sessionVerified: false, messages: [], draft: '', pendingRunId: null })
+        set({
+          ready: false,
+          sessionVerified: false,
+          messages: [],
+          draft: '',
+          pendingRunId: null,
+          conversation: emptyConversationContext(),
+        })
       }
       return
     }
@@ -351,6 +489,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         messages: [],
         draft: '',
         pendingRunId: null,
+        conversation: emptyConversationContext(),
       })
       return
     }
@@ -383,6 +522,19 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         messages,
         draft: snapshot.draft,
         pendingRunId: null,
+        conversation: snapshot.conversation
+          ? {
+              offeredProductIds: snapshot.conversation.offeredProductIds,
+              pendingProposalId: snapshot.conversation.pendingProposalId ?? null,
+              pendingOperation:
+                snapshot.conversation.pendingOperation as ConversationContextModel['pendingOperation'],
+              pendingAllowedSlots:
+                snapshot.conversation.pendingAllowedSlots as ConversationContextModel['pendingAllowedSlots'],
+              pendingRemovalAllowed: snapshot.conversation.pendingRemovalAllowed ?? false,
+              applied: snapshot.conversation.applied ?? false,
+              lastTotalRub: snapshot.conversation.lastTotalRub ?? null,
+            }
+          : conversationFromMessages(messages),
       })
       return
     }
@@ -398,6 +550,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       messages: [],
       draft: '',
       pendingRunId: null,
+      conversation: emptyConversationContext(),
     })
     if (snapshot) clearSnapshot()
   },
@@ -447,7 +600,8 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
     // Execution timing starts with the submitted request, before any adapter or
     // provider work; the frontend text-reveal animation is never part of it.
     runTiming = { runId, startedAt: monotonicNow() }
-    const { draft, previousSnapshot } = draftSnapshotForRequest()
+    const { draft, draftId, draftRevision, previousSnapshot, previousSnapshotPost } =
+      draftSnapshotForRequest()
     const request: AgentRunRequest = {
       runId,
       threadId: state.threadId,
@@ -456,7 +610,11 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       language: getLanguage(),
       history,
       draft,
+      draftId,
+      draftRevision,
       previousSnapshot,
+      previousSnapshotPost,
+      conversation: state.conversation,
     }
 
     void adapter
@@ -490,6 +648,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       draft: '',
       pendingRunId: null,
       threadId: nextId('thread'),
+      conversation: emptyConversationContext(),
     })
     persist()
   },
@@ -540,13 +699,16 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       case 'activity_completed':
       case 'activity_failed': {
         const nextState = event.type === 'activity_completed' ? 'completed' : 'failed'
-        const errorKind = event.type === 'activity_failed' ? (event.errorKind ?? null) : null
+        const errorKind =
+          event.type === 'activity_failed' ? event.errorKind : undefined
         set({
           messages: replaceMessage(state.messages, messageId, (message) =>
             patchActivities(message, (activities) =>
               activities.map((activity) =>
                 activity.id === event.activityId
-                  ? { ...activity, state: nextState, errorKind }
+                  ? errorKind !== undefined
+                    ? { ...activity, state: nextState, errorKind }
+                    : { ...activity, state: nextState }
                   : activity,
               ),
             ),
@@ -573,12 +735,24 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         })
         break
       }
+      case 'text_reset': {
+        // Preliminary planning text emitted before a tool call is retracted so
+        // the customer sees only the final coherent answer.
+        set({
+          messages: replaceMessage(state.messages, messageId, (message) => ({
+            ...message,
+            text: '',
+          })),
+        })
+        break
+      }
       case 'result': {
         set({
           messages: replaceMessage(state.messages, messageId, (message) => ({
             ...message,
             results: addResult(message.results, event.result).slice(-AI_CHAT_LIMITS.results),
           })),
+          conversation: conversationAfterResult(state.conversation, event.result),
         })
         break
       }
@@ -660,5 +834,6 @@ export function resetAIChatStore(): void {
     messages: [],
     draft: '',
     pendingRunId: null,
+    conversation: emptyConversationContext(),
   })
 }

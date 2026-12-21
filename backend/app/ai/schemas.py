@@ -22,6 +22,26 @@ ApplyMode = Literal[
     "fill_empty", "review_replacements", "replace_all_with_confirmation"
 ]
 ChangeOperation = Literal["add", "replace", "remove"]
+# Deterministic operation authorization derived server-side from the customer's
+# message, verified draft and resolved context. A model cannot widen it.
+AuthorizedOperation = Literal[
+    "general", "review", "new_build", "modify_slots", "rollback"
+]
+# Structured rejection codes of the proposal validation endpoint. The frontend
+# maps each code to its own localized message instead of collapsing every
+# exception into one generic "validation unavailable" text.
+ValidationErrorCode = Literal[
+    "ok",
+    "malformed_proposal",
+    "unauthorized_operation",
+    "stale_proposal",
+    "changed_draft",
+    "changed_price",
+    "unavailable_product",
+    "invalid_category",
+    "compatibility_failure",
+    "budget_exceeded",
+]
 IntentKind = Literal[
     "general",
     "store_info",
@@ -201,6 +221,10 @@ class BuildDraftInput(StrictModel):
 
     slots: dict[Slot, int | None] = Field(default_factory=dict)
     editing_build_id: int | None = Field(default=None, ge=1)
+    # Stable client-side draft identity and monotonic revision. Two distinct
+    # unsaved drafts may hold identical products; these values keep them apart.
+    draft_id: str | None = Field(default=None, max_length=64)
+    revision: int | None = Field(default=None, ge=0)
 
 
 class ComponentRequirements(StrictModel):
@@ -234,6 +258,12 @@ class BuildSnapshot(StrictModel):
     editing_build_id: int | None = None
     owner_scope: str = "guest"
     source: Literal["current_draft", "saved_build", "proposed"] = "current_draft"
+    # Slots whose client-supplied product id could not be resolved in the catalog.
+    # The raw id stays in `slots` so an unverifiable id is never silently treated
+    # as an empty slot (which would turn a data error into a removal).
+    invalid_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    draft_id: str | None = None
+    draft_revision: int | None = None
 
 
 class CompatibilityItem(StrictModel):
@@ -243,6 +273,8 @@ class CompatibilityItem(StrictModel):
     product_name: str | None = None
     status: CompatibilityOverall
     message: str | None = None
+    # Structured reason code; customer-visible wording is localized on the client.
+    code: str | None = Field(default=None, max_length=64)
     details: list[dict[str, str | None]] = Field(default_factory=list, max_length=8)
 
 
@@ -251,6 +283,10 @@ class CompatibilityReport(StrictModel):
     items: list[CompatibilityItem] = Field(default_factory=list, max_length=64)
     checked_product_ids: list[int] = Field(default_factory=list, max_length=8)
     source: Literal["backend"] = "backend"
+    # Whether a real backend check ran, and whether it covered all eight slots.
+    checked: bool = True
+    complete: bool = False
+    missing_slots: list[Slot] = Field(default_factory=list, max_length=8)
 
 
 class ProposedSlot(StrictModel):
@@ -290,6 +326,13 @@ class BuildProposal(StrictModel):
     # the pre-application validation so an over-budget selection can never be
     # applied under the original constraint.
     budget_max_rub: Decimal | None = None
+    # Deterministic authorization bound to this proposal: only these slots may
+    # change, and only when removals were explicitly authorized.
+    operation: AuthorizedOperation = "review"
+    allowed_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    removal_allowed: bool = False
+    draft_id: str | None = None
+    draft_revision: int | None = None
 
 
 class BuildChange(StrictModel):
@@ -314,6 +357,15 @@ class BuildChangeSet(StrictModel):
     reversal_of: str | None = None
     apply_mode: ApplyMode = "review_replacements"
     budget_max_rub: Decimal | None = None
+    # Dedicated unchanged outcome: a non-null change set with no changes is never
+    # an actionable modification.
+    outcome: Literal["changes", "unchanged"] = "changes"
+    unchanged_message: str | None = None
+    operation: AuthorizedOperation = "review"
+    allowed_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    removal_allowed: bool = False
+    draft_id: str | None = None
+    draft_revision: int | None = None
 
 
 class BuildReview(StrictModel):
@@ -472,6 +524,41 @@ class ChatRequestContext(StrictModel):
     # constrains the complete configuration (no single component named).
     hard_budget_rub: Decimal | None = None
     hard_total_budget_rub: Decimal | None = None
+    # Server-verified conversational context and deterministic authorization.
+    conversation: ConversationContext | None = None
+    resolved_reference: ResolvedReference | None = None
+    authorized_operation: AuthorizedOperation = "general"
+    authorized_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    removal_allowed: bool = False
+    explicit_rollback: bool = False
+    clarification_required: str | None = Field(default=None, max_length=300)
+
+
+class ConversationContext(StrictModel):
+    """Bounded structured conversational context forwarded by the client.
+
+    Every product id is re-verified against the catalog server-side and never
+    trusted as an instruction. It only carries identities, never model text.
+    """
+
+    offered_product_ids: list[int] = Field(default_factory=list, max_length=6)
+    selected_product_id: int | None = None
+    pending_proposal_id: str | None = Field(default=None, max_length=128)
+    pending_operation: AuthorizedOperation = "general"
+    pending_allowed_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    pending_removal_allowed: bool = False
+    applied: bool = False
+    last_total_rub: Decimal | None = Field(default=None, ge=0)
+
+
+class ResolvedReference(StrictModel):
+    """Deterministic result of resolving a contextual product reference."""
+
+    status: Literal["resolved", "ambiguous", "none"] = "none"
+    product_id: int | None = None
+    slot: Slot | None = None
+    candidates: list[int] = Field(default_factory=list, max_length=6)
+    product_name: str | None = None
 
 
 class ForwardedProps(StrictModel):
@@ -480,6 +567,10 @@ class ForwardedProps(StrictModel):
     locale: Literal["ru", "en"] = "ru"
     draft: BuildDraftInput | None = None
     previous_snapshot: BuildDraftInput | None = None
+    # Expected post-application state of the draft the previous snapshot belongs
+    # to; a rollback is valid only while the draft still equals this state.
+    previous_snapshot_post: BuildDraftInput | None = None
+    conversation: ConversationContext | None = None
     has_image_attachment: bool = False
 
 
@@ -513,10 +604,19 @@ class ProposalValidationRequest(StrictModel):
     expected_total_rub: Decimal | None = Field(default=None, ge=0)
     # Hard customer maximum the proposal was created under, if any.
     max_total_rub: Decimal | None = Field(default=None, ge=0)
+    run_id: str | None = Field(default=None, max_length=128)
+    draft_id: str | None = Field(default=None, max_length=64)
+    draft_revision: int | None = Field(default=None, ge=0)
+    operation: AuthorizedOperation = "general"
+    allowed_slots: list[Slot] = Field(default_factory=list, max_length=8)
+    removal_allowed: bool = False
 
 
 class ProposalValidationResponse(StrictModel):
     valid: bool
+    code: ValidationErrorCode = "ok"
+    stage: str = Field(default="ok", max_length=32)
+    affected_slots: list[Slot] = Field(default_factory=list, max_length=8)
     reasons: list[str] = Field(default_factory=list, max_length=12)
     slots: BuildSlots = Field(default_factory=BuildSlots)
     signature: str
@@ -652,11 +752,16 @@ class CompatibilityToolResult(StrictModel):
 class ProposalToolResult(StrictModel):
     build_proposal: BuildProposal | None = None
     notes: list[str] = Field(default_factory=list, max_length=4)
+    unchanged: bool = False
+    unchanged_message: str | None = None
     error: ToolError | None = None
 
 
 class ChangesetToolResult(StrictModel):
     build_changeset: BuildChangeSet | None = None
+    notes: list[str] = Field(default_factory=list, max_length=4)
+    unchanged: bool = False
+    unchanged_message: str | None = None
     error: ToolError | None = None
 
 
@@ -676,6 +781,9 @@ class BuilderResult(StrictModel):
     snapshot: BuildSnapshot | None = None
     saved_builds: list[OwnedBuildSummary] = Field(default_factory=list, max_length=5)
     notes: list[str] = Field(default_factory=list, max_length=6)
+    # Dedicated unchanged outcome: no actionable modification exists.
+    unchanged: bool = False
+    unchanged_message: str | None = None
     error: ToolError | None = None
 
     def has_payload(self) -> bool:
@@ -770,6 +878,8 @@ class ValueResult(StrictModel):
 
 # Rebuild ProposalValidationRequest now that BuildItemRef exists.
 ProposalValidationRequest.model_rebuild()
+# ChatRequestContext references ConversationContext/ResolvedReference declared below it.
+ChatRequestContext.model_rebuild()
 
 
 def slots_signature(slots: Mapping[str, int | None] | BuildSlots) -> str:

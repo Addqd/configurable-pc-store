@@ -3,6 +3,7 @@ import { authorizedFetch } from '../../api/transport'
 import { parseToolResult } from './contracts'
 import { runErrorKeyFromMessage } from './failureMessages'
 import { TextMessageAssembler } from './messageBoundaries'
+import { PreliminaryTextGate } from './preliminaryText'
 import type {
   AgentAdapter,
   AgentId,
@@ -110,6 +111,7 @@ export function createAguiAdapter(): AgentAdapter {
 
       // Separate independent AG-UI text messages instead of gluing them together.
       const textAssembler = new TextMessageAssembler()
+      const textGate = new PreliminaryTextGate()
       let activeMessageId: string | undefined
 
       const activeCalls = new Map<
@@ -130,6 +132,20 @@ export function createAguiAdapter(): AgentAdapter {
       }
       if (request.draft) forwardedProps.draft = request.draft
       if (request.previousSnapshot) forwardedProps.previous_snapshot = request.previousSnapshot
+      if (request.previousSnapshotPost) {
+        forwardedProps.previous_snapshot_post = request.previousSnapshotPost
+      }
+      if (request.conversation) {
+        forwardedProps.conversation = {
+          offered_product_ids: request.conversation.offeredProductIds,
+          pending_proposal_id: request.conversation.pendingProposalId,
+          pending_operation: request.conversation.pendingOperation,
+          pending_allowed_slots: request.conversation.pendingAllowedSlots,
+          pending_removal_allowed: request.conversation.pendingRemovalAllowed,
+          applied: request.conversation.applied,
+          last_total_rub: request.conversation.lastTotalRub,
+        }
+      }
 
       const failRunning = (errorKind?: string | null) => {
         for (const call of activeCalls.values()) {
@@ -159,6 +175,13 @@ export function createAguiAdapter(): AgentAdapter {
             const toolCallId = event.toolCallId || `call-${++sequence}`
             const agentId = TOOL_TO_AGENT[event.toolCallName]
             if (!agentId) return
+            // Preliminary planning text emitted before a specialist call is
+            // retracted so the customer only sees the final localized answer.
+            const reset = textGate.toolCallStarted()
+            if (reset) {
+              textAssembler.reset()
+              emitSafe({ type: 'text_reset', runId })
+            }
             const activityId = `${runId}-${toolCallId}`
             activeCalls.set(toolCallId, {
               toolName: event.toolCallName,
@@ -211,16 +234,22 @@ export function createAguiAdapter(): AgentAdapter {
           },
           onTextMessageStartEvent({ event }) {
             activeMessageId = event.messageId
+            textGate.messageStart(event.messageId)
           },
-          onTextMessageEndEvent() {
+          onTextMessageEndEvent({ event }) {
+            textGate.messageEnd(event.messageId)
             activeMessageId = undefined
           },
           onTextMessageContentEvent({ event }) {
             const delta = event.delta
             if (typeof delta !== 'string' || delta.length === 0) return
             const messageId = event.messageId ?? activeMessageId
+            if (textGate.isDiscarded(messageId)) return
             const text = textAssembler.accept(messageId, delta)
-            if (text.length > 0) emitSafe({ type: 'text_delta', runId, delta: text })
+            if (text.length > 0) {
+              textGate.noteEmitted(messageId)
+              emitSafe({ type: 'text_delta', runId, delta: text })
+            }
           },
           onRunFinishedEvent() {
             for (const call of activeCalls.values()) {

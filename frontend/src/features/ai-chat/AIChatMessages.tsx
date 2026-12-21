@@ -7,12 +7,15 @@ import { AIBuildCard } from './AIBuildCard'
 import { AIChangeCard } from './AIChangeCard'
 import { AIProductCard } from './AIProductCard'
 import { AgentActivity } from './AgentActivity'
+import { ApplyPanel } from './ApplyPanel'
 import { CompatibilitySummary } from './CompatibilitySummary'
 import { ThinkingIndicator } from './ThinkingIndicator'
 import { getAttachmentPreviewUrl } from './attachments'
+import { targetFromChangeSet, targetFromProposal } from './applyProposal'
 import { SmoothScrollFollower } from './scrollFollower'
 import { useStreamingText } from './streamingText'
 import type { ChatMessage, ChatMode, ProductCardModel } from './types'
+import { useFormatPrice } from '../../utils/useFormatPrice'
 
 interface AIChatMessagesProps {
   messages: readonly ChatMessage[]
@@ -47,22 +50,25 @@ export function AIChatMessages({
 
   useEffect(() => {
     follower.setReducedMotion(shouldReduceMotion)
-    if (shouldReduceMotion) follower.follow()
   }, [follower, shouldReduceMotion])
 
   // Attached once: the single coordinated scrolling controller per container.
+  // The reading anchor is the revealed boundary of the latest assistant turn.
   useEffect(() => {
     const element = scrollerRef.current
     if (!element) return
+    follower.setAnchorResolver(
+      () => element.querySelector<HTMLElement>('[data-ai-reveal-anchor="true"]'),
+    )
     follower.attach(element)
     return () => follower.detach()
   }, [follower])
 
-  // Any real growth of a message box (text, cards, images) moves the target.
+  // Any real growth of a message box (revealed text, cards, images) moves the
+  // revealed-boundary target; unrevealed content never moves it.
   useEffect(() => {
     const element = scrollerRef.current
     if (!element) return
-    follower.follow()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => follower.noteContentChanged())
     observer.observe(element)
@@ -71,17 +77,29 @@ export function AIChatMessages({
   }, [follower, messages.length, ready, mode])
 
   useEffect(() => {
+    const element = scrollerRef.current
     const grew = messages.length > lastCountRef.current
     const previous = messages[messages.length - 2]
     lastCountRef.current = messages.length
-    // Sending a message is an explicit request to see the new turn.
-    if (grew && previous?.role === 'user') follower.pinToBottom()
-    else follower.follow()
+    if (!element) return
+    if (grew && previous?.role === 'user') {
+      // New turn: show the user message and thinking indicator and keep the
+      // beginning of the assistant response as the reading anchor.
+      const userMessages = element.querySelectorAll<HTMLElement>('.pc-ai-message--user')
+      const turn = userMessages[userMessages.length - 1] ?? null
+      if (turn) {
+        follower.pinTurnStart(turn)
+        return
+      }
+    }
+    follower.follow()
   }, [follower, messages])
 
   useEffect(() => {
     follower.follow()
   }, [follower, mode])
+
+  const lastAssistantId = [...messages].reverse().find((message) => message.role === 'assistant')?.id
 
   return (
     <div
@@ -102,6 +120,7 @@ export function AIChatMessages({
             <AssistantMessage
               key={message.id}
               message={message}
+              anchorActive={message.id === lastAssistantId}
               onToggleActivities={onToggleActivities}
             />
           ),
@@ -145,7 +164,7 @@ function AIChatWelcome({
 function UserMessage({ message }: { message: ChatMessage }) {
   const { t } = useTranslation()
   return (
-    <div className="pc-ai-message pc-ai-message--user">
+    <div className="pc-ai-message pc-ai-message--user" data-message-id={message.id}>
       <div className="pc-ai-bubble">
         {message.attachments.length > 0 && (
           <ul className="pc-ai-bubble__attachments">
@@ -189,14 +208,28 @@ function dedupeProducts(messages: readonly ChatMessage[]): ProductCardModel[] {
   return products
 }
 
-function AssistantMessage({
+/**
+ * One stable assistant turn layout, in the required DOM and visual order:
+ * 1) thinking indicator (first assistant element while applicable)
+ * 2) agent activity block (never inside a structured card)
+ * 3) single PC Builder AI heading
+ * 4) response text
+ * 5) build proposal or proposed changes
+ * 6) compatibility information
+ * 7) product cards
+ * 8) associated actions and status messages
+ */
+export function AssistantMessage({
   message,
+  anchorActive = false,
   onToggleActivities,
 }: {
   message: ChatMessage
+  anchorActive?: boolean
   onToggleActivities: (messageId: string) => void
 }) {
   const { t } = useTranslation()
+  const formatPrice = useFormatPrice()
   const running = message.status === 'pending'
   const shouldReduceMotion = useReducedMotion() ?? false
   // The store keeps the full authoritative text; only the painted prefix is
@@ -204,10 +237,32 @@ function AssistantMessage({
   const displayedText = useStreamingText(message.text, running, shouldReduceMotion)
   const proposal = message.results.find((result) => result.kind === 'build_proposal')
   const changeset = message.results.find((result) => result.kind === 'build_changeset')
+  const unchangedResult = message.results.find((result) => result.kind === 'unchanged')
   const reports = message.results.filter((result) => result.kind === 'compatibility_report')
   const products = dedupeProducts([message])
   const hasActivity = message.activities.length > 0
-  const hasStructured = Boolean(proposal || changeset)
+
+  const unchangedText =
+    unchangedResult && unchangedResult.kind === 'unchanged'
+      ? (unchangedResult.message ??
+        (unchangedResult.totalRub !== null
+          ? t('ai_chat.unchanged.withTotal', {
+              total: formatPrice(unchangedResult.totalRub),
+            })
+          : t('ai_chat.unchanged.generic')))
+      : ''
+
+  const text = unchangedText || displayedText.trim()
+  const hasVisibleText = text.length > 0
+  const textSettled =
+    message.status !== 'pending' ||
+    (message.text.length > 0 && displayedText.length >= message.text.length)
+  // Early structured results are stored but only mounted once the visible
+  // explanatory text (or the run completion) coordinates their appearance.
+  const structuredReady = textSettled
+  const proposalVisible = Boolean(proposal && structuredReady)
+  const changesetVisible = Boolean(changeset && structuredReady)
+  const showThinking = running && !hasVisibleText && !unchangedText
 
   const activity = hasActivity ? (
     <AgentActivity
@@ -219,62 +274,94 @@ function AssistantMessage({
     />
   ) : null
 
-  const text = displayedText.trim()
-  const hasVisibleText = text.length > 0
+  const compatReport = proposalVisible && proposal?.kind === 'build_proposal'
+    ? proposal.proposal.compatibility
+    : changesetVisible && changeset?.kind === 'build_changeset'
+      ? changeset.changeset.compatibility
+      : null
+  const canApplyProposal =
+    proposalVisible &&
+    proposal?.kind === 'build_proposal' &&
+    (proposal.proposal.operation === 'modify_slots' ||
+      proposal.proposal.operation === 'new_build' ||
+      proposal.proposal.operation === 'rollback') &&
+    proposal.proposal.items.some(
+      (item) => (item.productId ?? item.product?.productId ?? null) !== null,
+    )
+  const canApplyChangeset =
+    changesetVisible &&
+    changeset?.kind === 'build_changeset' &&
+    changeset.changeset.changes.length > 0 &&
+    changeset.changeset.outcome === 'changes' &&
+    (changeset.changeset.operation === 'modify_slots' ||
+      changeset.changeset.operation === 'new_build' ||
+      changeset.changeset.operation === 'rollback')
 
   return (
-    <div className="pc-ai-message pc-ai-message--assistant">
-      {(hasStructured || reports.length > 0) && (
-        <p className="pc-ai-message__label">
-          <LuSparkles className="pc-ai-message__spark" aria-hidden="true" />
-          <span>{t(running ? 'ai_chat.status.working' : 'ai_chat.name')}</span>
-        </p>
-      )}
-
-      {activity && !hasStructured && activity}
-
-      {!hasStructured && hasVisibleText && (
-        <AIAnswerCard
-          text={displayedText}
-          running={running}
-          knownProductNames={products.map((product) => product.name)}
-        />
-      )}
-
-      {proposal && proposal.kind === 'build_proposal' && (
-        <AIBuildCard proposal={proposal.proposal} text={displayedText}>
-          {activity}
-        </AIBuildCard>
-      )}
-
-      {changeset && changeset.kind === 'build_changeset' && (
-        <AIChangeCard changeset={changeset.changeset} text={displayedText}>
-          {!proposal ? activity : null}
-        </AIChangeCard>
-      )}
-
-      {!hasStructured &&
-        reports.map((report) =>
-          report.kind === 'compatibility_report' ? (
-            <CompatibilitySummary key={report.id} report={report.report} />
-          ) : null,
-        )}
-
-      {/* One localized thinking state while the agent is working and no meaningful
-          answer content (text or structured result) is visible yet. */}
-      {running && !hasStructured && !hasVisibleText && (
+    <div className="pc-ai-message pc-ai-message--assistant" data-message-id={message.id}>
+      {showThinking && (
         <ThinkingIndicator label={t('ai_chat.status.thinking')} />
       )}
 
-      {products.length > 0 && (
-        <section className="pc-ai-products">
-          <h4 className="pc-ai-products__title">{t('ai_chat.products.title')}</h4>
-          <div className="pc-ai-products__grid">
-            {products.map((product) => (
-              <AIProductCard key={product.productId} product={product} />
-            ))}
-          </div>
-        </section>
+      {activity}
+
+      <div className="pc-ai-reveal" data-ai-reveal-anchor={anchorActive ? 'true' : 'false'}>
+        <p className="pc-ai-message__label" data-testid="ai-response-heading">
+          <LuSparkles className="pc-ai-message__spark" aria-hidden="true" />
+          <span>{t(running ? 'ai_chat.status.working' : 'ai_chat.name')}</span>
+        </p>
+
+        {hasVisibleText && (
+          <AIAnswerCard
+            text={text}
+            running={running}
+            showLabel={false}
+            knownProductNames={products.map((product) => product.name)}
+          />
+        )}
+
+        {proposalVisible && proposal?.kind === 'build_proposal' && (
+          <AIBuildCard proposal={proposal.proposal} />
+        )}
+
+        {changesetVisible && changeset?.kind === 'build_changeset' && (
+          <AIChangeCard changeset={changeset.changeset} />
+        )}
+
+        {compatReport && <CompatibilitySummary report={compatReport} />}
+
+        {!proposalVisible &&
+          !changesetVisible &&
+          reports.map((report) =>
+            report.kind === 'compatibility_report' ? (
+              <CompatibilitySummary key={report.id} report={report.report} />
+            ) : null,
+          )}
+
+        {products.length > 0 && (
+          <section className="pc-ai-products">
+            <h4 className="pc-ai-products__title">{t('ai_chat.products.title')}</h4>
+            <div className="pc-ai-products__grid">
+              {products.map((product) => (
+                <AIProductCard key={product.productId} product={product} />
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {canApplyProposal && proposal?.kind === 'build_proposal' && (
+        <ApplyPanel
+          makeTarget={() => targetFromProposal(proposal.proposal)}
+          labelKey="ai_chat.apply.configuration"
+        />
+      )}
+
+      {canApplyChangeset && changeset?.kind === 'build_changeset' && (
+        <ApplyPanel
+          makeTarget={() => targetFromChangeSet(changeset.changeset)}
+          labelKey="ai_chat.apply.changes"
+        />
       )}
 
       {message.status === 'failed' && (

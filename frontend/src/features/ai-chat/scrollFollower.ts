@@ -1,28 +1,31 @@
 /**
- * Smooth, coordinated autoscroll of the chat message container.
+ * Coordinated reading-position follower for the chat message container.
  *
- * One requestAnimationFrame loop interpolates the current scroll position towards
- * the latest bottom target with time-based easing (frame-rate independent). The
- * target is re-read every frame, so growing content simply moves the target
- * instead of starting a new animation per token.
+ * The follower is anchored to the REVEALED content boundary (an element ref),
+ * never to the total `scrollHeight` of prematurely mounted or unrevealed
+ * content. While revealed content still fits, the viewport stays stationary;
+ * when the revealed bottom approaches the lower reading boundary the view
+ * follows it smoothly. A manual upward scroll (even a small one) suspends
+ * following immediately; returning to the bottom or sending a new message
+ * resumes it. Completion never forces a jump to the bottom.
  *
  * Only the message container itself is scrolled — never the storefront page.
- * Programmatic writes are distinguished from user scrolling by a small history
- * of written positions, so the reader's wheel, trackpad, keyboard or scrollbar
- * input is never fought: scrolling up immediately stops automatic following and
- * returning near the bottom (or sending a new message) resumes it.
  */
 
-/** Time constant of the easing towards the bottom target. */
+/** Time constant of the easing towards the follow target. */
 export const SCROLL_FOLLOW_TAU_SECONDS = 0.09
 /** Distance from the bottom within which the view counts as following. */
 export const SCROLL_PIN_THRESHOLD_PX = 64
+/** Reading margin kept above the lower viewport edge while following. */
+export const READING_MARGIN_PX = 24
 /** Tolerance for comparing fractional browser scroll positions. */
 const PROGRAMMATIC_TOLERANCE_PX = 1.5
 /** A long frame pause never produces a huge positional jump. */
 const MAX_FRAME_SECONDS = 0.05
 /** How many recent programmatic writes are remembered for event matching. */
 const WRITE_HISTORY_LIMIT = 24
+/** Offset used when bringing the start of a new turn into view. */
+const TURN_START_OFFSET_PX = 12
 
 /** Time-based exponential easing towards a target (frame-rate independent). */
 export function easeScrollPosition(
@@ -57,6 +60,25 @@ export function isNearBottom(
   return distanceFromBottom(metrics) <= threshold
 }
 
+/**
+ * Target scroll position for the currently revealed content boundary.
+ *
+ * Returns 0 while the revealed content still fits inside the viewport, and
+ * otherwise the smallest scroll that keeps `margin` px below the revealed
+ * boundary — never the height of unrevealed content.
+ */
+export function computeFollowTarget(
+  metrics: ScrollMetrics,
+  revealedBottom: number,
+  margin: number = READING_MARGIN_PX,
+): number {
+  // The revealed content still fits inside the viewport: stay stationary.
+  if (revealedBottom <= metrics.clientHeight) return 0
+  const maxScroll = Math.max(0, metrics.scrollHeight - metrics.clientHeight)
+  const desired = Math.max(0, revealedBottom - metrics.clientHeight + margin)
+  return Math.min(maxScroll, desired)
+}
+
 export interface ScrollFollowerOptions {
   reducedMotion?: () => boolean
   now?: () => number
@@ -68,7 +90,9 @@ export class SmoothScrollFollower {
   private frame: number | null = null
   private position = 0
   private lastTime: number | null = null
+  private lastObservedTop = 0
   private writes: number[] = []
+  private anchorResolver: (() => HTMLElement | null) | null = null
   private options: ScrollFollowerOptions
   private reducedMotion = false
   /** The first follow after attaching jumps to the bottom instead of animating. */
@@ -83,11 +107,20 @@ export class SmoothScrollFollower {
     this.reducedMotion = value
   }
 
+  /**
+   * Resolves the element whose bottom is the currently revealed content
+   * boundary. When unset, the follower falls back to the container content end.
+   */
+  setAnchorResolver(resolver: (() => HTMLElement | null) | null): void {
+    this.anchorResolver = resolver
+  }
+
   /** Binds the scroller and starts from its real position. */
   attach(element: HTMLElement): void {
     this.cancel()
     this.element = element
     this.position = element.scrollTop
+    this.lastObservedTop = element.scrollTop
     this.pinned = true
     this.writes = []
     this.initialSnapPending = true
@@ -97,6 +130,7 @@ export class SmoothScrollFollower {
     this.cancel()
     this.element = null
     this.writes = []
+    this.anchorResolver = null
   }
 
   get isPinned(): boolean {
@@ -112,8 +146,8 @@ export class SmoothScrollFollower {
    * Handles a real scroll event of the container.
    *
    * Events produced by our own writes are ignored (including delayed ones from
-   * earlier frames). Any real movement away from the bottom stops following at
-   * once; coming back within the pin threshold resumes it.
+   * earlier frames). Any deliberate upward movement suspends following at once;
+   * returning to the bottom resumes it.
    */
   handleScroll(): void {
     const element = this.element
@@ -121,11 +155,19 @@ export class SmoothScrollFollower {
     const top = element.scrollTop
     const index = this.findProgrammaticWrite(top)
     if (index !== -1) {
-      // Drop matched and older writes: they have already been observed.
       this.writes.splice(0, index + 1)
+      this.lastObservedTop = top
       return
     }
     this.writes = []
+    const movedUp = top < this.lastObservedTop - 0.5
+    this.lastObservedTop = top
+    if (movedUp) {
+      // Respect even a small deliberate upward scroll immediately.
+      this.pinned = false
+      this.cancel()
+      return
+    }
     const near = isNearBottom({
       scrollTop: top,
       scrollHeight: element.scrollHeight,
@@ -139,12 +181,13 @@ export class SmoothScrollFollower {
       }
       return
     }
-    // The reader moved away from the bottom: stop immediately, never force back.
+    // Manual scrolling away from the bottom: follow only if the reader is
+    // actually at the bottom; never fight wheel, keyboard or scrollbar.
     this.pinned = false
     this.cancel()
   }
 
-  /** Requests following the bottom if the view is still pinned. */
+  /** Requests following the revealed content boundary if still pinned. */
   follow(): void {
     if (!this.pinned) return
     const element = this.element
@@ -155,14 +198,21 @@ export class SmoothScrollFollower {
       this.initialSnapPending = false
       this.cancel()
       this.apply(element, Math.max(0, element.scrollHeight - element.clientHeight))
+      this.lastObservedTop = element.scrollTop
       return
     }
+    const target = this.currentTarget(element)
     if (this.isReducedMotion()) {
       this.cancel()
-      this.apply(element, Math.max(0, element.scrollHeight - element.clientHeight))
+      if (target > element.scrollTop) {
+        this.apply(element, target)
+        this.lastObservedTop = element.scrollTop
+      }
       return
     }
     if (this.frame !== null) return
+    // Scheduling a frame while the revealed content still fits never moves the
+    // viewport: the frame clamps the target to the current position and stops.
     this.position = element.scrollTop
     this.lastTime = null
     this.frame = requestAnimationFrame(this.step)
@@ -171,7 +221,30 @@ export class SmoothScrollFollower {
   /** The visitor sent a message: following is intentional again. */
   pinToBottom(): void {
     this.pinned = true
-    this.follow()
+    this.initialSnapPending = false
+    const element = this.element
+    if (!element) return
+    this.cancel()
+    this.apply(element, Math.max(0, element.scrollHeight - element.clientHeight))
+    this.lastObservedTop = element.scrollTop
+  }
+
+  /**
+   * Brings the beginning of a new turn into a comfortable visible position
+   * (user message + thinking indicator), preserving the response start anchor.
+   */
+  pinTurnStart(turnElement: HTMLElement): void {
+    const element = this.element
+    if (!element) return
+    this.initialSnapPending = false
+    this.pinned = true
+    this.cancel()
+    const scrollerRect = element.getBoundingClientRect()
+    const turnRect = turnElement.getBoundingClientRect()
+    const turnTop = element.scrollTop + (turnRect.top - scrollerRect.top)
+    const target = Math.max(0, turnTop - TURN_START_OFFSET_PX)
+    this.apply(element, target)
+    this.lastObservedTop = element.scrollTop
   }
 
   /** Content or container geometry changed (text, cards, images, composer). */
@@ -187,6 +260,24 @@ export class SmoothScrollFollower {
     this.lastTime = null
   }
 
+  private currentTarget(element: HTMLElement): number {
+    const anchor = this.anchorResolver?.() ?? null
+    if (!anchor) {
+      return Math.max(0, element.scrollHeight - element.clientHeight)
+    }
+    const scrollerRect = element.getBoundingClientRect()
+    const anchorRect = anchor.getBoundingClientRect()
+    const revealedBottom = element.scrollTop + (anchorRect.bottom - scrollerRect.top)
+    return computeFollowTarget(
+      {
+        scrollTop: element.scrollTop,
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      },
+      revealedBottom,
+    )
+  }
+
   private readonly step = (now: number): void => {
     this.frame = null
     const element = this.element
@@ -194,10 +285,11 @@ export class SmoothScrollFollower {
       this.lastTime = null
       return
     }
-    const target = Math.max(0, element.scrollHeight - element.clientHeight)
+    const target = Math.max(element.scrollTop, this.currentTarget(element))
     if (this.isReducedMotion()) {
       this.apply(element, target)
       this.lastTime = null
+      this.lastObservedTop = element.scrollTop
       return
     }
     const last = this.lastTime
@@ -205,7 +297,8 @@ export class SmoothScrollFollower {
     const dt = last === null ? 1 / 60 : (now - last) / 1000
     const next = easeScrollPosition(this.position, target, dt)
     this.apply(element, next)
-    if (next !== target) {
+    this.lastObservedTop = element.scrollTop
+    if (Math.abs(next - target) > 0.5) {
       this.frame = requestAnimationFrame(this.step)
     } else {
       this.lastTime = null
