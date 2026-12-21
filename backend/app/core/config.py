@@ -90,6 +90,11 @@ class AppSettings(BaseSettings):
     ai_proposal_max_entries: int = Field(default=256, ge=1, le=10000)
     ai_guest_requests_per_minute: int = Field(default=6, ge=1, le=120)
     ai_user_requests_per_minute: int = Field(default=20, ge=1, le=240)
+    # Explicit allowlist of remote catalog media origins (scheme://host[:port])
+    # accepted for visual-search candidate covers. Empty by default: managed
+    # local media works without network access and arbitrary URLS stored in
+    # database records are never trusted.
+    ai_trusted_image_origins: list[str] = Field(default_factory=list)
 
     @property
     def effective_delegation_tool_timeout(self) -> float:

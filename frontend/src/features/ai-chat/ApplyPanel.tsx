@@ -9,7 +9,6 @@ import {
   targetHasChanges,
   targetFromChangeSet,
   targetFromProposal,
-  type AppliedAcknowledgement,
   type ApplyOutcome,
   type ApplyTarget,
 } from './applyProposal'
@@ -53,11 +52,9 @@ export function ApplyPanel(props: ApplyPanelProps) {
   const [pending, setPending] = useState<ApplyTarget | null>(null)
   const [pendingUpdatedTotal, setPendingUpdatedTotal] = useState<number | null>(null)
   const [expiredLocal, setExpiredLocal] = useState(false)
-  /** Local changes stay applied; only the server confirmation is pending. */
-  const [ackFailure, setAckFailure] = useState<
-    Extract<AppliedAcknowledgement, { status: 'failed' }> | null
-  >(null)
-  const [ackBusy, setAckBusy] = useState(false)
+  const setPendingAcknowledgement = useAIChatStore(
+    (state) => state.setPendingAcknowledgement,
+  )
   /** Synchronous guard: rapid repeated clicks can never start two applications. */
   const busyRef = useRef(false)
 
@@ -99,50 +96,25 @@ export function ApplyPanel(props: ApplyPanelProps) {
     }
     setOutcome(result)
     if (result.status === 'applied') {
-      // A successful local mutation is kept even when the server
-      // acknowledgement failed; the failure is shown truthfully with a retry.
+      // A successful local mutation is kept even when the server acknowledgement
+      // failed. The pending acknowledgement lives in the application-level store
+      // so it survives closing the chat and navigating to the configurator.
       const ack = result.acknowledgement
-      setAckFailure(ack && ack.status === 'failed' ? ack : null)
-      finishApplied()
-    } else {
-      setAckFailure(null)
-    }
-  }
-
-  const retryAcknowledgement = async () => {
-    if (!ackFailure || ackBusy) return
-    setAckBusy(true)
-    try {
-      const response = await confirmApplied.mutateAsync({
-        ...ackFailure.request,
-        confirmationToken:
-          ackFailure.confirmationToken ?? ackFailure.request.confirmationToken ?? null,
-      })
-      if (response.applied) {
-        setAckFailure(null)
-      } else {
-        setAckFailure({
-          status: 'failed',
-          code: response.code ?? 'not_applied',
-          priceChanged: response.priceChanged,
-          updatedTotalRub: response.totalPriceRub,
-          confirmationToken: response.confirmationToken,
-          request: ackFailure.request,
+      if (ack && ack.status === 'failed') {
+        setPendingAcknowledgement({
+          proposalId: ack.request.proposalId,
+          code: ack.code,
+          priceChanged: ack.priceChanged,
+          updatedTotalRub: ack.updatedTotalRub,
+          confirmationToken: ack.confirmationToken,
+          request: ack.request,
+          draftId: ack.request.draftId ?? null,
+          retrying: false,
         })
+      } else {
+        setPendingAcknowledgement(null)
       }
-    } catch (error) {
-      const status = (error as { status?: unknown } | null)?.status
-      setAckFailure({
-        ...ackFailure,
-        code:
-          status === 401 || status === 403
-            ? 'unauthorized'
-            : typeof status === 'number' && status !== 0
-              ? 'server_error'
-              : 'network',
-      })
-    } finally {
-      setAckBusy(false)
+      finishApplied()
     }
   }
 
@@ -163,7 +135,6 @@ export function ApplyPanel(props: ApplyPanelProps) {
       return
     }
     if (!requireConfirmation) setPending(null)
-    setAckFailure(null)
     busyRef.current = true
     setBusy(true)
     try {
@@ -297,7 +268,8 @@ export function ApplyPanel(props: ApplyPanelProps) {
     view.status === 'applied_missing' || view.status === 'applied_conflicts'
 
   // Confirmation dialog description for a price change is shown as extra rows.
-  const expectedBefore = pending?.expectedTotalRub ?? pending?.totalPriceRub ?? null
+  const expectedBefore =
+    pending?.expectedTotalRub ?? pending?.currentTotalRub ?? pending?.totalPriceRub ?? null
   const priceChangedInDialog =
     pendingUpdatedTotal !== null &&
     expectedBefore !== null &&
@@ -413,32 +385,6 @@ export function ApplyPanel(props: ApplyPanelProps) {
               : t('ai_chat.apply.alreadyAppliedChanges')
             : t('ai_chat.apply.noChanges')}
         </p>
-      )}
-      {ackFailure && (
-        <div className="pc-ai-apply__note" data-tone="error" role="alert">
-          <p>
-            {ackFailure.priceChanged && ackFailure.updatedTotalRub !== null
-              ? t('ai_chat.apply.confirmationPriceChanged', {
-                  price: formatPrice(ackFailure.updatedTotalRub),
-                })
-              : ackFailure.code === 'unauthorized'
-                ? t('ai_chat.apply.confirmationUnauthorized')
-                : ackFailure.code === 'stale_validation' ||
-                    ackFailure.code === 'proposal_expired'
-                  ? t('ai_chat.apply.confirmationStale')
-                  : ackFailure.code === 'network'
-                    ? t('ai_chat.apply.confirmationNetwork')
-                    : t('ai_chat.apply.confirmationPending')}
-          </p>
-          <button
-            type="button"
-            className="pc-ai-button pc-ai-button--secondary"
-            onClick={() => void retryAcknowledgement()}
-            disabled={ackBusy}
-          >
-            {t('ai_chat.apply.confirmationRetry')}
-          </button>
-        </div>
       )}
       {outcome?.status === 'stale' && (
         <p className="pc-ai-apply__note" data-tone="error" role="status">

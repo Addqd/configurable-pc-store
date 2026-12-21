@@ -2,10 +2,15 @@ import { create } from 'zustand'
 import { z } from 'zod'
 import type { SessionPhase } from '../../stores/accountStore'
 import { getLanguage } from '../../i18n'
-import { releaseAllAttachmentPreviews, releaseAttachmentPreviews } from './attachments'
+import {
+  getAttachmentFile,
+  releaseAllAttachmentPreviews,
+  releaseAttachmentPreviews,
+} from './attachments'
 import { aguiAdapter, isAbortError } from './aguiAdapter'
 import { chatResultSnapshotSchema, emptyDraftSnapshot } from './contracts'
 import { latestAppliedSnapshotContext } from './undoProposal'
+import type { ProposalAppliedReport } from './applyProposal'
 import { useBuilderStore } from '../../stores/builderStore'
 import { BUILDER_SLOTS } from './types'
 import type {
@@ -101,7 +106,7 @@ const snapshotSchema = z.object({
   messages: z.array(messageSchema).max(AI_CHAT_LIMITS.messages),
   conversation: z
     .object({
-      offeredProductIds: z.array(z.number().int().positive()).max(6),
+      offeredProductIds: z.array(z.number().int().positive()).max(12),
       pendingProposalId: z.string().max(128).nullable(),
       pendingOperation: z
         .enum(['general', 'review', 'new_build', 'modify_slots', 'rollback'])
@@ -175,6 +180,29 @@ export interface SendInput {
   attachments?: ChatAttachment[]
 }
 
+/**
+ * Transient server acknowledgement still pending for an already applied local
+ * draft mutation.
+ *
+ * The local configuration is already changed; only the server-side registry
+ * confirmation failed. This record lives in the application-level store so it
+ * survives closing the chat and navigating to the configurator, and it is
+ * memory-only: the confirmation token is never persisted in browser storage or
+ * in the conversation history.
+ */
+export interface PendingProposalAcknowledgement {
+  proposalId: string
+  code: string
+  priceChanged: boolean
+  updatedTotalRub: number | null
+  confirmationToken: string | null
+  /** Exact report to resend — retrying never repeats the local mutation. */
+  request: ProposalAppliedReport
+  draftId: string | null
+  /** True while one retry request is in flight (prevents duplicates). */
+  retrying: boolean
+}
+
 export interface AIChatState {
   /** Presentation state only — not persisted, a reload starts from the launcher. */
   mode: ChatMode
@@ -196,6 +224,8 @@ export interface AIChatState {
   pendingRunId: string | null
   /** Bounded structured context of the last verified products/proposal. */
   conversation: ConversationContextModel
+  /** Transient, memory-only pending server acknowledgement (never persisted). */
+  pendingAcknowledgement: PendingProposalAcknowledgement | null
 
   open: () => void
   close: () => void
@@ -205,6 +235,17 @@ export interface AIChatState {
   toggleActivities: (messageId: string) => void
   /** Marks the pending proposal as actually applied (for the next turns). */
   markProposalApplied: (proposalId: string) => void
+  /** Stores or clears the transient pending acknowledgement. */
+  setPendingAcknowledgement: (ack: PendingProposalAcknowledgement | null) => void
+  /**
+   * Atomically claims the single retry slot. Returns the pending record when the
+   * retry may start, or `null` when nothing is pending or one is already running.
+   */
+  beginAcknowledgementRetry: () => PendingProposalAcknowledgement | null
+  /** Applies the retry outcome (`null` clears the transient state). */
+  settleAcknowledgementRetry: (
+    patch: Partial<PendingProposalAcknowledgement> | null,
+  ) => void
   /** Loads the snapshot of this owner, or clears everything that belongs to another one. */
   hydrateFor: (phase: SessionPhase, accountId: string | null) => void
   /** Sends a message and starts one mock run. Returns the run id, or `null`. */
@@ -269,7 +310,7 @@ function conversationFromMessages(messages: readonly ChatMessage[]): Conversatio
       if (result.kind === 'products' && result.products.length > 0) {
         return {
           ...emptyConversationContext(),
-          offeredProductIds: result.products.slice(0, 6).map((item) => item.productId),
+          offeredProductIds: result.products.slice(0, 12).map((item) => item.productId),
         }
       }
       if (result.kind === 'build_proposal') {
@@ -384,7 +425,7 @@ function conversationAfterResult(
   if (result.kind === 'products') {
     return {
       ...current,
-      offeredProductIds: result.products.slice(0, 6).map((item) => item.productId),
+      offeredProductIds: result.products.slice(0, 12).map((item) => item.productId),
     }
   }
   if (result.kind === 'build_proposal') {
@@ -428,6 +469,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
   draft: '',
   pendingRunId: null,
   conversation: emptyConversationContext(),
+  pendingAcknowledgement: null,
 
   open: () => set({ mode: 'compact' }),
   close: () => set({ mode: 'closed' }),
@@ -461,6 +503,30 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
     persist()
   },
 
+  setPendingAcknowledgement: (ack) => {
+    set({
+      pendingAcknowledgement: ack ? { ...ack, retrying: ack.retrying === true } : null,
+    })
+  },
+
+  beginAcknowledgementRetry: () => {
+    const current = get().pendingAcknowledgement
+    if (!current || current.retrying) return null
+    const next: PendingProposalAcknowledgement = { ...current, retrying: true }
+    set({ pendingAcknowledgement: next })
+    return next
+  },
+
+  settleAcknowledgementRetry: (patch) => {
+    if (patch === null) {
+      set({ pendingAcknowledgement: null })
+      return
+    }
+    const current = get().pendingAcknowledgement
+    if (!current) return
+    set({ pendingAcknowledgement: { ...current, ...patch, retrying: false } })
+  },
+
   retryFailedRun: (messageId) => {
     const state = get()
     if (!state.ready || state.pendingRunId) return null
@@ -469,8 +535,22 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
     const failed = state.messages[index]
     const user = state.messages[index - 1]
     if (failed.role !== 'assistant' || user.role !== 'user') return null
+    // The transient File of a photograph is released after processing. Retrying
+    // an image request must never silently become a text-only request.
+    const imageAttachment = user.attachments.find((item) => item.kind === 'image')
+    if (imageAttachment && !getAttachmentFile(imageAttachment.id)) {
+      set({
+        messages: replaceMessage(state.messages, failed.id, (message) => ({
+          ...message,
+          errorKey: 'ai_chat.errors.imageReattachRequired',
+          retryable: false,
+        })),
+      })
+      persist()
+      return null
+    }
     const prompt = (failed.retryPrompt ?? user.text).trim()
-    if (!prompt) return null
+    if (!prompt && !imageAttachment) return null
     const runId = nextId('run')
     const now = Date.now()
     const assistantMessage: ChatMessage = {
@@ -542,6 +622,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
           draft: '',
           pendingRunId: null,
           conversation: emptyConversationContext(),
+          pendingAcknowledgement: null,
         })
       }
       return
@@ -564,6 +645,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         draft: '',
         pendingRunId: null,
         conversation: emptyConversationContext(),
+        pendingAcknowledgement: null,
       })
       return
     }
@@ -625,6 +707,8 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       draft: '',
       pendingRunId: null,
       conversation: emptyConversationContext(),
+      // An ownership change clears any pending confirmation token.
+      pendingAcknowledgement: null,
     })
     if (snapshot) clearSnapshot()
   },
@@ -723,6 +807,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       pendingRunId: null,
       threadId: nextId('thread'),
       conversation: emptyConversationContext(),
+      pendingAcknowledgement: null,
     })
     persist()
   },
@@ -904,7 +989,7 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
     abortActiveRun()
     runTiming = null
     releaseAllAttachmentPreviews()
-    set({ messages: [], draft: '', pendingRunId: null, mode: 'closed' })
+    set({ messages: [], draft: '', pendingRunId: null, mode: 'closed', pendingAcknowledgement: null })
   },
 }))
 
@@ -928,5 +1013,6 @@ export function resetAIChatStore(): void {
     draft: '',
     pendingRunId: null,
     conversation: emptyConversationContext(),
+    pendingAcknowledgement: null,
   })
 }

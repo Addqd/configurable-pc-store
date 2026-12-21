@@ -2068,3 +2068,48 @@
     animation: none;
   }
 }
+
+/* Pending server acknowledgement of an applied proposal (destination page). */
+.pc-ai-ack {
+  position: fixed;
+  top: 88px;
+  right: 24px;
+  z-index: 63;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, calc(100vw - 48px));
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--color-danger);
+  background: var(--pc-ai-panel-bg);
+  color: var(--color-text-primary);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+}
+
+.pc-ai-ack__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-ai-ack__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.pc-ai-ack__message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.pc-ai-ack__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}

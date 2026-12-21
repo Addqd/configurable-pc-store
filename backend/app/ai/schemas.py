@@ -769,6 +769,7 @@ class CatalogTask(StrictModel):
         "explicit",
         "current_draft",
         "last_proposal",
+        "previous_configuration",
         "offered_alternatives",
         "saved_build",
     ] = "auto"
@@ -813,6 +814,7 @@ class CatalogResult(StrictModel):
             "explicit_ids",
             "current_draft",
             "last_proposal",
+            "previous_configuration",
             "offered_alternatives",
             "saved_build",
             "visual_search",
@@ -875,9 +877,9 @@ class VisualSearchSummary(StrictModel):
     candidates_considered: int = 0
     exact_ids: list[int] = Field(default_factory=list, max_length=12)
     similar_ids: list[int] = Field(default_factory=list, max_length=12)
-    stage: Literal["ok", "recognition_failed", "no_candidates", "comparison_failed"] = (
-        "ok"
-    )
+    stage: Literal[
+        "ok", "recognition_failed", "no_candidates", "comparison_failed", "timeout"
+    ] = "ok"
     notes: list[str] = Field(default_factory=list, max_length=6)
 
 

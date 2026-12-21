@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from app.ai.guards import StoredCatalogSet
+from app.ai.proposals import proposal_registry
 from app.ai.schemas import CatalogResult, CatalogTask, ProductReference
 from app.ai.skills.catalog.product_search.handler import to_product_reference
 from app.schemas.build import VALID_SLOTS
@@ -55,6 +56,16 @@ def _draft_ids(deps: Any) -> list[int]:
 
 
 def _last_proposal_ids(deps: Any) -> list[int]:
+    """Most recent proposed configuration of THIS owner, never the undo snapshot.
+
+    Resolution order: the proposal produced in the current run, then the
+    owner-scoped registry record identified through `pending_proposal_id` (which
+    works before the proposal is applied), then a validated post-application
+    snapshot only when it still represents the same intended proposal (the
+    configurator currently holds exactly that configuration).
+    `previous_snapshot` is the configuration BEFORE application (the undo
+    snapshot) and is never used as the last proposal.
+    """
     results = getattr(deps, "results", None)
     if results is not None:
         proposal = results.get("builder", "build_proposal")
@@ -69,10 +80,39 @@ def _last_proposal_ids(deps: Any) -> list[int]:
             ordered = _slot_ordered(by_slot)
             if ordered:
                 return ordered
-    previous = getattr(deps, "previous_snapshot", None)
-    if previous is not None:
-        return _slot_ordered(previous.slots.as_dict())
+    context = getattr(deps, "request_context", None)
+    conversation = getattr(context, "conversation", None)
+    pending_id = getattr(conversation, "pending_proposal_id", None)
+    owner_scope = getattr(deps, "owner_scope", None)
+    if isinstance(pending_id, str) and pending_id and owner_scope:
+        record = proposal_registry.get(pending_id, owner_scope)
+        if record is not None:
+            ordered = _slot_ordered(record.target_slots)
+            if ordered:
+                return ordered
+    # Applied proposal post snapshot: accepted only when the live draft equals
+    # that post-application configuration (same intended proposal).
+    post = getattr(deps, "previous_post_snapshot", None)
+    draft = getattr(deps, "draft_snapshot", None)
+    if (
+        isinstance(pending_id, str)
+        and pending_id
+        and post is not None
+        and draft is not None
+        and draft.slots.as_dict() == post.slots.as_dict()
+    ):
+        ordered = _slot_ordered(post.slots.as_dict())
+        if ordered:
+            return ordered
     return []
+
+
+def _previous_configuration_ids(deps: Any) -> list[int]:
+    """Configuration the customer had BEFORE the applied proposal (undo snapshot)."""
+    previous = getattr(deps, "previous_snapshot", None)
+    if previous is None:
+        return []
+    return _slot_ordered(previous.slots.as_dict())
 
 
 def _offered_ids(deps: Any) -> list[int]:
@@ -126,6 +166,13 @@ def resolve_task_reference_ids(
     if source == "last_proposal":
         ids = _last_proposal_ids(deps)[:MAX_REFERENCE_IDS]
         return ids, "last_proposal", (None if ids else "last_proposal_empty")
+    if source == "previous_configuration":
+        ids = _previous_configuration_ids(deps)[:MAX_REFERENCE_IDS]
+        return (
+            ids,
+            "previous_configuration",
+            (None if ids else "previous_configuration_empty"),
+        )
     if source == "offered_alternatives":
         ids = _offered_ids(deps)[:MAX_REFERENCE_IDS]
         return (
@@ -158,6 +205,7 @@ def load_reference_products(
         "explicit_ids",
         "current_draft",
         "last_proposal",
+        "previous_configuration",
         "offered_alternatives",
         "saved_build",
         "visual_search",

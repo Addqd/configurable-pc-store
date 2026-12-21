@@ -95,19 +95,42 @@ class AgentLimits:
 
 @dataclass
 class ModelCallDiagnostics:
-    """Per-request, per-agent diagnostics attached to every provider attempt."""
+    """Per-request, per-agent diagnostics attached to every provider attempt.
+
+    Specialist counters (`request_seq`, `tool_calls`, `request_limit`,
+    `tool_calls_limit`) describe only the current specialist/stage context,
+    while `aggregate_*` fields describe the whole customer request budget, so
+    the two are never mixed in logs or telemetry.
+    """
 
     run_id: str
     agent: str
     stage: str = "model_request"
+    # Provider attempts of THIS specialist/stage context.
     request_seq: int = 0
+    # Tool calls charged by this specialist context (specialist-scoped).
     tool_calls: int = 0
     request_limit: int = 0
     tool_calls_limit: int = 0
+    # Whole-request aggregate usage across all agents (from RunBudget).
+    aggregate_requests_used: int = 0
+    aggregate_tool_calls_used: int = 0
+    aggregate_request_limit: int = 0
+    aggregate_tool_call_limit: int = 0
     results_available: bool = False
     # Time that must still be available after this attempt for the final answer.
     reserve_seconds: float = 0.0
     budget: RunBudget | None = None
+
+    def sync_from_budget(self) -> None:
+        """Refresh the aggregate snapshot from the live whole-request budget."""
+        if self.budget is None:
+            return
+        snapshot = self.budget.snapshot()
+        self.aggregate_requests_used = int(snapshot["requests_used"])
+        self.aggregate_tool_calls_used = int(snapshot["tool_calls_used"])
+        self.aggregate_request_limit = int(snapshot["max_total_requests"])
+        self.aggregate_tool_call_limit = int(snapshot["max_total_tool_calls"])
 
 
 class DelegationRejected(DelegationBudgetExceeded):
@@ -373,7 +396,9 @@ class RunResultStore:
             "catalog_products",
             "catalog_reference",
             "catalog_search_results",
+            "catalog_search_record",
             "catalog_visual_results",
+            "catalog_visual_result",
             "value_comparison",
             "budget_assessment",
             "price_snapshot",
@@ -410,9 +435,46 @@ class RunResultStore:
         self.put("catalog", "catalog_products", list(record.products))
         self.put("catalog", "catalog_reference", record)
 
-    def put_catalog_search(self, products: list[Any]) -> None:
-        """Generic search results never overwrite the verified reference set."""
-        self.put("catalog", "catalog_search_results", list(products))
+    def put_catalog_search(
+        self,
+        products: list[Any],
+        *,
+        query: str | None = None,
+        task: str = "",
+        complete: bool = True,
+    ) -> None:
+        """Record one ordinary catalog search under its own purpose record.
+
+        Generic searches never overwrite the verified reference set and never
+        merge with it; recovery reads only this purpose record for a failed
+        ordinary search. The record is bound to this run and owner scope.
+        """
+        items = list(products)
+        ids = tuple(
+            pid
+            for pid in (getattr(item, "product_id", None) for item in items)
+            if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
+        )
+        self.put("catalog", "catalog_search_results", items)
+        self.put(
+            "catalog",
+            "catalog_search_record",
+            StoredCatalogSet(
+                purpose="ordinary_search",
+                source="search",
+                product_ids=ids,
+                products=tuple(items),
+                complete=complete,
+                missing_ids=(),
+                status="success" if items else "empty",
+                task=(query or task or "")[:200],
+            ),
+        )
+
+    def catalog_search(self) -> StoredCatalogSet | None:
+        """Purpose-aware record of the last ordinary catalog search."""
+        value = self.get("catalog", "catalog_search_record")
+        return value if isinstance(value, StoredCatalogSet) else None
 
     def catalog_reference(self) -> StoredCatalogSet | None:
         value = self.get("catalog", "catalog_reference")

@@ -119,8 +119,17 @@ export interface ApplyTarget {
   frozenConfirmation?: boolean
   /** True for a controlled restoration of a verified applied proposal. */
   restore?: boolean
-  /** Expected total shown before restoration; a changed price needs confirmation. */
+  /**
+   * Total previously shown to the customer (the originally offered total, or the
+   * last amount they saw in the price-change dialog). Never overwritten by a
+   * fresher validated amount, so the dialog can always display before → after.
+   */
   expectedTotalRub?: number | null
+  /**
+   * Fresh validated total of the current validation round. Kept separate from
+   * the originally offered total so a price change never destroys the offer.
+   */
+  currentTotalRub?: number | null
   /**
    * Amount the customer explicitly confirmed in the confirmation dialog. When
    * the validated total no longer matches it, the confirmation is invalid and
@@ -442,6 +451,7 @@ export function buildRestoreTarget(
     kind: 'proposal',
     restore: true,
     expectedTotalRub: view.record?.intendedTotalRub ?? null,
+    currentTotalRub: null,
   }
 }
 
@@ -461,9 +471,14 @@ export function buildValidationRequest(
     allowed_slots: target.allowedSlots ?? [],
     removal_allowed: target.removalAllowed ?? false,
   }
-  if (target.totalPriceRub !== null) request.expected_total_rub = target.totalPriceRub
+  // The exact amount the customer is looking at: the explicit confirmation when
+  // one exists, otherwise the freshest validated total, otherwise the offer.
   if (typeof target.confirmedTotalRub === 'number') {
     request.expected_total_rub = target.confirmedTotalRub
+  } else if (typeof target.currentTotalRub === 'number') {
+    request.expected_total_rub = target.currentTotalRub
+  } else if (target.totalPriceRub !== null) {
+    request.expected_total_rub = target.totalPriceRub
   }
   if (target.budgetMaxRub !== null && target.budgetMaxRub !== undefined) {
     request.max_total_rub = target.budgetMaxRub
@@ -708,10 +723,18 @@ export async function applyTarget(
     typeof target.confirmedTotalRub === 'number' ? target.confirmedTotalRub : null
   const priceChangedResponse =
     response.priceChanged || response.code === 'changed_price'
+  // The amount the customer last saw: their explicit confirmation, or the amount
+  // previously displayed (the offer). The fresh validated total never overwrites
+  // it, so a price change always shows previous → current.
+  const previousTotal =
+    confirmedAmount ?? target.expectedTotalRub ?? target.totalPriceRub ?? null
   if (
-    confirmedAmount !== null &&
-    (priceChangedResponse || response.totalPriceRub !== confirmedAmount)
+    priceChangedResponse ||
+    (confirmedAmount !== null && response.totalPriceRub !== confirmedAmount)
   ) {
+    // A changed price is never applied silently and never reported as a plain
+    // invalid target: the customer sees both totals and must confirm the fresh
+    // amount explicitly. Any earlier confirmation is invalidated here.
     return {
       status: 'needs_confirmation',
       conflicts,
@@ -720,17 +743,15 @@ export async function applyTarget(
       productNames: validatedNames,
       target: {
         ...target,
-        totalPriceRub: response.totalPriceRub,
-        expectedTotalRub: response.totalPriceRub,
+        // `totalPriceRub` stays the originally offered total.
+        currentTotalRub: response.totalPriceRub,
+        expectedTotalRub: previousTotal,
         confirmedTotalRub: null,
         draftId: target.draftId ?? draftId,
         baseRevision: revision,
         frozenConfirmation: false,
       },
     }
-  }
-  if (response.priceChanged || response.code === 'changed_price') {
-    return { status: 'invalid', code: 'changed_price', reasons: response.reasons }
   }
   if (!response.valid) {
     return {
@@ -762,6 +783,11 @@ export async function applyTarget(
         ...target,
         draftId: target.draftId ?? draftId,
         baseRevision: revision,
+        currentTotalRub: response.totalPriceRub,
+        // The dialog always compares the amount previously shown with the fresh one.
+        expectedTotalRub: priceDiffers
+          ? (target.expectedTotalRub ?? target.totalPriceRub)
+          : target.expectedTotalRub,
         // The confirmation is bound to the exact amount shown right now.
         confirmedTotalRub: response.totalPriceRub,
         frozenConfirmation: true,

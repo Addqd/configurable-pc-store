@@ -72,21 +72,28 @@ class CountingModel(WrapperModel):
         if diag is not None and diag.budget is not None:
             remaining = round(diag.budget.remaining(), 2)
             elapsed = round(diag.budget.elapsed(), 2)
+            diag.sync_from_budget()
         else:
             remaining = -1.0
             elapsed = -1.0
         logger.info(
-            "uxo_model_request run_id=%s agent=%s stream=%s attempt=%d "
-            "request_seq=%d/%d tool_calls=%d/%d remaining_s=%.2f elapsed_s=%.2f "
-            "results_available=%s temp_used=%d",
+            "uxo_model_request run_id=%s agent=%s stage=%s stream=%s attempt=%d "
+            "specialist_requests=%d/%d specialist_tools=%d/%d "
+            "aggregate_requests=%d/%d aggregate_tools=%d/%d "
+            "remaining_s=%.2f elapsed_s=%.2f results_available=%s temp_used=%d",
             run_id,
             agent,
+            diag.stage if diag else "-",
             "true" if stream else "false",
             attempt,
             diag.request_seq if diag else 0,
             diag.request_limit if diag else 0,
             diag.tool_calls if diag else 0,
             diag.tool_calls_limit if diag else 0,
+            diag.aggregate_requests_used if diag else 0,
+            diag.aggregate_request_limit if diag else 0,
+            diag.aggregate_tool_calls_used if diag else 0,
+            diag.aggregate_tool_call_limit if diag else 0,
             remaining,
             elapsed,
             bool(diag.results_available) if diag else False,

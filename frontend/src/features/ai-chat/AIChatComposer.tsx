@@ -26,7 +26,12 @@ interface AIChatComposerProps {
   processing: boolean
   /** Localized placeholder of the active panel mode. */
   placeholder: string
-  onSend: (input: { text: string; attachments: ChatAttachment[] }) => void
+  /**
+   * Starts a run. Returns `null` when the send was rejected (for example a run
+   * is already pending), so the composer keeps the attachment instead of
+   * losing it.
+   */
+  onSend: (input: { text: string; attachments: ChatAttachment[] }) => string | null | void
   onCancel: () => void
   /**
    * Incremented by the panel when the input must take the keyboard (the
@@ -66,8 +71,18 @@ export function AIChatComposer({
   useEffect(() => {
     attachmentsRef.current = attachments
   }, [attachments])
+  /**
+   * Bumped whenever a pending selection is superseded (newer pick, removal,
+   * send, unmount) so an asynchronous decode result can never be applied late.
+   */
+  const selectionSeq = useRef(0)
+  const mountedRef = useRef(true)
   useEffect(
-    () => () => releaseAttachmentPreviews(attachmentsRef.current.map((item) => item.attachment.id)),
+    () => () => {
+      mountedRef.current = false
+      selectionSeq.current += 1
+      releaseAttachmentPreviews(attachmentsRef.current.map((item) => item.attachment.id))
+    },
     [],
   )
 
@@ -105,22 +120,30 @@ export function AIChatComposer({
     // Let the same file be chosen again after it was rejected or removed.
     event.target.value = ''
     if (files.length === 0) return
+    const seq = selectionSeq.current + 1
+    selectionSeq.current = seq
     // One photograph per request: choosing a new one replaces the previous
     // attachment and revokes its preview immediately.
-    let base = attachments
-    if (attachments.length >= AI_ATTACHMENT_MAX_COUNT) {
-      releaseAttachmentPreviews(attachments.map((item) => item.attachment.id))
-      base = []
+    const existing = attachmentsRef.current
+    const replacing = existing.length >= AI_ATTACHMENT_MAX_COUNT
+    if (replacing) {
+      releaseAttachmentPreviews(existing.map((item) => item.attachment.id))
+      setAttachments([])
     }
-    const selection = await selectAttachmentFilesChecked(files, base.length)
-    setAttachments((current) => [
-      ...(attachments.length >= AI_ATTACHMENT_MAX_COUNT ? [] : current),
-      ...selection.items,
-    ])
+    const baseCount = replacing ? 0 : existing.length
+    const selection = await selectAttachmentFilesChecked(files, baseCount)
+    if (!mountedRef.current || seq !== selectionSeq.current) {
+      // A newer pick, a removal, a send, a conversation reset or unmount
+      // superseded this decode: release its previews and File references.
+      releaseAttachmentPreviews(selection.items.map((item) => item.attachment.id))
+      return
+    }
+    setAttachments((current) => [...(replacing ? [] : current), ...selection.items])
     setRejections(selection.rejections)
   }
 
   const removeAttachment = (id: string) => {
+    selectionSeq.current += 1
     releaseAttachmentPreviews([id])
     setAttachments((current) => current.filter((item) => item.attachment.id !== id))
   }
@@ -129,7 +152,10 @@ export function AIChatComposer({
     if (processing) return
     const text = draft.trim()
     if (!text && attachments.length === 0) return
-    onSend({ text, attachments: attachments.map((item) => item.attachment) })
+    const sent = onSend({ text, attachments: attachments.map((item) => item.attachment) })
+    // A rejected send (for example a run already pending) keeps the attachment.
+    if (sent === null) return
+    selectionSeq.current += 1
     // The previews now belong to the sent message, so they are kept, not revoked.
     setAttachments([])
     setRejections([])

@@ -196,6 +196,53 @@ COMPARISON_CONTEXT_MARKERS = (
     "of them",
     "of these",
 )
+# An explicit request to find an identical or visually similar store product.
+# A photograph alone (or one of these words alone) is not enough: both are needed.
+VISUAL_SEARCH_MARKERS = (
+    "похож",
+    "такой же",
+    "такую же",
+    "такое же",
+    "такие же",
+    "идентичн",
+    "найди так",
+    "найти так",
+    "подбери так",
+    "что это за",
+    "что за модель",
+    "определи",
+    "распознай",
+    "по фото",
+    "на фото",
+    "с фото",
+    "similar",
+    "identical",
+    "same product",
+    "same model",
+    "find this",
+    "find a similar",
+    "looks like",
+    "recognize",
+    "identify",
+    "from the photo",
+    "in the photo",
+)
+
+
+def wants_visual_product_search(context: ChatRequestContext) -> bool:
+    """Consistent routing decision for native visual product search.
+
+    Requires BOTH an actually validated request-scoped photograph AND an
+    explicit request to find an identical or similar store product. Shared by
+    the mandatory routing plan, the orchestrator enforcement and the server
+    precomputation so there is exactly one decision.
+    """
+    if not getattr(context, "has_image_attachment", False):
+        return False
+    text = normalize_text(context.message or "")
+    if not text:
+        return False
+    return any(marker in text for marker in VISUAL_SEARCH_MARKERS)
 
 
 def _has(text: str, markers: tuple[str, ...]) -> bool:
@@ -250,6 +297,14 @@ def plan_required_execution(context: ChatRequestContext) -> RequiredExecution:
 
     # Native visual product search: a component photograph with a request for an
     # identical or visually similar store product is a Catalog responsibility.
+    # Qualifying visual search always takes priority over generic known-component
+    # reference inference.
+    if wants_visual_product_search(context):
+        return RequiredExecution(
+            intent="product_search",
+            mandatory=("catalog",),
+            requires_product_resolution=False,
+        )
     if getattr(context, "has_image_attachment", False):
         return RequiredExecution(
             intent="product_search",
@@ -391,4 +446,9 @@ def plan_required_execution(context: ChatRequestContext) -> RequiredExecution:
     return RequiredExecution(intent="general", mandatory=())
 
 
-__all__ = ["RequiredExecution", "is_financial_text", "plan_required_execution"]
+__all__ = [
+    "RequiredExecution",
+    "is_financial_text",
+    "plan_required_execution",
+    "wants_visual_product_search",
+]

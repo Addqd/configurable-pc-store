@@ -220,26 +220,88 @@ describe('deterministic configuration apply', () => {
     expect(validate).not.toHaveBeenCalled()
   })
 
-  it('rejects a backend-invalid or stale validation response', async () => {
+  it('asks for renewed confirmation when the validated price changed', async () => {
     const proposal = emptyProposal(
       [{ slot: 'gpu', productId: 2, product: card(2, 'gpu') }],
       selectionSignature(useBuilderStore.getState().selections),
     )
     const target = targetFromProposal(proposal)
-    const invalid = await applyTarget(target, {
+    const priceChanged = await applyTarget(target, {
       validate: async () => ({
         ...validResponse([card(2, 'gpu')], { gpu: 2 }),
         valid: false,
         code: 'changed_price',
         reasons: ['price_changed'],
+        priceChanged: true,
       }),
       requireConfirmation: true,
     })
-    expect(invalid).toEqual({
-      status: 'invalid',
-      code: 'changed_price',
-      reasons: ['price_changed'],
+    // The price change is never a silent apply and never a plain invalid result:
+    // the offer stays intact, the validated total is kept separately and the
+    // customer must confirm the fresh amount.
+    expect(priceChanged.status).toBe('needs_confirmation')
+    if (priceChanged.status !== 'needs_confirmation') {
+      throw new Error('expected needs_confirmation')
+    }
+    expect(priceChanged.updatedTotalRub).toBe(10000)
+    expect(priceChanged.target.totalPriceRub).toBe(20000)
+    expect(priceChanged.target.currentTotalRub).toBe(10000)
+    expect(priceChanged.target.expectedTotalRub).toBe(20000)
+    expect(priceChanged.target.confirmedTotalRub).toBeNull()
+    expect(useBuilderStore.getState().selections.gpu).toBeNull()
+    expect(undoSnapshotCount()).toBe(0)
+  })
+
+  it('invalidates a previous confirmation when the price changes again', async () => {
+    const proposal = emptyProposal(
+      [{ slot: 'gpu', productId: 2, product: card(2, 'gpu') }],
+      selectionSignature(useBuilderStore.getState().selections),
+    )
+    const target = targetFromProposal(proposal)
+    // The customer confirmed the amount 10000 in the dialog; the catalogue moved
+    // to 12000 before the confirmed request reached validation.
+    const confirmTarget = {
+      ...target,
+      expectedTotalRub: 20000,
+      currentTotalRub: 10000,
+      confirmedTotalRub: 10000,
+      frozenConfirmation: true,
+    }
+    const requests: ProposalValidationRequestModel[] = []
+    const result = await applyTarget(confirmTarget, {
+      validate: async (request) => {
+        requests.push(request)
+        return {
+          ...validResponse([card(2, 'gpu', 12000)], { gpu: 2 }),
+          valid: false,
+          code: 'changed_price',
+          reasons: ['price_changed'],
+          priceChanged: true,
+          totalPriceRub: 12000,
+        }
+      },
+      requireConfirmation: true,
     })
+    expect(requests[0].expected_total_rub).toBe(10000)
+    expect(result.status).toBe('needs_confirmation')
+    if (result.status !== 'needs_confirmation') throw new Error('expected needs_confirmation')
+    expect(result.updatedTotalRub).toBe(12000)
+    // Four separate values: offered / current validated / confirmed (cleared) / revision.
+    expect(result.target.totalPriceRub).toBe(20000)
+    expect(result.target.currentTotalRub).toBe(12000)
+    expect(result.target.expectedTotalRub).toBe(10000)
+    expect(result.target.confirmedTotalRub).toBeNull()
+    expect(result.target.baseRevision).toBe(useBuilderStore.getState().revision)
+    expect(useBuilderStore.getState().selections.gpu).toBeNull()
+    expect(undoSnapshotCount()).toBe(0)
+  })
+
+  it('rejects a stale validation response without applying anything', async () => {
+    const proposal = emptyProposal(
+      [{ slot: 'gpu', productId: 2, product: card(2, 'gpu') }],
+      selectionSignature(useBuilderStore.getState().selections),
+    )
+    const target = targetFromProposal(proposal)
     const stale = await applyTarget(target, {
       validate: async () => ({ ...validResponse([card(2, 'gpu')], { gpu: 2 }), stale: true }),
       requireConfirmation: true,

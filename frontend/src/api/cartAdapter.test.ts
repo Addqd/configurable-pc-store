@@ -3,6 +3,7 @@ import i18n from '../i18n'
 import { cartItems, orderFromServer } from './cartAdapter'
 import type { CartOut, OrderOut } from './generated/model'
 import type { RegularCartItem } from '../stores/cartStore'
+import { BUILD_COVER_FALLBACK } from '../utils/buildCover'
 
 const regularItem = (product: Record<string, unknown>) =>
   cartItems(cart(product))[0] as RegularCartItem
@@ -163,5 +164,94 @@ describe('custom build names', () => {
     } as OrderOut)
     expect(order.items[0].name).toBe(name)
     expect(order.items[0].components).toHaveLength(1)
+  })
+})
+
+describe('custom build cover rule in cart and order history', () => {
+  const orderItem = (overrides: Record<string, unknown>) => ({
+    id: 77,
+    kind: 'custom_build',
+    product_id: null,
+    saved_build_id: null,
+    sku_snapshot: null,
+    name_snapshot: 'Gaming PC',
+    image_url_snapshot: null,
+    unit_price: '18990.00',
+    quantity: 1,
+    line_total: '18990.00',
+    specs_snapshot: [],
+    components_snapshot: [
+      { slot: 'case', product_id: 7, product_name: 'Case', price: '5000.00' },
+    ],
+    ...overrides,
+  })
+
+  const order = (item: Record<string, unknown>) =>
+    orderFromServer({
+      id: 9,
+      user_id: 7,
+      status: 'completed_demo',
+      total_amount: '18990.00',
+      item_count: 1,
+      created_at: '2026-11-17T14:30:00Z',
+      items: [item],
+    } as OrderOut)
+
+  it('keeps the historical case photograph captured at checkout', () => {
+    const mapped = order(orderItem({ image_url_snapshot: '/media/case-old.png' }))
+    expect(mapped.items[0].image).toBe('/media/case-old.png')
+  })
+
+  it('shows constructor.png for a historical snapshot without a usable photo', () => {
+    expect(order(orderItem({})).items[0].image).toBe(BUILD_COVER_FALLBACK)
+    expect(
+      order(orderItem({ image_url_snapshot: '/api/v1/assets/product-placeholder.jpg' }))
+        .items[0].image,
+    ).toBe(BUILD_COVER_FALLBACK)
+  })
+
+  it('uses the shared rule for cart custom-build snapshots', () => {
+    const withCase = cartItems(
+      cartWith({
+        ...buildItem('X'),
+        build_snapshot: {
+          components: [{ slot: 'case', product_id: 7, product_name: 'Case', price: '5000.00' }],
+          total_price: '18990.00',
+          cover_image_url: '/media/case.png',
+        },
+      }),
+    )[0]
+    expect(withCase.image).toBe('/media/case.png')
+    const withoutCase = cartItems(cartWith(buildItem('X')))[0]
+    expect(withoutCase.image).toBe(BUILD_COVER_FALLBACK)
+  })
+
+  it('keeps ordinary catalog products on the existing placeholder behavior', () => {
+    const mapped = orderFromServer({
+      id: 10,
+      user_id: 7,
+      status: 'completed_demo',
+      total_amount: '1000.00',
+      item_count: 1,
+      created_at: '2026-11-17T14:30:00Z',
+      items: [
+        {
+          id: 78,
+          kind: 'product',
+          product_id: 7,
+          saved_build_id: null,
+          sku_snapshot: null,
+          name_snapshot: 'SSD',
+          image_url_snapshot: null,
+          unit_price: '1000.00',
+          quantity: 1,
+          line_total: '1000.00',
+          specs_snapshot: [],
+          components_snapshot: null,
+        },
+      ],
+    } as OrderOut)
+    // Ordinary products are never routed through the custom-build fallback.
+    expect(mapped.items[0].image).toBeUndefined()
   })
 })

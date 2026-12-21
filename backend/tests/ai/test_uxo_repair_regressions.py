@@ -925,13 +925,26 @@ def test_applied_endpoint_requires_token_and_detects_moved_prices(monkeypatch) -
         assert stale.json()["applied"] is False
         assert stale.json()["code"] == "stale_validation"
 
-        # The freshly validated amount is accepted.
+        # The freshly validated amount is accepted only with the verified
+        # post-application signature of the validated snapshot.
+        missing_signature = client.post(
+            "/api/v1/ai/proposals/applied",
+            json={
+                "proposal_id": record.proposal_id,
+                "confirmation_token": new_token,
+                "draft_revision": 2,
+            },
+            cookies=guest_cookie,
+        )
+        assert missing_signature.json()["applied"] is False
+        assert missing_signature.json()["code"] == "signature_mismatch"
         applied = client.post(
             "/api/v1/ai/proposals/applied",
             json={
                 "proposal_id": record.proposal_id,
                 "confirmation_token": new_token,
                 "draft_revision": 2,
+                "signature": signature,
             },
             cookies=guest_cookie,
         )

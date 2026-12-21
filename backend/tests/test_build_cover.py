@@ -42,11 +42,28 @@ def test_saved_build_without_case_or_with_placeholder_returns_none() -> None:
     assert resolve_build_cover_url(_build(PLACEHOLDER_URL, [case_item])) is None
 
 
-def test_saved_build_keeps_explicit_real_cover() -> None:
+def test_obsolete_stored_cover_never_overrides_the_selected_case() -> None:
+    # The saved configuration now holds a different case: the old stored image
+    # no longer describes the build and must not override the selected case.
     case_item = SimpleNamespace(slot="case", product=_product(7, "/media/case.png"))
     assert (
-        resolve_build_cover_url(_build("/media/custom-cover.png", [case_item]))
-        == "/media/custom-cover.png"
+        resolve_build_cover_url(_build("/media/old-case-cover.png", [case_item]))
+        == "/media/case.png"
+    )
+    # Without a case (or with an unusable case photo) the answer is None so the
+    # client shows constructor.png; an obsolete stored image is not a cover.
+    cpu_item = SimpleNamespace(slot="cpu", product=_product(1, "/media/cpu.png"))
+    assert (
+        resolve_build_cover_url(_build("/media/old-case-cover.png", [cpu_item])) is None
+    )
+    assert (
+        resolve_build_cover_url(
+            _build(
+                "/media/old-case-cover.png",
+                [SimpleNamespace(slot="case", product=_product(7, None))],
+            )
+        )
+        is None
     )
 
 

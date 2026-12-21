@@ -464,11 +464,18 @@ describe('apply lifecycle', () => {
         }),
       requireConfirmation: false,
     })
-    expect(price).toEqual({
-      status: 'invalid',
-      code: 'changed_price',
-      reasons: [],
-    })
+    // A changed price is never applied silently and is never a plain invalid
+    // result: both totals are shown and the fresh amount must be confirmed.
+    expect(price.status).toBe('needs_confirmation')
+    if (price.status !== 'needs_confirmation') {
+      throw new Error('expected needs_confirmation')
+    }
+    expect(price.updatedTotalRub).toBe(16990)
+    expect(price.target.totalPriceRub).toBe(93930)
+    expect(price.target.currentTotalRub).toBe(16990)
+    expect(price.target.confirmedTotalRub).toBeNull()
+    expect(useBuilderStore.getState().selections.storage?.id).toBe(4)
+    expect(undoSnapshotCount()).toBe(0)
 
     const unavailable = await applyTarget(target, {
       validate: async () => responseFor({ ...currentFixtureSlots(), storage: 8 }, []),

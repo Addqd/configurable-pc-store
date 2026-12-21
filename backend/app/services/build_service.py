@@ -36,19 +36,22 @@ def _product_cover(product: Product) -> str | None:
 def resolve_build_cover_url(build: SavedBuild) -> str | None:
     """Single cover-selection rule for a saved build.
 
-    Priority 1: an explicitly stored real cover; Priority 2: the cover
-    photograph of the case selected in the build. When neither is usable the
-    answer is None and the client shows the approved `constructor.png` fallback.
+    Priority 1: the usable cover photograph of the computer case currently
+    selected in the build. Priority 2: the approved `constructor.png` fallback
+    rendered by the client when no usable case photograph exists.
+
+    An obsolete stored `image_url` never overrides the currently selected case:
+    when the saved configuration changes, the old stored cover no longer
+    describes the build. The stored value is never substituted for it.
     """
-    stored = usable_cover_url(build.image_url)
-    if stored is not None:
-        return stored
     for item in build.items:
         if item.slot != "case" or item.product is None:
             continue
         case_cover = _product_cover(item.product)
         if case_cover is not None:
             return case_cover
+    # No usable case photograph: the client shows constructor.png. A stored
+    # leftover image is never substituted for it.
     return None
 
 

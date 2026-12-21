@@ -598,9 +598,13 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
             with ctx.deps.session_deps() as scoped:
                 page = search_catalog(filters, scoped)
             # Generic searches never overwrite the verified reference set of the
-            # current task; they are stored under their own key.
-            if page.items and ctx.deps.results is not None:
-                ctx.deps.results.put_catalog_search(list(page.items))
+            # current task; they are stored under their own purpose record (also
+            # when the verified result is empty, so recovery can tell a verified
+            # empty search from an unrecoverable failure).
+            if ctx.deps.results is not None:
+                ctx.deps.results.put_catalog_search(
+                    list(page.items), query=query or "", task=query or ""
+                )
             return CatalogResult(
                 products=page.items,
                 notes=page.notes,

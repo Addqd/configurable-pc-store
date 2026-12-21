@@ -60,7 +60,7 @@ from app.ai.guards import (
 from app.ai.model import default_model_settings, get_deepseek_model
 from app.ai.prompt_loader import compose_instructions
 from app.ai.requirements import parse_requirements
-from app.ai.routing import plan_required_execution
+from app.ai.routing import plan_required_execution, wants_visual_product_search
 from app.ai.schemas import (
     BuildChangeSet,
     BuilderResult,
@@ -75,6 +75,9 @@ from app.ai.schemas import (
     ValueResult,
     ValueTask,
     slots_signature,
+)
+from app.ai.skills.catalog.visual_product_search.handler import (
+    search_products_by_image as visual_search_handler,
 )
 from app.ai.skills.orchestrator.agent_coordination.handler import (
     complete_delegation,
@@ -183,6 +186,24 @@ def _dynamic_instructions(ctx: RunContext[UXODeps]) -> str:
             "- previously offered verified product ids (in order): "
             + ", ".join(str(pid) for pid in conversation.offered_product_ids)
         )
+    if deps.results is not None:
+        visual_result = deps.results.get("catalog", "catalog_visual_result")
+        if isinstance(visual_result, CatalogResult) and visual_result.products:
+            extra_lines.append(
+                "- a verified visual product search has already been executed for "
+                "this request (server-side, exactly once): verified product ids in "
+                "order: "
+                + ", ".join(
+                    str(product.product_id) for product in visual_result.products[:12]
+                )
+                + "; confirmed exact matches: "
+                + str(list(visual_result.exact_matches or []))
+                + "; visually similar alternatives: "
+                + str(list(visual_result.similar_matches or []))
+                + ". Present these verified results, never claim an exact match "
+                "beyond the backend classification, and do not repeat the visual "
+                "search"
+            )
     extra_lines.append(
         "- known-build product references: when the customer asks to show, list or "
         "identify components already present in the current draft, the last "
@@ -350,7 +371,15 @@ def _allowed_value_targets(ctx: RunContext[UXODeps]) -> set[int]:
                 if item.product_id is not None
             )
     if required.value_operation == "budget_optimization":
-        products = ctx.deps.stored_results("catalog").get("catalog_products") or []
+        stored_catalog = ctx.deps.stored_results("catalog")
+        products = list(stored_catalog.get("catalog_products") or [])
+        # Ordinary verified search results are also valid subjects for budget
+        # optimisation (the same request's purposeful purpose record only).
+        ordinary = (
+            ctx.deps.results.catalog_search() if ctx.deps.results is not None else None
+        )
+        if ordinary is not None:
+            products = [*products, *ordinary.products]
         allowed.update(
             getattr(item, "product_id", 0)
             for item in products[:12]
@@ -684,33 +713,31 @@ def _recovered_builder(ctx: RunContext[UXODeps], error: ToolError) -> BuilderRes
     )
 
 
-def _recovered_catalog(ctx: RunContext[UXODeps], error: ToolError) -> CatalogResult:
-    """Recover a completed bounded catalog operation after a later failure.
-
-    Recovery distinguishes a verified partial set, a legitimate verified empty
-    result and an actual execution failure (no results at all). A specialist
-    failure never becomes a fabricated `success`.
-    """
-    results = ctx.deps.results
-    record = results.catalog_reference() if results is not None else None
-    source = None
-    if record is not None:
-        source = record.source
-        seen: set[int] = set()
-        products = []
-        for product in record.products:
-            pid = getattr(product, "product_id", None)
-            if pid is None or pid in seen:
-                continue
-            seen.add(pid)
-            products.append(product)
-        if not products:
-            # Legitimate verified empty result: honest no_results, not a failure
-            # and never an invented success.
+def _recovered_from_record(
+    ctx: RunContext[UXODeps],
+    record: Any,
+    error: ToolError,
+    *,
+    purpose: str,
+) -> CatalogResult:
+    """Recover one verified catalog set of the failed operation only."""
+    seen: set[int] = set()
+    products: list[Any] = []
+    for product in record.products:
+        pid = getattr(product, "product_id", None)
+        if pid is None or pid in seen:
+            continue
+        seen.add(pid)
+        products.append(product)
+    source = record.source
+    if not products:
+        if record.status == "empty" or record.complete:
+            # Verified empty result of this exact operation: honest no_results.
             logger.info(
-                "uxo_result_recovered run_id=%s target=catalog verified_empty=true "
-                "kind=%s",
+                "uxo_result_recovered run_id=%s target=catalog purpose=%s "
+                "verified_empty=true kind=%s",
                 ctx.deps.run_id,
+                purpose,
                 error.kind,
             )
             return CatalogResult(
@@ -720,33 +747,83 @@ def _recovered_catalog(ctx: RunContext[UXODeps], error: ToolError) -> CatalogRes
                 notes=[
                     _note(
                         ctx.deps.locale,
-                        "Подходящих товаров не найдено.",
-                        "No matching products were found.",
+                        "Проверенных подходящих товаров не найдено.",
+                        "No verified matching products were found.",
                     )
                 ],
                 error=error,
-                reference_source=source,  # type: ignore[arg-type]
+                reference_source=source,
             )
-        logger.warning(
-            "uxo_result_recovered run_id=%s target=catalog products=%d complete=%s",
-            ctx.deps.run_id,
-            len(products),
-            record.complete,
+        return CatalogResult(invoked=True, status="failed", error=error)
+    complete = bool(record.complete)
+    logger.warning(
+        "uxo_result_recovered run_id=%s target=catalog purpose=%s source=%s "
+        "products=%d complete=%s",
+        ctx.deps.run_id,
+        purpose,
+        source,
+        len(products),
+        complete,
+    )
+    recovery_notes = [
+        _note(
+            ctx.deps.locale,
+            "Результат сохранён до сбоя выполнения запроса.",
+            "The result was saved before the request execution failed.",
         )
-        return CatalogResult(
-            invoked=True,
-            status="partial",
-            products=products[:12],
-            notes=[
-                _note(
-                    ctx.deps.locale,
-                    "Результат сохранён до сбоя выполнения запроса.",
-                    "The result was saved before the request execution failed.",
-                )
-            ],
-            error=error,
-            reference_source=source,  # type: ignore[arg-type]
+    ]
+    if complete:
+        recovery_notes.append(
+            _note(
+                ctx.deps.locale,
+                f"Проверено товаров: {len(products)}.",
+                f"Verified products: {len(products)}.",
+            )
         )
+    return CatalogResult(
+        invoked=True,
+        status="partial",
+        products=products[:12],
+        notes=recovery_notes,
+        error=error,
+        reference_source=source,
+    )
+
+
+def _recovered_catalog(ctx: RunContext[UXODeps], error: ToolError) -> CatalogResult:
+    """Purpose-aware recovery of a catalog operation after a later failure.
+
+    Recovery distinguishes the operation purpose: an ordinary search recovers
+    only its own verified ordinary-search results, a reference lookup preserves
+    its verified configuration set, and a visual request recovers only verified
+    visual-search results. Unrelated earlier successes are never converted into
+    a successful response for a different failed operation, and another run or
+    another customer's results are never visible (the store is request-scoped).
+    """
+    results = ctx.deps.results
+    if results is None:
+        return CatalogResult(invoked=True, status="failed", error=error)
+    # A qualifying visual request never recovers unrelated ordinary results.
+    if wants_visual_product_search(ctx.deps.request_context):
+        return _recovered_visual(ctx, error)
+    # A verified configuration / reference retrieval of this request preserves
+    # its complete set; unrelated ordinary searches never replace it.
+    record = results.catalog_reference()
+    if record is not None:
+        if record.source != "visual_search":
+            return _recovered_from_record(ctx, record, error, purpose="reference")
+        if record.products:
+            return _recovered_visual(ctx, error)
+        if record.status == "empty" or record.complete:
+            # Verified empty visual result of this request: honest no_results.
+            return _recovered_from_record(ctx, record, error, purpose="visual_search")
+    # An ordinary search recovers its own verified ordinary-search results.
+    ordinary = results.catalog_search()
+    if ordinary is not None:
+        return _recovered_from_record(ctx, ordinary, error, purpose="ordinary_search")
+    visual_result = results.get("catalog", "catalog_visual_result")
+    if isinstance(visual_result, CatalogResult) and visual_result.products:
+        return _recovered_visual(ctx, error)
     # Legacy fallback: a plain stored list (deduplicated in order).
     raw = (
         results.agent_keys("catalog").get("catalog_products") if results else None
@@ -807,21 +884,66 @@ def _recovered_value(ctx: RunContext[UXODeps], error: ToolError) -> ValueResult:
     )
 
 
+# A request about already known build components needs an explicit component/
+# build object. Broad words like "покажи" or "в каталоге" alone never establish
+# that the customer wants the current configuration.
 _KNOWN_COMPONENT_MARKERS = (
-    "покажи",
-    "показать",
-    "что это за",
+    "что это за компонент",
+    "что это за компл",
     "что за компонент",
     "что за компл",
-    "в каталоге",
+    "покажи компонент",
+    "покажи компл",
+    "покажи состав",
+    "покажи сборку",
+    "покажи список",
+    "покажи их",
+    "покажи все компонент",
     "список компонент",
+    "список комплектующ",
     "состав сборки",
-    "show me",
-    "show them",
+    "состав конфигурац",
+    "какие компоненты",
+    "какие комплектующие",
     "what are these",
     "what components",
+    "which components",
     "list the components",
-    "in the catalog",
+    "list the parts",
+    "show the components",
+    "show the parts",
+    "show the list of components",
+    "show me the components",
+)
+
+# Explicit request for the configuration the customer had BEFORE the applied
+# proposal (the undo snapshot) — a distinct reference from the last proposal.
+_PREVIOUS_CONFIGURATION_MARKERS = (
+    "предыдущ",
+    "прошл",
+    "до применен",
+    "до этого",
+    "как было до",
+    "верни как было",
+    "previous configuration",
+    "previous build",
+    "previous config",
+    "configuration before",
+    "build before",
+    "before applying",
+)
+_PROPOSED_MARKERS = (
+    "предложенн",
+    "предложил",
+    "предложен",
+    "proposed",
+    "proposal",
+)
+_CURRENT_MARKERS = (
+    "текущ",
+    "сейчас",
+    "current",
+    "right now",
 )
 
 
@@ -831,16 +953,47 @@ def _wants_known_components(message: str) -> bool:
     return any(marker in text for marker in _KNOWN_COMPONENT_MARKERS)
 
 
+def _wants_previous_configuration(message: str) -> bool:
+    """True when the customer explicitly asks for the pre-application config."""
+    text = normalize_text(message or "")
+    return any(marker in text for marker in _PREVIOUS_CONFIGURATION_MARKERS)
+
+
+def _reference_ids_for(deps: UXODeps, source: str) -> list[int]:
+    probe = CatalogTask(goal="reference resolution", reference_source=source)  # type: ignore[arg-type]
+    ids, _source, _problem = resolve_task_reference_ids(deps, probe)
+    return ids
+
+
 def _inferred_reference_source(
-    deps: UXODeps,
-) -> tuple[list[int], str, str | None]:
-    """Deterministic source priority: draft -> last proposal -> offered."""
-    for source in ("current_draft", "last_proposal", "offered_alternatives"):
-        probe = CatalogTask(goal="reference resolution", reference_source=source)
-        ids, resolved_source, _problem = resolve_task_reference_ids(deps, probe)
-        if ids:
-            return ids, resolved_source, None
-    return [], "search", None
+    deps: UXODeps, message: str = ""
+) -> tuple[list[int], str, str | None, bool]:
+    """Deterministic reference selection; returns a clarification flag on ambiguity.
+
+    The current draft and the most recent proposal are kept distinct: when both
+    exist and differ, a generic "show the components" request is genuinely
+    ambiguous and a concise clarifying question is asked instead of guessing.
+    """
+    text = normalize_text(message or "")
+    if _wants_previous_configuration(message):
+        ids = _reference_ids_for(deps, "previous_configuration")
+        return ids, "previous_configuration", None, False
+    draft_ids = _reference_ids_for(deps, "current_draft")
+    proposal_ids = _reference_ids_for(deps, "last_proposal")
+    if any(marker in text for marker in _PROPOSED_MARKERS) and proposal_ids:
+        return proposal_ids, "last_proposal", None, False
+    if any(marker in text for marker in _CURRENT_MARKERS) and draft_ids:
+        return draft_ids, "current_draft", None, False
+    if draft_ids and proposal_ids and draft_ids != proposal_ids:
+        return [], "clarification", None, True
+    if draft_ids:
+        return draft_ids, "current_draft", None, False
+    if proposal_ids:
+        return proposal_ids, "last_proposal", None, False
+    offered_ids = _reference_ids_for(deps, "offered_alternatives")
+    if offered_ids:
+        return offered_ids, "offered_alternatives", None, False
+    return [], "search", None, False
 
 
 def _diagnostics(
@@ -850,11 +1003,13 @@ def _diagnostics(
     limits: AgentLimits,
     reserve_seconds: float,
 ) -> ModelCallDiagnostics:
-    return ModelCallDiagnostics(
+    diagnostics = ModelCallDiagnostics(
         run_id=ctx.deps.run_id,
         agent=agent,
         stage=stage,
-        tool_calls=ctx.deps.budget.tool_calls_used,
+        # Specialist-scoped counters only: the aggregate counters are kept in
+        # their own fields and never mixed with the specialist limits.
+        tool_calls=0,
         request_limit=limits.request_limit,
         tool_calls_limit=limits.tool_calls_limit,
         results_available=bool(
@@ -863,6 +1018,173 @@ def _diagnostics(
         reserve_seconds=reserve_seconds,
         budget=ctx.deps.budget,
     )
+    diagnostics.sync_from_budget()
+    return diagnostics
+
+
+# Bounded visual execution deadline inputs: two provider requests (recognition +
+# comparison) plus one bounded catalog-cover retrieval stage.
+VISUAL_PROVIDER_STAGES = 2
+VISUAL_COVER_STAGE_SECONDS = 8.0
+
+
+def visual_execution_timeout(remaining: float, settings: Any) -> float:
+    """Bounded deadline for one visual product search.
+
+    Derived from the remaining whole-request deadline, the existing specialist
+    budget, the provider attempt timeout, the required final orchestration
+    reserve and the remaining recognition/comparison stages. Never inflated and
+    never longer than the remaining request allows.
+    """
+    reserve = max(0.0, float(settings.ai_specialist_reserve_seconds))
+    provider = max(1.0, float(settings.effective_provider_attempt_timeout))
+    available = max(1.0, float(remaining) - reserve)
+    ceiling = min(available, float(settings.effective_specialist_timeout))
+    stages_needed = VISUAL_PROVIDER_STAGES * provider + VISUAL_COVER_STAGE_SECONDS
+    return max(1.0, min(ceiling, stages_needed))
+
+
+def _recovered_visual(ctx: RunContext[UXODeps], error: ToolError) -> CatalogResult:
+    """Recover ONLY verified visual-search results of this failed operation."""
+    results = ctx.deps.results
+    stored_result = (
+        results.get("catalog", "catalog_visual_result") if results is not None else None
+    )
+    summary = (
+        results.get("catalog", "catalog_visual_results")
+        if results is not None
+        else None
+    )
+    if isinstance(stored_result, CatalogResult):
+        if stored_result.products:
+            return CatalogResult(
+                invoked=True,
+                status="partial",
+                products=list(stored_result.products)[:12],
+                notes=[
+                    _note(
+                        ctx.deps.locale,
+                        "Результат визуального поиска сохранён до сбоя выполнения запроса.",
+                        "The visual search result was saved before the request failed.",
+                    )
+                ],
+                error=error,
+                reference_source="visual_search",
+                exact_matches=list(stored_result.exact_matches or []),
+                similar_matches=list(stored_result.similar_matches or []),
+            )
+        if stored_result.status == "no_results":
+            return CatalogResult(
+                invoked=True,
+                status="no_results",
+                products=[],
+                notes=list(stored_result.notes)[:6]
+                or [
+                    _note(
+                        ctx.deps.locale,
+                        "Подходящих товаров не найдено.",
+                        "No matching products were found.",
+                    )
+                ],
+                error=error,
+                reference_source="visual_search",
+            )
+    record = results.catalog_reference() if results is not None else None
+    if record is not None and record.source == "visual_search" and record.products:
+        return CatalogResult(
+            invoked=True,
+            status="partial",
+            products=list(record.products)[:12],
+            notes=[
+                _note(
+                    ctx.deps.locale,
+                    "Результат визуального поиска сохранён до сбоя выполнения запроса.",
+                    "The visual search result was saved before the request failed.",
+                )
+            ],
+            error=error,
+            reference_source="visual_search",
+        )
+    if summary is not None and getattr(summary, "stage", None) == "recognition_failed":
+        # Recognition failure is an honest no_results, never a fake success.
+        return CatalogResult(
+            invoked=True,
+            status="no_results",
+            products=[],
+            notes=[
+                _note(
+                    ctx.deps.locale,
+                    "Товар на фотографии не удалось надёжно распознать.",
+                    "The component in the photograph could not be recognized reliably.",
+                )
+            ],
+            error=error,
+            reference_source="visual_search",
+        )
+    return CatalogResult(invoked=True, status="failed", error=error)
+
+
+async def _run_visual_delegation(
+    ctx: RunContext[UXODeps], task: CatalogTask
+) -> CatalogResult:
+    """Deterministic application-level execution of visual product search.
+
+    Qualifying visual search has priority over generic known-component
+    reference inference. The Catalog-owned handler runs at most once per
+    request (a verified result is reused), inside a bounded visual deadline,
+    and the nested vision requests consume the existing execution budget.
+    """
+    deps = ctx.deps
+    settings = get_settings()
+    timeout = visual_execution_timeout(deps.budget.remaining(), settings)
+    limits = specialist_limits("catalog")
+    token = set_model_call_context(
+        _diagnostics(
+            ctx,
+            "catalog",
+            "visual_search",
+            limits,
+            settings.ai_specialist_reserve_seconds,
+        )
+    )
+    try:
+        result = await visual_search_handler(
+            deps,
+            goal=(task.goal or "")[:200] or None,
+            category_slug=task.category_slug,
+            limit=task.limit,
+            timeout=timeout,
+        )
+        complete_delegation(deps.budget, "catalog", success=result.error is None)
+        logger.info(
+            "uxo_visual_delegation run_id=%s status=%s products=%d exact=%d "
+            "similar=%d deadline_s=%.1f",
+            deps.run_id,
+            result.status,
+            len(result.products),
+            len(result.exact_matches or []),
+            len(result.similar_matches or []),
+            timeout,
+        )
+        return result
+    except Exception as exc:
+        complete_delegation(deps.budget, "catalog", success=False)
+        error = tool_error_from(
+            exc,
+            run_id=deps.run_id,
+            stage="catalog.visual_search",
+            target="catalog",
+            scope="specialist",
+        )
+        logger.warning(
+            "uxo_visual_delegation_failed run_id=%s kind=%s elapsed=%.2f",
+            deps.run_id,
+            error.kind,
+            deps.budget.elapsed(),
+        )
+        return _recovered_visual(ctx, error)
+    finally:
+        reset_model_call_context(token)
 
 
 def build_orchestrator(
@@ -907,19 +1229,54 @@ def build_orchestrator(
             return CatalogResult(invoked=False, error=tool_error_from(exc))
         except Exception as exc:
             return CatalogResult(invoked=False, error=tool_error_from(exc))
+        # Qualifying visual product search is decided once and always wins over
+        # generic known-component reference inference.
+        if (
+            wants_visual_product_search(ctx.deps.request_context)
+            and ctx.deps.image is not None
+        ):
+            return await _run_visual_delegation(ctx, task)
         # Deterministic batch path for known product references: the current
         # draft, the last proposal, offered alternatives, an owned saved build
         # or explicit ids are verified and retrieved in ONE bounded batch lookup
         # — no per-product model/tool-call loops.
         ids, source, problem = resolve_task_reference_ids(ctx.deps, task)
+        clarification: str | None = None
+        message = ctx.deps.request_context.message or ""
         if (
             source == "search"
             and task.query is None
             and task.category_slug is None
             and task.max_price_rub is None
-            and _wants_known_components(ctx.deps.request_context.message or "")
+            and (
+                _wants_known_components(message)
+                or _wants_previous_configuration(message)
+            )
         ):
-            ids, source, problem = _inferred_reference_source(ctx.deps)
+            ids, source, problem, ambiguous = _inferred_reference_source(
+                ctx.deps, message
+            )
+            if ambiguous:
+                clarification = _note(
+                    ctx.deps.locale,
+                    "Уточните, какую конфигурацию показать: текущую в конструкторе "
+                    "или последнюю предложенную?",
+                    "Please clarify which configuration to show: the current "
+                    "configurator draft or the last proposed one?",
+                )
+        if clarification is not None:
+            complete_delegation(ctx.deps.budget, "catalog", success=True)
+            logger.info(
+                "uxo_catalog_reference_clarification run_id=%s",
+                ctx.deps.run_id,
+            )
+            return CatalogResult(
+                invoked=True,
+                status="clarification",
+                products=[],
+                notes=[clarification],
+                reference_source=None,
+            )
         if source != "search":
             if not ids:
                 complete_delegation(ctx.deps.budget, "catalog", success=True)

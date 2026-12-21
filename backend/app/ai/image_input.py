@@ -11,11 +11,61 @@ image bytes.
 
 from __future__ import annotations
 
+import asyncio
 import io
+import threading
 import warnings
+import weakref
+from collections.abc import Callable
 from dataclasses import dataclass
 
+import anyio
 from PIL import Image, ImageOps, UnidentifiedImageError
+
+# Process-local bound on concurrent CPU-heavy Pillow work. Image processing
+# never runs on the event loop and never occupies more than this many worker
+# threads, so expensive decoding cannot monopolize request handling.
+IMAGE_PROCESSING_CONCURRENCY = 4
+_IMAGE_PROCESSING_CONCURRENCY = threading.BoundedSemaphore(IMAGE_PROCESSING_CONCURRENCY)
+_LIMITER_LOCK = threading.Lock()
+_limiters: weakref.WeakKeyDictionary[object, anyio.CapacityLimiter] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _event_loop_limiter() -> anyio.CapacityLimiter:
+    """One capacity limiter per running event loop (bounded image workers)."""
+    loop = asyncio.get_running_loop()
+    with _LIMITER_LOCK:
+        limiter = _limiters.get(loop)
+        if limiter is None:
+            limiter = anyio.CapacityLimiter(IMAGE_PROCESSING_CONCURRENCY)
+            _limiters[loop] = limiter
+        return limiter
+
+
+def _bounded_image_call[T](func: Callable[..., T], args: tuple[object, ...]) -> T:
+    # The thread-side semaphore is a second, loop-independent guard.
+    with _IMAGE_PROCESSING_CONCURRENCY:
+        return func(*args)
+
+
+async def run_image_processing[T](func: Callable[..., T], *args: object) -> T:
+    """Run synchronous Pillow work in a bounded worker thread.
+
+    Uses AnyIO's worker threads with an explicit per-loop ``CapacityLimiter``.
+    ``abandon_on_cancel`` stays False: a cancelled host task waits for the
+    worker to finish, so application-owned resources are never released while
+    that worker is still processing them.
+    """
+    return await anyio.to_thread.run_sync(
+        _bounded_image_call,
+        func,
+        args,
+        abandon_on_cancel=False,
+        limiter=_event_loop_limiter(),
+    )
+
 
 # Raw upload limit (5 MiB) and explicit decoded limits against bombs.
 MAX_IMAGE_BYTES = 5 * 1024 * 1024

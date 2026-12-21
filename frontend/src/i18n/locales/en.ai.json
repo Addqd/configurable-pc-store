@@ -26,6 +26,7 @@
       "providerUnavailable": "The AI service is temporarily unavailable. Please try again shortly.",
       "providerRateLimited": "The AI service limited the request rate. Please try again shortly.",
       "runInProgress": "An answer for this request is already in progress. Please wait for it to finish.",
+      "imageReattachRequired": "To retry the image search, attach the image again.",
       "retry": "Retry"
     },
     "activity": {
@@ -179,6 +180,9 @@
       "confirmationNetwork": "Could not reach the server to confirm. Your changes are kept.",
       "confirmationServerError": "The server did not confirm the proposal application. Your changes are kept.",
       "confirmationStale": "The confirmation is stale. Apply the proposal again to refresh it.",
+      "confirmationTitle": "Proposal confirmation",
+      "confirmationDismiss": "Dismiss",
+      "confirming": "Confirming…",
       "restoreOne": "Restore component",
       "restoreMany": "Restore components",
       "foreignDraft": "This proposal belongs to another draft or session and cannot be applied here.",

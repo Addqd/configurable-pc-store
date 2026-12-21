@@ -71,11 +71,20 @@ export function orderFromServer(order: OrderOut): Order {
   return {
     id: order.id, ownerId: String(order.user_id), timestamp,
     total: Number(order.total_amount), itemCount: order.item_count,
-    items: (order.items ?? []).map(item => ({
-      id: item.id, name: item.name_snapshot, price: Number(item.unit_price), quantity: item.quantity,
-      total: item.line_total == null ? Number(item.unit_price) * item.quantity : Number(item.line_total),
-      image: item.image_url_snapshot ?? undefined, timestamp,
-      ...(item.kind === 'custom_build' ? { components: components(item.components_snapshot) } : {}),
-    })),
+    items: (order.items ?? []).map(item => {
+      const isBuild = item.kind === 'custom_build'
+      return {
+        id: item.id, name: item.name_snapshot, price: Number(item.unit_price), quantity: item.quantity,
+        total: item.line_total == null ? Number(item.unit_price) * item.quantity : Number(item.line_total),
+        // Custom builds follow the shared cover rule on their historical
+        // snapshot only: the captured case photograph, otherwise constructor.png.
+        // A later saved-build edit never replaces this snapshot.
+        image: isBuild
+          ? buildCoverUrl(item.image_url_snapshot ?? null)
+          : item.image_url_snapshot ?? undefined,
+        timestamp,
+        ...(isBuild ? { components: components(item.components_snapshot) } : {}),
+      }
+    }),
   }
 }

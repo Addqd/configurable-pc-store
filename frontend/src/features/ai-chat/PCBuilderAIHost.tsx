@@ -12,6 +12,7 @@ import { selectSessionPhase, useAccountStore } from '../../stores/accountStore'
 import { notifications } from '../../lib/notifications'
 import { AIChatLauncher } from './AIChatLauncher'
 import { AIChatPanel } from './AIChatPanel'
+import { ProposalAcknowledgementBanner } from './ProposalAcknowledgementBanner'
 import { useAIChatStore } from './aiChatStore'
 import './aiChat.css'
 
@@ -156,6 +157,7 @@ export function PCBuilderAIHost({ hidden = false }: PCBuilderAIHostProps) {
 
   return (
     <div className="pc-ai-layer" style={layerStyle} data-testid="ai-chat-host">
+      <ProposalAcknowledgementBanner />
       <AnimatePresence>
         {mode === 'expanded' && (
           <motion.div

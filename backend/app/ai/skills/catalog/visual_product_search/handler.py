@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -32,6 +33,7 @@ from app.ai.image_input import (
     MAX_IMAGE_BYTES,
     RequestImage,
     normalize_catalog_image,
+    run_image_processing,
 )
 from app.ai.model import default_model_settings, get_deepseek_model
 from app.ai.schemas import (
@@ -47,6 +49,7 @@ from app.ai.skills.catalog.product_search.handler import (
     fetch_references,
     search_catalog,
 )
+from app.core.security import get_settings
 from app.services.catalog import PLACEHOLDER_URL
 from app.services.product_image_service import (
     LEGACY_MEDIA_URL_PREFIX,
@@ -61,6 +64,9 @@ MAX_CANDIDATES = 8
 MAX_SEARCH_TERMS = 2
 MAX_COMPARISON_CANDIDATES = 6
 COVER_FETCH_TIMEOUT_SECONDS = 8.0
+# Bounded concurrent cover downloads per request (beyond comparison needs no
+# candidate image is downloaded at all).
+COVER_FETCH_CONCURRENCY = 4
 RECOGNITION_CATEGORY_SLUGS = frozenset(
     {"cpu", "mobo", "gpu", "ram", "storage", "hdd", "psu", "case", "cooling"}
 )
@@ -126,41 +132,84 @@ def _managed_media_bytes(url: str) -> bytes | None:
         return None
 
 
-async def _fetch_cover_bytes(url: str | None) -> bytes | None:
+async def _fetch_cover_bytes(
+    url: str | None, *, client: httpx.AsyncClient | None = None
+) -> bytes | None:
     """Load one catalog cover from trusted store storage; failures are skipped.
 
-    The URL always comes from an authoritative catalog record (never from the
-    customer or the model). Placeholders and invalid URLs are excluded.
+    Managed media is read locally; a remote URL is accepted only from an
+    explicitly configured trusted catalog media origin, never because it merely
+    appears in a database record. Redirects are rejected and the response is
+    streamed with a hard byte limit enforced during download.
     """
     if not isinstance(url, str) or not url.strip():
         return None
     if url == PLACEHOLDER_URL or "product-placeholder" in url:
         return None
-    managed = _managed_media_bytes(url)
+    managed = await run_image_processing(_managed_media_bytes, url)
     if managed is not None:
         return managed
     if not url.startswith(("http://", "https://")):
         return None
-    parsed = urlsplit(url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if not _trusted_remote_url(url):
         return None
+    own_client = client is None
+    http_client = client or httpx.AsyncClient(
+        timeout=COVER_FETCH_TIMEOUT_SECONDS,
+        follow_redirects=False,
+        limits=httpx.Limits(
+            max_connections=COVER_FETCH_CONCURRENCY, max_keepalive_connections=2
+        ),
+    )
     try:
-        async with httpx.AsyncClient(
-            timeout=COVER_FETCH_TIMEOUT_SECONDS, follow_redirects=False
-        ) as client:
-            response = await client.get(url)
+        async with http_client.stream("GET", url) as response:
+            # Redirects are never followed: any non-200 (including 3xx) is rejected.
             if response.status_code != 200:
                 return None
-            content = response.content
-            if not content or len(content) > MAX_IMAGE_BYTES:
+            declared = response.headers.get("content-length")
+            if declared is not None:
+                try:
+                    if int(declared) > MAX_IMAGE_BYTES:
+                        return None
+                except ValueError:
+                    return None
+            buffer = bytearray()
+            async for chunk in response.aiter_bytes():
+                if not chunk:
+                    continue
+                buffer.extend(chunk)
+                if len(buffer) > MAX_IMAGE_BYTES:
+                    # Reject during download: the whole body is never buffered.
+                    return None
+            data = bytes(buffer)
+            if not data:
                 return None
-            return content
+            return data
     except Exception:
         return None
+    finally:
+        if own_client:
+            await http_client.aclose()
+
+
+def _trusted_remote_url(url: str) -> bool:
+    """True only for an explicitly configured trusted catalog media origin."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    try:
+        trusted = get_settings().ai_trusted_image_origins or []
+    except Exception:
+        trusted = []
+    allowed = {
+        str(item).strip().lower().rstrip("/") for item in trusted if str(item).strip()
+    }
+    return origin in allowed
 
 
 async def recognize_component(
-    image: RequestImage, *, locale: str = "ru"
+    image: RequestImage, *, locale: str = "ru", timeout: float | None = None
 ) -> VisualRecognition:
     """Stage A: one bounded native DeepSeek Vision recognition request."""
     model = get_deepseek_model()
@@ -178,7 +227,8 @@ async def recognize_component(
                 "return the structured observations."
             ),
             BinaryContent(data=image.data, media_type=image.media_type),
-        ]
+        ],
+        timeout=timeout,
     )
     return result.output
 
@@ -189,6 +239,7 @@ async def compare_candidates(
     *,
     locale: str = "ru",
     goal: str | None = None,
+    timeout: float | None = None,
 ) -> VisualComparisonResult:
     """Stage C: one bounded multimodal comparison over the candidate set."""
     model = get_deepseek_model()
@@ -214,31 +265,237 @@ async def compare_candidates(
         "Compare the customer photograph with every candidate and return verdicts "
         "for the provided product_id values only."
     )
-    result = await agent.run(content)
+    result = await agent.run(content, timeout=timeout)
     return result.output
 
 
 def _identity_confirmed(recognition: VisualRecognition, ref: ProductReference) -> bool:
-    """Deterministic guard: `exact` requires visible identity support.
+    """Deterministic guard: `exact` requires verified retail-product identity.
 
-    Visual resemblance alone never proves the same product. An `exact` verdict
-    is accepted only when the recognizer confidently read a model/brand marking
-    and most of those read tokens actually appear in the authoritative catalog
-    record; otherwise the candidate is reported as a visually similar item.
+    Visual resemblance alone never proves the same product, and a manufacturer
+    marking alone proves only the brand. An `exact` verdict is accepted only
+    when the recognizer confidently read a real model marking whose normalized
+    tokens, model modifiers (Ti / SUPER / XT / XTX …), capacities and edition
+    identifiers are all consistent with the authoritative catalog record.
+    Incomplete or conflicting evidence classifies the candidate as a visually
+    similar alternative. Nothing is inferred from the photograph.
     """
     if recognition.confidence != "high":
         return False
-    record = f"{ref.name} {ref.manufacturer_name or ''}".lower()
-    model = (recognition.model or "").strip().lower()
-    tokens = [token for token in re.split(r"[\s\-_/(),.]+", model) if len(token) >= 2]
-    if tokens:
-        matched = sum(1 for token in tokens if token in record)
-        if matched < max(2, (len(tokens) + 1) // 2):
-            return False
     manufacturer = (recognition.manufacturer or "").strip().lower()
-    if manufacturer and manufacturer not in record:
+    record = f"{ref.name} {ref.manufacturer_name or ''}"
+    record_tokens = set(_tokens(record))
+    if not manufacturer or not _tokens(manufacturer):
+        # Brand is necessary evidence: without it identity cannot be verified.
         return False
-    return bool(tokens or manufacturer)
+    if any(token not in record_tokens for token in _tokens(manufacturer)):
+        return False
+
+    # Category awareness: a different component class is never the same product.
+    recognized_category = _category_key(recognition.category_slug)
+    record_category = _category_key(getattr(ref, "category_slug", None))
+    if (
+        recognized_category is not None
+        and record_category is not None
+        and recognized_category != record_category
+    ):
+        return False
+
+    model = (recognition.model or "").strip()
+    model_tokens = _tokens(model)
+    manufacturer_tokens = set(_tokens(manufacturer))
+    # Manufacturer-only recognition (or a bare family name) never establishes
+    # exact retail identity: a real model marking with a model number is needed.
+    identifying = [
+        token
+        for token in model_tokens
+        if token not in manufacturer_tokens and token not in _FAMILY_TOKENS
+    ]
+    if not identifying:
+        return False
+    if not any(any(ch.isdigit() for ch in token) for token in identifying):
+        # Only a product family ("ROG Strix", "TUF Gaming") was read, not a
+        # model number: this is a family match, not an exact product identity.
+        return False
+    # Every read model token must actually exist in the authoritative record:
+    # no naive substring matching and no majority-token matching.
+    if any(token not in record_tokens for token in model_tokens):
+        return False
+    if any(token not in record_tokens for token in identifying):
+        return False
+
+    recognized_set = set(model_tokens) | set(_tokens(manufacturer))
+
+    # Meaningful model modifiers must agree in BOTH directions.
+    for modifier in _MODIFIER_TOKENS:
+        if (modifier in recognized_set) != (modifier in record_tokens):
+            return False
+
+    # Relevant memory / storage capacities must agree in both directions.
+    recognized_capacities = _capacities(f"{model} {recognition.manufacturer or ''}")
+    record_capacities = _capacities(ref.name)
+    if recognized_capacities != record_capacities:
+        return False
+
+    # Manufacturer-specific edition identifiers: a record edition must be
+    # confirmed by the photograph; a different edition is a different product.
+    record_editions = record_tokens & _EDITION_TOKENS
+    recognized_editions = recognized_set & _EDITION_TOKENS
+    if record_editions and not (record_editions & recognized_editions):
+        return False
+    # Every edition identifier read from the photograph must exist in the record.
+    return not (recognized_editions - record_tokens)
+
+
+# Family / generic marketing words that identify a product line, not a product.
+_FAMILY_TOKENS = frozenset(
+    {
+        "geforce",
+        "radeon",
+        "rtx",
+        "gtx",
+        "rx",
+        "core",
+        "ryzen",
+        "intel",
+        "amd",
+        "arc",
+        "graphics",
+        "card",
+        "gpu",
+        "cpu",
+        "series",
+        "edition",
+        "nvidia",
+        "processor",
+        "процессор",
+        "видеокарта",
+    }
+)
+
+# Modifiers that change the retail product identity.
+_MODIFIER_TOKENS = frozenset(
+    {
+        "ti",
+        "super",
+        "xt",
+        "xtx",
+        "pro",
+        "max",
+        "plus",
+        "ultra",
+        "x3d",
+        "oc",
+        "k",
+        "kf",
+        "ks",
+        "f",
+        "h",
+        "hx",
+        "u",
+        "t",
+        "m",
+    }
+)
+
+# Manufacturer / retail edition identifiers.
+_EDITION_TOKENS = frozenset(
+    {
+        "tuf",
+        "strix",
+        "rog",
+        "suprim",
+        "ventus",
+        "gaming",
+        "eagle",
+        "windforce",
+        "aorus",
+        "nitro",
+        "pulse",
+        "phantom",
+        "hellhound",
+        "devil",
+        "founders",
+        "fe",
+        "dual",
+        "prime",
+        "proart",
+        "armor",
+        "shadow",
+        "tri",
+        "vision",
+        "master",
+        "elite",
+        "liquid",
+        "white",
+        "snow",
+        "ice",
+        "matx",
+        "itx",
+        "atx",
+    }
+)
+
+_CAPACITY_RE = re.compile(r"(\d+)\s*(gb|tb|mb|гб|тб)\b", re.IGNORECASE)
+
+_CATEGORY_ALIASES = {
+    "hdd": "storage",
+    "ssd": "storage",
+    "storage": "storage",
+    "mobo": "mobo",
+    "motherboard": "mobo",
+    "gpu": "gpu",
+    "cpu": "cpu",
+    "ram": "ram",
+    "psu": "psu",
+    "case": "case",
+    "cooling": "cooling",
+}
+
+
+def _category_key(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    key = value.strip().lower()
+    return _CATEGORY_ALIASES.get(key, key or None)
+
+
+def _normalize_marking(value: str) -> str:
+    text = value.lower().replace("ё", "е")
+    # Keep a capacity as one token: "12 GB" / "12GB" -> "12gb".
+    return _CAPACITY_RE.sub(
+        lambda match: f"{match.group(1)}{match.group(2).lower()}", text
+    )
+
+
+def _tokens(value: str) -> list[str]:
+    """Normalized identity tokens; short identifiers are preserved."""
+    tokens: list[str] = []
+    for item in re.findall("[a-z\u0400-\u04ff0-9]+", _normalize_marking(value)):
+        if _CAPACITY_RE.fullmatch(item):
+            tokens.append(item)
+            continue
+        # Split letter/digit runs so "4070ti" -> ["4070", "ti"] while keeping
+        # short suffixes like "k" or "ti" as significant identifiers.
+        tokens.extend(re.findall("[a-z\u0400-\u04ff]+|\\d+", item))
+    return tokens
+
+
+def _capacities(value: str) -> set[str]:
+    return {
+        f"{number}{unit.lower()}" for number, unit in _CAPACITY_RE.findall(value or "")
+    }
+
+
+_EXACT_CLAIM_RE = re.compile(
+    r"\bexact\b|\bidentical\b|\bsame product\b|точн\w*\s+совпад"
+    r"|точн\w*\s+соответств|точн\w*\s+совпадени|идентичн\w*|это тот же",
+    re.IGNORECASE,
+)
+
+
+def _claims_exact_match(text: str | None) -> bool:
+    return bool(text and _EXACT_CLAIM_RE.search(text))
 
 
 def _collect_candidates(
@@ -327,7 +584,9 @@ def _empty_result(
     *,
     goal: str | None,
     notes: list[str],
-    stage: Literal["ok", "recognition_failed", "no_candidates", "comparison_failed"],
+    stage: Literal[
+        "ok", "recognition_failed", "no_candidates", "comparison_failed", "timeout"
+    ],
 ) -> CatalogResult:
     """Verified empty/uncertain outcome, recorded purposefully for recovery."""
     if deps.results is not None:
@@ -360,6 +619,10 @@ def _empty_result(
     )
 
 
+def _note_for_locale(locale: str, ru: str, en: str) -> str:
+    return en if locale == "en" else ru
+
+
 def _hydrate(deps: Any, ordered_ids: list[int]) -> list[ProductReference]:
     if not ordered_ids:
         return []
@@ -374,12 +637,41 @@ async def search_products_by_image(
     goal: str | None = None,
     category_slug: str | None = None,
     limit: int = 6,
+    timeout: float | None = None,
 ) -> CatalogResult:
     """Identify a component from the request photograph and find store products.
 
     The image is accessed exclusively through the request-scoped dependency; no
-    bytes ever enter model-generated tool arguments, logs or storage.
+    bytes ever enter model-generated tool arguments, logs or storage. The
+    operation executes at most ONCE per customer request: a verified result is
+    stored under its own purpose key and reused by every later caller of the
+    same request (for example the orchestrator delegation after server-side
+    precomputation). `timeout` is the bounded visual execution deadline.
     """
+    if deps.results is not None:
+        cached = deps.results.get("catalog", "catalog_visual_result")
+        if isinstance(cached, CatalogResult):
+            return cached
+    result = await _run_visual_search(
+        deps,
+        goal=goal,
+        category_slug=category_slug,
+        limit=limit,
+        timeout=timeout,
+    )
+    if deps.results is not None:
+        deps.results.put("catalog", "catalog_visual_result", result)
+    return result
+
+
+async def _run_visual_search(
+    deps: Any,
+    *,
+    goal: str | None = None,
+    category_slug: str | None = None,
+    limit: int = 6,
+    timeout: float | None = None,
+) -> CatalogResult:
     bound_limit = max(1, min(12, int(limit)))
     image = getattr(deps, "image", None)
     if not isinstance(image, RequestImage) or not image.data:
@@ -392,9 +684,41 @@ async def search_products_by_image(
             ),
         )
     locale = getattr(deps, "locale", "ru")
+    deadline: float | None = None
+    if (
+        isinstance(timeout, (int, float))
+        and not isinstance(timeout, bool)
+        and timeout > 0
+    ):
+        deadline = time.monotonic() + float(timeout)
+
+    def _stage_remaining() -> float | None:
+        if deadline is None:
+            return None
+        return max(0.0, deadline - time.monotonic())
+
+    def _stage_expired() -> bool:
+        return deadline is not None and (deadline - time.monotonic()) <= 0.0
 
     # Stage A — recognition (native DeepSeek Vision, one bounded request).
-    recognition = await recognize_component(image, locale=locale)
+    if _stage_expired():
+        return _empty_result(
+            deps,
+            goal=goal,
+            notes=[
+                _note_for_locale(
+                    locale,
+                    "Недостаточно времени на распознавание фотографии: запрос "
+                    "превысил допустимый срок выполнения.",
+                    "Not enough time left to recognize the photograph: the visual "
+                    "search deadline was exceeded.",
+                )
+            ],
+            stage="timeout",
+        )
+    recognition = await recognize_component(
+        image, locale=locale, timeout=_stage_remaining()
+    )
     logger.info(
         "uxo_visual_recognized run_id=%s recognizable=%s category=%s "
         "confidence=%s terms=%d",
@@ -437,14 +761,43 @@ async def search_products_by_image(
         )
 
     # Stage C — bounded visual comparison with genuine catalog cover images.
-    cover_bytes = await asyncio.gather(
-        *(_fetch_cover_bytes(ref.image_url) for ref in candidates)
-    )
+    if _stage_expired():
+        return _empty_result(
+            deps,
+            goal=goal,
+            notes=[
+                _note_for_locale(
+                    locale,
+                    "Время на визуальное сравнение истекло до загрузки изображений "
+                    "каталога.",
+                    "The visual comparison deadline passed before catalog images "
+                    "could be loaded.",
+                )
+            ],
+            stage="timeout",
+        )
+    stage_remaining = _stage_remaining()
+    # Only candidates that can actually be compared are downloaded at all, and
+    # downloads run with bounded concurrency inside the remaining deadline.
+    comparison_candidates = candidates[:MAX_COMPARISON_CANDIDATES]
+    download_slots = asyncio.Semaphore(COVER_FETCH_CONCURRENCY)
+
+    async def _bounded_fetch(candidate: ProductReference) -> bytes | None:
+        async with download_slots:
+            return await _fetch_cover_bytes(candidate.image_url)
+
+    try:
+        cover_bytes = await asyncio.wait_for(
+            asyncio.gather(*(_bounded_fetch(ref) for ref in comparison_candidates)),
+            timeout=stage_remaining if stage_remaining is not None else None,
+        )
+    except TimeoutError:
+        cover_bytes = []
     comparable: list[tuple[int, RequestImage]] = []
-    for ref, raw in zip(candidates, cover_bytes, strict=True):
+    for ref, raw in zip(comparison_candidates, cover_bytes, strict=True):
         if not raw:
             continue
-        normalized = normalize_catalog_image(raw)
+        normalized = await run_image_processing(normalize_catalog_image, raw)
         if normalized is None or not normalized.data:
             continue
         comparable.append((ref.product_id, normalized))
@@ -502,7 +855,11 @@ async def search_products_by_image(
 
     try:
         comparison = await compare_candidates(
-            image, comparable, locale=locale, goal=goal
+            image,
+            comparable,
+            locale=locale,
+            goal=goal,
+            timeout=_stage_remaining(),
         )
     finally:
         for _, candidate_image in comparable:
@@ -529,6 +886,7 @@ async def search_products_by_image(
     ordered_candidates = [ref for ref in candidates if ref.product_id in allowed_ids]
     exact_ids: list[int] = []
     similar_ids: list[int] = []
+    downgraded_ids: set[int] = set()
     for ref in ordered_candidates:
         verdict = verdicts.get(ref.product_id)
         if verdict is None:
@@ -539,6 +897,7 @@ async def search_products_by_image(
                 exact_ids.append(ref.product_id)
             else:
                 similar_ids.append(ref.product_id)
+                downgraded_ids.add(ref.product_id)
         elif verdict.match == "similar":
             similar_ids.append(ref.product_id)
     ranked_ids = list(dict.fromkeys([*exact_ids, *similar_ids]))[:bound_limit]
@@ -563,13 +922,30 @@ async def search_products_by_image(
     notes: list[str] = []
     for product in products[:4]:
         matched = verdicts.get(product.product_id)
-        if matched is None:
+        if matched is None or product.product_id in downgraded_ids:
+            # A downgraded candidate must not keep model-authored "exact" notes.
             continue
         details = [*matched.similarity_notes, *matched.differences]
         if details:
             notes.append(f"{product.product_id}: {'; '.join(details[:3])}")
-    if comparison.explanation:
-        notes.insert(0, comparison.explanation)
+    explanation = comparison.explanation
+    if downgraded_ids:
+        # The deterministic guard rejected an unsupported exact match: the
+        # customer-facing text must reflect the final backend classification.
+        if _claims_exact_match(explanation):
+            explanation = None
+        notes.insert(
+            0,
+            _note_for_locale(
+                locale,
+                "Точное совпадение модели не подтверждено — показаны визуально "
+                "похожие товары.",
+                "An exact model match could not be confirmed from the photograph: "
+                "these are visually similar products.",
+            ),
+        )
+    if explanation:
+        notes.insert(0, explanation)
     if not products:
         return _empty_result(
             deps,

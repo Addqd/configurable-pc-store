@@ -201,10 +201,18 @@ def test_dedupe_and_reference_sources_stay_separate() -> None:
     )
     assert (ids, source) == ([901, 902], "offered_alternatives")
 
-    ids, source, _ = resolve_task_reference_ids(
+    ids, source, problem = resolve_task_reference_ids(
         deps, CatalogTask(goal="show", reference_source="last_proposal")
     )
-    assert (ids, source) == ([11, 12], "last_proposal")
+    # The undo snapshot is the configuration BEFORE application and is never
+    # substituted for the most recent proposal.
+    assert (ids, source) == ([], "last_proposal")
+    assert problem == "last_proposal_empty"
+
+    ids, source, _ = resolve_task_reference_ids(
+        deps, CatalogTask(goal="show", reference_source="previous_configuration")
+    )
+    assert (ids, source) == ([11, 12], "previous_configuration")
 
     ids, source, _ = resolve_task_reference_ids(
         deps, CatalogTask(goal="explicit", product_ids=[5, 3, 5])
@@ -574,7 +582,9 @@ def test_visual_search_exact_and_similar_matches_with_bounded_calls(
             created_images.append(normalized)
         return normalized
 
-    async def fake_recognize(image: Any, *, locale: str = "ru") -> VisualRecognition:
+    async def fake_recognize(
+        image: Any, *, locale: str = "ru", timeout: float | None = None
+    ) -> VisualRecognition:
         calls["recognize"] += 1
         return VisualRecognition(
             recognizable=True,
@@ -594,6 +604,7 @@ def test_visual_search_exact_and_similar_matches_with_bounded_calls(
         *,
         locale: str = "ru",
         goal: str | None = None,
+        timeout: float | None = None,
     ) -> VisualComparisonResult:
         calls["compare"] += 1
         calls["candidate_ids"] = [pid for pid, _ in candidates]
@@ -670,7 +681,7 @@ def test_visual_search_uncertain_and_empty_results_are_honest(monkeypatch) -> No
     compare_called = {"count": 0}
 
     async def fake_recognize_uncertain(
-        image: Any, *, locale: str = "ru"
+        image: Any, *, locale: str = "ru", timeout: float | None = None
     ) -> VisualRecognition:
         return VisualRecognition(
             recognizable=False,
@@ -693,7 +704,9 @@ def test_visual_search_uncertain_and_empty_results_are_honest(monkeypatch) -> No
     record = deps.results.catalog_reference() if deps.results else None
     assert record is not None and record.status == "empty" and record.complete
 
-    async def fake_recognize_ok(image: Any, *, locale: str = "ru") -> VisualRecognition:
+    async def fake_recognize_ok(
+        image: Any, *, locale: str = "ru", timeout: float | None = None
+    ) -> VisualRecognition:
         return VisualRecognition(
             recognizable=True,
             category_slug="gpu",
@@ -714,7 +727,9 @@ def test_visual_search_uncertain_and_empty_results_are_honest(monkeypatch) -> No
 
 
 def test_visual_search_downgrades_unconfirmed_exact_verdicts(monkeypatch) -> None:
-    async def fake_recognize(image: Any, *, locale: str = "ru") -> VisualRecognition:
+    async def fake_recognize(
+        image: Any, *, locale: str = "ru", timeout: float | None = None
+    ) -> VisualRecognition:
         return VisualRecognition(
             recognizable=True,
             category_slug="gpu",
@@ -760,7 +775,9 @@ def test_visual_search_downgrades_unconfirmed_exact_verdicts(monkeypatch) -> Non
 def test_visual_search_tool_reports_provider_failure_without_fake_success(
     monkeypatch,
 ) -> None:
-    async def failing_recognize(image: Any, *, locale: str = "ru") -> VisualRecognition:
+    async def failing_recognize(
+        image: Any, *, locale: str = "ru", timeout: float | None = None
+    ) -> VisualRecognition:
         raise TimeoutError("provider timed out")
 
     monkeypatch.setattr(visual, "recognize_component", failing_recognize)
@@ -813,7 +830,9 @@ def test_visual_search_isolates_concurrent_customers_and_ignores_embedded_text(
 ) -> None:
     queries: list[str] = []
 
-    async def fake_recognize(image: Any, *, locale: str = "ru") -> VisualRecognition:
+    async def fake_recognize(
+        image: Any, *, locale: str = "ru", timeout: float | None = None
+    ) -> VisualRecognition:
         await asyncio.sleep(0)
         return VisualRecognition(
             recognizable=True,
@@ -871,9 +890,7 @@ def _binary_body(json_bytes: bytes, image_bytes: bytes) -> bytes:
     return len(json_bytes).to_bytes(4, "big") + json_bytes + image_bytes
 
 
-def _agui_payload(
-    forwarded: dict[str, Any], text: str = "Найди похожую видеокарту"
-) -> bytes:
+def _agui_payload(forwarded: dict[str, Any], text: str = "Опиши изображение") -> bytes:
     payload = RunAgentInput(
         thread_id="t1",
         run_id="r1",

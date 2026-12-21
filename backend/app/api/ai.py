@@ -71,20 +71,25 @@ from app.ai.image_input import (
     MAX_IMAGE_BYTES,
     ImageValidationError,
     RequestImage,
+    run_image_processing,
     validate_image_bytes,
 )
-from app.ai.orchestrator import get_agent_suite, orchestrator_limits, specialist_limits
+from app.ai.orchestrator import (
+    get_agent_suite,
+    orchestrator_limits,
+    specialist_limits,
+    visual_execution_timeout,
+)
 from app.ai.proposal_validation import (
     build_draft_snapshot,
     proposal_diagnostics,
-    reference_for,
     reject_malformed_request,
     slots_from_signature,
     validate_proposal,
 )
 from app.ai.proposals import proposal_registry
 from app.ai.requirements import parse_requirements
-from app.ai.routing import plan_required_execution
+from app.ai.routing import plan_required_execution, wants_visual_product_search
 from app.ai.schemas import (
     ChatRequestContext,
     ForwardedProps,
@@ -95,6 +100,9 @@ from app.ai.schemas import (
     ValueResult,
 )
 from app.ai.skills.catalog.product_search.handler import to_product_reference
+from app.ai.skills.catalog.visual_product_search.handler import (
+    search_products_by_image as visual_search_handler,
+)
 from app.ai.skills.orchestrator.conversation_management.handler import prepare_context
 from app.ai.value_execution import (
     build_value_task,
@@ -396,28 +404,37 @@ def _prepare_chat_payload(
                     candidate_ids.append(pid)
         candidate_refs: list[Any] = []
         known_ids: set[int] = set()
-        if candidate_ids:
+        # Previously offered product references keep the bounded maximum of 12
+        # (an eight-component build plus its alternatives). One batch lookup.
+        offered_ids = candidate_ids[:12]
+        if offered_ids:
             details_by_id = catalog_service.get_products_by_ids(
-                session, candidate_ids[:6], include_inactive=True
+                session, offered_ids, include_inactive=True
             )
-            ordered = [pid for pid in candidate_ids[:6] if pid in details_by_id]
+            ordered = [pid for pid in offered_ids if pid in details_by_id]
             candidate_refs = [
                 to_product_reference(details_by_id[pid]) for pid in ordered
             ]
             known_ids = set(ordered)
         draft_refs: list[Any] = []
         if draft_snapshot is not None:
-            draft_ids = [
-                pid
-                for pid in draft_snapshot.slots.as_dict().values()
-                if pid is not None
-            ]
-            for pid in draft_ids:
-                if pid in known_ids:
-                    continue
-                ref = reference_for(session, pid)
-                if ref is not None:
-                    draft_refs.append(ref)
+            draft_ids = list(
+                dict.fromkeys(
+                    pid
+                    for pid in draft_snapshot.slots.as_dict().values()
+                    if isinstance(pid, int) and pid > 0 and pid not in known_ids
+                )
+            )
+            if draft_ids:
+                # One bounded batch lookup instead of a per-product query (N+1).
+                draft_details = catalog_service.get_products_by_ids(
+                    session, draft_ids[:12], include_inactive=True
+                )
+                for pid in draft_ids[:12]:
+                    detail = draft_details.get(pid)
+                    if detail is None:
+                        continue
+                    draft_refs.append(to_product_reference(detail))
                     known_ids.add(pid)
         resolved = resolve_reference(
             current_text,
@@ -480,17 +497,94 @@ def _diagnostics_for(
     limits,
     reserve_seconds: float,
 ) -> ModelCallDiagnostics:
-    return ModelCallDiagnostics(
+    diagnostics = ModelCallDiagnostics(
         run_id=deps.run_id,
         agent=agent,
         stage=stage,
-        tool_calls=deps.budget.tool_calls_used,
+        tool_calls=0,
         request_limit=limits.request_limit,
         tool_calls_limit=limits.tool_calls_limit,
         results_available=False,
         reserve_seconds=reserve_seconds,
         budget=deps.budget,
     )
+    diagnostics.sync_from_budget()
+    return diagnostics
+
+
+async def _precompute_mandatory_visual(
+    deps: UXODeps, context: ChatRequestContext
+) -> list[str]:
+    """Deterministically execute a qualifying visual product search once.
+
+    Guarantees the Catalog-owned visual operation actually runs for a request
+    that carries a validated photograph and explicitly asks for an identical or
+    visually similar store product, regardless of the orchestrator model's tool
+    choice. The verified result is stored in the shared request results so the
+    later Catalog delegation (when requested by the model) reuses it instead of
+    executing a second visual search. No catalog delegation slot is consumed
+    here: the model may still present the verified result through Catalog.
+    """
+    if not wants_visual_product_search(context):
+        return []
+    if deps.image is None or deps.results is None:
+        return []
+    existing = deps.results.get("catalog", "catalog_visual_result")
+    if existing is not None:
+        return []
+    settings = get_settings()
+    limits = specialist_limits("catalog")
+    timeout = visual_execution_timeout(deps.budget.remaining(), settings)
+    token = set_model_call_context(
+        _diagnostics_for(
+            deps,
+            "catalog",
+            "precomputed_visual_search",
+            limits,
+            settings.ai_specialist_reserve_seconds,
+        )
+    )
+    frames: list[str] = []
+    try:
+        result = await visual_search_handler(
+            deps,
+            goal=(context.message or "")[:200] or None,
+            limit=6,
+            timeout=timeout,
+        )
+        deps.store_result("catalog", "catalog_visual_result", result)
+        logger.info(
+            "uxo_precomputed_visual run_id=%s status=%s products=%d deadline_s=%.1f",
+            deps.run_id,
+            result.status,
+            len(result.products),
+            timeout,
+        )
+        frames.append(
+            _sse_custom(
+                "uxo_visual_preinvoked",
+                {
+                    "agent": "catalog",
+                    "status": "completed" if result.error is None else "failed",
+                    "error_kind": result.error.kind if result.error else None,
+                },
+            )
+        )
+    except Exception as exc:
+        logger.warning(
+            "uxo_precomputed_visual_failed run_id=%s error_class=%s",
+            deps.run_id,
+            type(exc).__name__,
+        )
+        frames.append(
+            _sse_custom(
+                "uxo_visual_preinvoked",
+                {"agent": "catalog", "status": "failed", "error_kind": "unknown"},
+            )
+        )
+    finally:
+        reset_model_call_context(token)
+    return frames
 
 
 async def _precompute_mandatory_value(
@@ -668,7 +762,11 @@ async def chat(
     validated_image: RequestImage | None = None
     if image_bytes is not None:
         try:
-            validated_image = validate_image_bytes(image_bytes)
+            # Pillow decoding/verification/normalization is CPU-heavy and runs
+            # off the event loop inside a bounded worker pool.
+            validated_image = await run_image_processing(
+                validate_image_bytes, image_bytes
+            )
         except ImageValidationError as exc:
             if exc.code == "image_too_large":
                 raise PayloadTooLargeError("Uploaded image is too large") from exc
@@ -676,9 +774,15 @@ async def chat(
             raise InvalidInputError(f"Invalid image: {exc.code}") from exc
         finally:
             image_bytes = None
+
+    def _discard_validated_image() -> None:
+        if validated_image is not None:
+            validated_image.clear()
+
     try:
         run_input: RunAgentInput = AGUIAdapter.build_run_input(body)
     except ValidationError as exc:
+        _discard_validated_image()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Invalid AG-UI run input",
@@ -688,6 +792,7 @@ async def chat(
     try:
         forwarded = ForwardedProps.model_validate(raw_forwarded)
     except ValidationError as exc:
+        _discard_validated_image()
         raise InvalidInputError("Invalid request context") from exc
 
     thread_id = clean_text(run_input.thread_id, 128) or "thread"
@@ -705,6 +810,7 @@ async def chat(
         if cleaned:
             text_messages.append((str(role), cleaned))
     if not text_messages or text_messages[-1][0] != "user":
+        _discard_validated_image()
         raise InvalidInputError("A user message is required")
     # Only an actually validated, request-scoped photograph counts as an image:
     # a filename or an attachment flag alone never claims image support.
@@ -720,6 +826,9 @@ async def chat(
 
     # One active generation per verified owner + conversation identity.
     if not capacity.active_runs.acquire(owner_scope, thread_id):
+        # Rejected duplicate conversation: release the validated photograph of
+        # this request immediately.
+        _discard_validated_image()
         return JSONResponse(
             status_code=409,
             content={
@@ -877,8 +986,11 @@ async def chat(
             budget.timeout_seconds,
         )
         try:
-            prelude_events = await _precompute_mandatory_value(
-                suite, deps, prepared, context, current_text
+            prelude_events = await _precompute_mandatory_visual(deps, context)
+            prelude_events.extend(
+                await _precompute_mandatory_value(
+                    suite, deps, prepared, context, current_text
+                )
             )
             response = await AGUIAdapter.dispatch_request(
                 inner_request,
@@ -978,7 +1090,7 @@ def _with_run_diagnostics(
             for frame in prelude_events:
                 yield frame.encode("utf-8")
             async for chunk in body_iterator:
-                diagnostics.tool_calls = deps.budget.tool_calls_used
+                diagnostics.sync_from_budget()
                 diagnostics.results_available = bool(
                     deps.results and deps.results.has_results("builder")
                 )
@@ -1089,6 +1201,8 @@ async def validate_proposal_endpoint(
                 owner_scope,
                 total_price_rub=result.total_price_rub,
                 signature=result.signature,
+                draft_id=body.draft_id,
+                draft_revision=body.draft_revision,
             )
             if token is not None:
                 result = result.model_copy(update={"confirmation_token": token})
@@ -1148,9 +1262,13 @@ async def proposal_applied_endpoint(
         or body.confirmation_token != record.validation_token
     ):
         return ProposalAppliedResponse(applied=False, code="stale_validation")
+    # Signature of the validated snapshot used for the fresh price lookup; the
+    # registry is rechecked atomically after the asynchronous catalog work, so a
+    # concurrent state change can never be acknowledged with stale assumptions.
+    validated_signature = record.validated_signature
 
-    def _current_total() -> Decimal | None:
-        slots = slots_from_signature(record.validated_signature)
+    def _current_total(signature: str | None) -> Decimal | None:
+        slots = slots_from_signature(signature)
         if not slots:
             return None
         ids = [pid for pid in slots.values() if isinstance(pid, int) and pid > 0]
@@ -1165,18 +1283,19 @@ async def proposal_applied_endpoint(
             return None
         return sum((detail.price for detail in details.values()), Decimal("0.00"))
 
-    current_total = await run_in_threadpool(_current_total)
-    if (
-        current_total is not None
-        and record.validated_total_rub is not None
-        and current_total != record.validated_total_rub
-    ):
-        fresh_token = proposal_registry.mark_validated(
-            body.proposal_id,
-            owner_scope,
-            total_price_rub=current_total,
-            signature=record.validated_signature,
-        )
+    current_total = await run_in_threadpool(_current_total, validated_signature)
+    outcome = proposal_registry.complete_application(
+        body.proposal_id,
+        owner_scope,
+        token=body.confirmation_token,
+        draft_id=body.draft_id,
+        draft_revision=body.draft_revision,
+        signature=body.signature,
+        current_total_rub=current_total,
+        total_signature=validated_signature,
+    )
+    _set_guest_cookie(response, guest_cookie)
+    if outcome.code == "changed_price":
         logger.info(
             "uxo_proposal_price_moved proposal_id=%s owner_scope=%s",
             body.proposal_id,
@@ -1185,24 +1304,27 @@ async def proposal_applied_endpoint(
         return ProposalAppliedResponse(
             applied=False,
             code="changed_price",
-            total_price_rub=current_total,
-            confirmation_token=fresh_token,
+            total_price_rub=outcome.total_price_rub,
+            confirmation_token=outcome.token,
         )
-
-    applied = proposal_registry.mark_applied(
-        body.proposal_id,
-        owner_scope,
-        body.draft_revision,
-        token=body.confirmation_token,
-    )
-    _set_guest_cookie(response, guest_cookie)
-    if not applied:
-        return ProposalAppliedResponse(applied=False, code="stale_validation")
+    if not outcome.applied:
+        logger.warning(
+            "uxo_proposal_applied_rejected proposal_id=%s owner_scope=%s code=%s",
+            body.proposal_id,
+            owner_scope,
+            outcome.code,
+        )
+        return ProposalAppliedResponse(
+            applied=False, code=outcome.code or "stale_validation"
+        )
     logger.info(
-        "uxo_proposal_applied proposal_id=%s owner_scope=%s revision=%s",
+        "uxo_proposal_applied proposal_id=%s owner_scope=%s revision=%s "
+        "duplicate=%s status=%s",
         body.proposal_id,
         owner_scope,
         body.draft_revision,
+        outcome.duplicate,
+        outcome.status,
     )
     return ProposalAppliedResponse(applied=True)
 

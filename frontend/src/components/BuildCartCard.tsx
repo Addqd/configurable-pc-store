@@ -5,6 +5,7 @@ import { useState } from 'react'
 import type { BuildCartItem } from '../stores/cartStore'
 import { useFormatPrice } from '../utils/useFormatPrice'
 import placeholder from '../assets/placeholder.jpg'
+import { applyBuildCoverFallback } from '../utils/buildCover'
 import { FiX, FiChevronDown, FiChevronRight, FiCpu } from 'react-icons/fi'
 
 interface BuildCartCardProps {
@@ -34,6 +35,9 @@ export function BuildCartCard({ item, onQuantityChange: updateQuantity, onRemove
           <img
             src={item.image || placeholder}
             alt={item.name}
+            // A broken case photograph or fallback also uses constructor.png;
+            // the helper never re-applies itself to the fallback (no loop).
+            onError={(event) => applyBuildCoverFallback(event.currentTarget)}
             className="h-28 w-28 shrink-0 rounded-lg bg-surface-3 object-contain sm:h-32 sm:w-36"
           />
           <div className="min-w-0 flex-1">

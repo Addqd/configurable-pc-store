@@ -35,6 +35,30 @@ DEFAULT_MAX_ENTRIES = 256
 
 
 @dataclass
+class AppliedApplication:
+    """Identity of the last accepted acknowledgement of one proposal."""
+
+    token: str | None
+    draft_id: str | None
+    draft_revision: int | None
+    signature: str | None
+    total_price_rub: Decimal | None
+    at: float
+
+
+@dataclass(frozen=True)
+class ApplicationOutcome:
+    """Atomic result of one acknowledgement attempt."""
+
+    applied: bool
+    code: str | None = None
+    duplicate: bool = False
+    status: str | None = None
+    total_price_rub: Decimal | None = None
+    token: str | None = None
+
+
+@dataclass
 class RegisteredProposal:
     proposal_id: str
     owner_key: str
@@ -62,6 +86,11 @@ class RegisteredProposal:
     validated_at: float | None = None
     validated_total_rub: Decimal | None = None
     validated_signature: str | None = None
+    # Draft identity and pre-application revision of the exact validated snapshot.
+    validated_draft_id: str | None = None
+    validated_draft_revision: int | None = None
+    # Identity of the last accepted acknowledgement (for idempotent replays).
+    last_application: AppliedApplication | None = None
     applied_revisions: list[int] = field(default_factory=list)
     application_count: int = 0
 
@@ -195,11 +224,13 @@ class ProposalRegistry:
         *,
         total_price_rub: Decimal | None,
         signature: str | None,
+        draft_id: str | None = None,
+        draft_revision: int | None = None,
     ) -> str | None:
         """Record a successful validation and issue its confirmation token.
 
         Validation is never an application: `status` becomes `validated` and the
-        application counter stays untouched. Only a later `mark_applied` for
+        application counter stays untouched. Only a later acknowledgement for
         this exact token marks the proposal as applied.
         """
         now = time.monotonic()
@@ -213,8 +244,133 @@ class ProposalRegistry:
             entry.validated_at = now
             entry.validated_total_rub = total_price_rub
             entry.validated_signature = signature
+            entry.validated_draft_id = draft_id
+            entry.validated_draft_revision = draft_revision
             entry.status = "validated"
             return token
+
+    def _apply_locked(
+        self,
+        entry: RegisteredProposal,
+        now: float,
+        *,
+        token: str | None,
+        draft_id: str | None,
+        draft_revision: int | None,
+        signature: str | None,
+        total_price_rub: Decimal | None,
+    ) -> ApplicationOutcome:
+        """Idempotent application bookkeeping; caller holds the lock."""
+        last = entry.last_application
+        identity = (token, draft_id, draft_revision, signature)
+        if last is not None:
+            last_identity = (
+                last.token,
+                last.draft_id,
+                last.draft_revision,
+                last.signature,
+            )
+            if identity == last_identity:
+                # Identical replay of an already accepted acknowledgement (for
+                # example after a lost HTTP response): success without counting
+                # the same application twice and without a new revision/snapshot.
+                return ApplicationOutcome(True, duplicate=True, status=entry.status)
+            if token is not None and token == last.token:
+                # One validated snapshot can never be applied twice with
+                # different data (revision/signature/draft changed under the
+                # same token).
+                return ApplicationOutcome(False, "revision_mismatch")
+            # A genuine restoration must come from a later validation that
+            # followed an actual draft change.
+            if (
+                last.at is not None
+                and entry.validated_at is not None
+                and entry.validated_at < last.at
+            ):
+                return ApplicationOutcome(False, "stale_validation")
+        entry.last_application = AppliedApplication(
+            token=token,
+            draft_id=draft_id,
+            draft_revision=draft_revision,
+            signature=signature,
+            total_price_rub=total_price_rub,
+            at=now,
+        )
+        entry.status = "restored" if entry.application_count > 0 else "applied"
+        entry.application_count += 1
+        if draft_revision is not None and draft_revision not in entry.applied_revisions:
+            entry.applied_revisions.append(draft_revision)
+        return ApplicationOutcome(True, duplicate=False, status=entry.status)
+
+    def complete_application(
+        self,
+        proposal_id: str,
+        owner_key: str,
+        *,
+        token: str | None,
+        draft_id: str | None,
+        draft_revision: int | None,
+        signature: str | None,
+        current_total_rub: Decimal | None = None,
+        total_signature: str | None = None,
+    ) -> ApplicationOutcome:
+        """Atomically verify and record one acknowledgement.
+
+        Every identifier is checked against the validated snapshot under the
+        registry lock: verified owner, expiry, confirmation token, draft
+        identity, expected post-application signature, expected post-application
+        revision and the validated total. Rechecking happens after any
+        asynchronous catalog work, so a concurrent state change can never be
+        acknowledged with stale assumptions.
+        """
+        now = time.monotonic()
+        with self._lock:
+            self._cleanup_locked(now)
+            entry = self._entries.get(proposal_id)
+            if entry is None or entry.owner_key != owner_key or entry.expired(now):
+                return ApplicationOutcome(False, "proposal_expired")
+            if entry.validation_token is None or token != entry.validation_token:
+                return ApplicationOutcome(False, "stale_validation")
+            # Catalogue price moved since validation: the old confirmation is
+            # invalidated and a fresh token is issued for the new amount.
+            if (
+                current_total_rub is not None
+                and entry.validated_total_rub is not None
+                and total_signature == entry.validated_signature
+                and current_total_rub != entry.validated_total_rub
+            ):
+                fresh = f"cnf_{secrets.token_urlsafe(18)}"
+                entry.validation_token = fresh
+                entry.validated_at = now
+                entry.validated_total_rub = current_total_rub
+                return ApplicationOutcome(
+                    False,
+                    "changed_price",
+                    total_price_rub=current_total_rub,
+                    token=fresh,
+                )
+            if entry.draft_id is not None and draft_id != entry.draft_id:
+                return ApplicationOutcome(False, "draft_mismatch")
+            if (
+                entry.validated_signature is not None
+                and signature != entry.validated_signature
+            ):
+                return ApplicationOutcome(False, "signature_mismatch")
+            expected_post: int | None = None
+            if entry.validated_draft_revision is not None:
+                # The real configurator mutation always advances the revision by one.
+                expected_post = entry.validated_draft_revision + 1
+            if expected_post is not None and draft_revision != expected_post:
+                return ApplicationOutcome(False, "revision_mismatch")
+            return self._apply_locked(
+                entry,
+                now,
+                token=token,
+                draft_id=draft_id,
+                draft_revision=draft_revision,
+                signature=signature,
+                total_price_rub=entry.validated_total_rub,
+            )
 
     def mark_applied(
         self,
@@ -223,26 +379,34 @@ class ProposalRegistry:
         revision: int | None,
         *,
         token: str | None = None,
+        draft_id: str | None = None,
+        signature: str | None = None,
     ) -> bool:
-        """Mark a proposal applied after the real client-side mutation.
+        """Record an application after the real client-side mutation.
 
         When a confirmation `token` is supplied it must match the latest
         validated snapshot; an unknown, stale or foreign token never marks the
-        proposal as applied.
+        proposal as applied. Repeating the identical acknowledgement is a no-op
+        success that never increments the application counter twice.
         """
         now = time.monotonic()
         with self._lock:
             self._cleanup_locked(now)
             entry = self._entries.get(proposal_id)
-            if entry is None or entry.owner_key != owner_key:
+            if entry is None or entry.owner_key != owner_key or entry.expired(now):
                 return False
             if token is not None and entry.validation_token != token:
                 return False
-            entry.status = "restored" if entry.application_count > 0 else "applied"
-            entry.application_count += 1
-            if revision is not None and revision not in entry.applied_revisions:
-                entry.applied_revisions.append(revision)
-            return True
+            outcome = self._apply_locked(
+                entry,
+                now,
+                token=token,
+                draft_id=draft_id,
+                draft_revision=revision,
+                signature=signature,
+                total_price_rub=entry.validated_total_rub,
+            )
+            return outcome.applied
 
     def cleanup(self) -> int:
         with self._lock:
@@ -266,6 +430,8 @@ proposal_registry = ProposalRegistry()
 
 
 __all__ = [
+    "ApplicationOutcome",
+    "AppliedApplication",
     "ProposalRegistry",
     "RegisteredProposal",
     "normalize_slots",
