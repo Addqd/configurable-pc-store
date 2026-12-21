@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.ai.guards import DuplicateToolCallGuard, RunBudget, RunResultStore
+from app.ai.image_input import RequestImage
 from app.ai.schemas import BuildDraftInput, BuildSnapshot, ChatRequestContext
 
 SessionFactory = Callable[[], Session]
@@ -90,9 +91,28 @@ class UXODeps:
     # Request-scoped validated results and duplicate-tool-call detection. Both are
     # owned by exactly one run and one authorized identity.
     results: RunResultStore | None = None
+    # Request-scoped validated photograph for native visual product search. Only
+    # ever holds the normalized buffer of THIS request; never serialized, never
+    # logged, cleared on success/failure/timeout/cancellation/disconnect.
+    image: RequestImage | None = None
     tool_guard: DuplicateToolCallGuard = field(default_factory=DuplicateToolCallGuard)
+    # Verified owner scope of the HTTP request (`guest:<token>` or `user:<id>`).
+    # Must match the scope used to register and re-validate proposals; an
+    # explicit value from the request wins over the identity fallback.
+    owner_scope: str = ""
+
+    def release_image(self) -> None:
+        """Drop the application-owned image buffer reference (idempotent)."""
+        image = self.image
+        if image is not None:
+            image.clear()
+            self.image = None
 
     def __post_init__(self) -> None:
+        if not self.owner_scope:
+            self.owner_scope = (
+                f"user:{self.user.id}" if self.user is not None else "guest"
+            )
         if self.results is None:
             self.results = RunResultStore(
                 run_id=self.run_id, owner_scope=self.owner_scope
@@ -114,10 +134,6 @@ class UXODeps:
     @property
     def account_id(self) -> int | None:
         return self.user_id
-
-    @property
-    def owner_scope(self) -> str:
-        return f"user:{self.user.id}" if self.user is not None else "guest"
 
     @property
     def is_authenticated(self) -> bool:

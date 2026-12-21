@@ -248,6 +248,15 @@ def plan_required_execution(context: ChatRequestContext) -> RequiredExecution:
     if not text:
         return RequiredExecution(intent="general", mandatory=())
 
+    # Native visual product search: a component photograph with a request for an
+    # identical or visually similar store product is a Catalog responsibility.
+    if getattr(context, "has_image_attachment", False):
+        return RequiredExecution(
+            intent="product_search",
+            mandatory=("catalog",),
+            requires_product_resolution=False,
+        )
+
     # A plain numeric price filter is a catalog search, never a Value judgement.
     if _is_price_filter(text):
         return RequiredExecution(

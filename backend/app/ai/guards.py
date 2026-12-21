@@ -333,6 +333,26 @@ class DuplicateToolCallGuard:
             return self._seen.get((tool_name, self._normalize(args)), 0)
 
 
+@dataclass(frozen=True)
+class StoredCatalogSet:
+    """Purpose-aware record of one completed bounded catalog retrieval.
+
+    Repeated unrelated searches never overwrite the verified reference set:
+    generic searches are stored under `catalog_search_results`, while the
+    reference set of the current task (draft / proposal / offered / explicit /
+    saved / visual) is stored under `catalog_products` + this record.
+    """
+
+    purpose: str
+    source: str
+    product_ids: tuple[int, ...]
+    products: tuple[Any, ...]
+    complete: bool
+    missing_ids: tuple[int, ...]
+    status: str  # "success" | "partial" | "empty"
+    task: str = ""
+
+
 class RunResultStore:
     """Request-scoped storage for validated specialist results.
 
@@ -351,6 +371,9 @@ class RunResultStore:
             "compatibility",
             "snapshot",
             "catalog_products",
+            "catalog_reference",
+            "catalog_search_results",
+            "catalog_visual_results",
             "value_comparison",
             "budget_assessment",
             "price_snapshot",
@@ -381,6 +404,19 @@ class RunResultStore:
             if self._discarded:
                 return None
             return self._records.get((agent, key))
+
+    def put_catalog_reference(self, record: StoredCatalogSet) -> None:
+        """Store the verified reference set of the current task purposefully."""
+        self.put("catalog", "catalog_products", list(record.products))
+        self.put("catalog", "catalog_reference", record)
+
+    def put_catalog_search(self, products: list[Any]) -> None:
+        """Generic search results never overwrite the verified reference set."""
+        self.put("catalog", "catalog_search_results", list(products))
+
+    def catalog_reference(self) -> StoredCatalogSet | None:
+        value = self.get("catalog", "catalog_reference")
+        return value if isinstance(value, StoredCatalogSet) else None
 
     def agent_keys(self, agent: str) -> dict[str, Any]:
         with self._lock:

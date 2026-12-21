@@ -29,10 +29,36 @@ import type {
   ProposalValidationResponseModel,
 } from './contracts'
 
+/** Server acknowledgement normalized from either wire or model shape. */
+export interface ProposalAppliedAck {
+  applied?: boolean
+  code?: string | null
+  priceChanged?: boolean
+  totalPriceRub?: number | null
+  confirmationToken?: string | null
+}
+
+/**
+ * Local mutation always succeeds first; the server acknowledgement is reported
+ * separately so an unsuccessful confirmation never masquerades as success and
+ * never rolls back the already applied local configuration.
+ */
+export type AppliedAcknowledgement =
+  | { status: 'confirmed' }
+  | {
+      status: 'failed'
+      code: string
+      priceChanged: boolean
+      updatedTotalRub: number | null
+      confirmationToken: string | null
+      /** Exact report to resend when the customer retries the confirmation. */
+      request: ProposalAppliedReport
+    }
+
 /** Explicit, structured apply outcomes shown to the user. */
 export type ApplyOutcome =
-  | { status: 'applied'; replaced: ConflictEntry[] }
-  | { status: 'unchanged' }
+  | { status: 'applied'; replaced: ConflictEntry[]; acknowledgement?: AppliedAcknowledgement }
+  | { status: 'unchanged'; alreadyApplied?: boolean }
   | { status: 'stale' }
   | {
       status: 'needs_confirmation'
@@ -515,8 +541,42 @@ export interface ProposalAppliedReport {
 export interface ApplyDeps {
   validate: (request: ProposalValidationRequestModel) => Promise<ProposalValidationResponseModel>
   /** Reports a completed builder-store mutation to the server-side registry. */
-  confirmApplied?: (request: ProposalAppliedReport) => Promise<unknown>
+  confirmApplied?: (request: ProposalAppliedReport) => Promise<ProposalAppliedAck | unknown>
   requireConfirmation: boolean
+}
+
+function stringOrNull(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function numberOrNull(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return null
+}
+
+/**
+ * Reads the acknowledgement defensively: accepts the normalized model shape as
+ * well as the raw snake_case response. Anything without an explicit
+ * `applied: true` is treated as an unsuccessful confirmation.
+ */
+function normalizeAcknowledgement(raw: unknown): ProposalAppliedAck {
+  if (typeof raw !== 'object' || raw === null) return {}
+  const record = raw as Record<string, unknown>
+  const code = stringOrNull(record.code)
+  return {
+    applied: record.applied === true,
+    code,
+    priceChanged:
+      record.priceChanged === true || record.price_changed === true || code === 'changed_price',
+    totalPriceRub: numberOrNull(record.totalPriceRub ?? record.total_price_rub),
+    confirmationToken: stringOrNull(
+      record.confirmationToken ?? record.confirmation_token,
+    ),
+  }
 }
 
 function errorStatus(error: unknown): number | null {
@@ -585,7 +645,10 @@ export async function applyTarget(
     !target.malformed &&
     slotsEqual(currentSlots(selections), target.slots)
   ) {
-    return { status: 'unchanged' }
+    // A draft that already matches the authorized target is treated as
+    // successfully applied (no duplicate mutation, no second undo snapshot).
+    const hasPopulatedSlots = Object.values(target.slots).some((value) => value !== null)
+    return { status: 'unchanged', alreadyApplied: hasPopulatedSlots }
   }
   if (target.stale) return { status: 'stale' }
   if (signature !== target.baselineSignature) return { status: 'stale' }
@@ -770,21 +833,50 @@ export async function applyTarget(
   useBuilderStore.getState().applyConfiguration(nextSelections)
   // The builder store is the application source of truth: the server-side
   // proposal registry is notified only after the actual mutation succeeded.
+  // The acknowledgement is inspected and returned — never silently swallowed —
+  // while a failed confirmation never rolls back the applied local change.
+  let acknowledgement: AppliedAcknowledgement = { status: 'confirmed' }
   if (deps.confirmApplied) {
+    const report: ProposalAppliedReport = {
+      proposalId: target.proposalId,
+      confirmationToken: response.confirmationToken ?? null,
+      draftId: useBuilderStore.getState().draftId,
+      draftRevision: useBuilderStore.getState().revision ?? null,
+      signature: slotsSignature(currentSlots(nextSelections)),
+    }
     try {
-      await deps.confirmApplied({
-        proposalId: target.proposalId,
-        confirmationToken: response.confirmationToken ?? null,
-        draftId: useBuilderStore.getState().draftId,
-        draftRevision: useBuilderStore.getState().revision ?? null,
-        signature: slotsSignature(currentSlots(nextSelections)),
-      })
-    } catch {
-      // The configuration is already applied locally; a failed registry
-      // notification never rolls back the user's confirmed change.
+      const raw = await deps.confirmApplied(report)
+      const ack = normalizeAcknowledgement(raw)
+      if (ack.applied === true) {
+        acknowledgement = { status: 'confirmed' }
+      } else {
+        acknowledgement = {
+          status: 'failed',
+          code: ack.code ?? 'not_applied',
+          priceChanged: ack.priceChanged === true,
+          updatedTotalRub: numberOrNull(ack.totalPriceRub),
+          confirmationToken: ack.confirmationToken ?? null,
+          request: report,
+        }
+      }
+    } catch (error) {
+      const status = errorStatus(error)
+      acknowledgement = {
+        status: 'failed',
+        code:
+          status === 401 || status === 403
+            ? 'unauthorized'
+            : status === null || status === 0
+              ? 'network'
+              : 'server_error',
+        priceChanged: false,
+        updatedTotalRub: null,
+        confirmationToken: null,
+        request: report,
+      }
     }
   }
-  return { status: 'applied', replaced: conflicts }
+  return { status: 'applied', replaced: conflicts, acknowledgement }
 }
 
 function conflictIncoming(target: ApplyTarget): Map<number, ProductCardModel> {

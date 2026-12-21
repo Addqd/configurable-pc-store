@@ -3,6 +3,7 @@ import type { BuildComponent, CartItem, Order } from '../stores/cartStore'
 import type { ProductCharacteristic } from '../data/product'
 import i18n from '../i18n'
 import placeholder from '../assets/placeholder.jpg'
+import { buildCoverUrl } from '../utils/buildCover'
 
 /** Structured short characteristics of a cart line, when the API sent them. */
 function shortCharacteristics(value: unknown): ProductCharacteristic[] | undefined {
@@ -42,7 +43,8 @@ export function cartItems(cart: CartOut): CartItem[] {
       // Only the display fallback for an unnamed build is localized; a real build
       // name is the customer's own text and is shown exactly as it was saved.
       id: item.id, name: typeof item.build_snapshot?.name === 'string' ? item.build_snapshot.name : i18n.t('cart.unnamed_build'), price: Number(item.unit_price), quantity: item.quantity,
-      image: placeholder, description: '', components: components(item.build_snapshot?.components), isExpanded: true,
+      // Customer builds use the shared cover rule: captured case photograph, else constructor.png.
+      image: buildCoverUrl(typeof item.build_snapshot?.cover_image_url === 'string' ? item.build_snapshot.cover_image_url : null), description: '', components: components(item.build_snapshot?.components), isExpanded: true,
     }
     const product = item.product
     const characteristics = shortCharacteristics(product?.short_characteristics)

@@ -1090,3 +1090,114 @@ def test_orchestrator_delegation_marks_recovered_output_partial(monkeypatch) -> 
     # A snapshot-only result is preserved; no compatibility claim is invented.
     assert builder_payload["status"] in ("partial", "success")
     assert builder_payload.get("compatibility") is None
+
+
+# ── Exact proposal confirmation wire contract (HTTP 422 regression) ──────────
+
+
+def test_applied_endpoint_enforces_exact_wire_contract(monkeypatch) -> None:
+    proposal_registry.reset()
+    signature = slots_signature({"cpu": 1})
+    guest_cookie = {"pc_ai_guest": ai_api._sign_guest("wireowner")}
+    record = proposal_registry.register(
+        owner_key="guest:wireowner",
+        thread_id="thread",
+        draft_id="draft-1",
+        editing_build_id=None,
+        initial_revision=None,
+        baseline_slots={},
+        operation="new_build",
+        allowed_slots=list(SLOTS),
+        removal_allowed=False,
+        target_slots={"cpu": 1},
+    )
+    token = proposal_registry.mark_validated(
+        record.proposal_id,
+        "guest:wireowner",
+        total_price_rub=Decimal(15000),
+        signature=signature,
+    )
+    assert token
+
+    from app.services import catalog as catalog_service
+
+    def _detail() -> SimpleNamespace:
+        return SimpleNamespace(
+            id=1,
+            slug="cpu-1",
+            name="CPU 1",
+            price=Decimal(15000),
+            stock_quantity=4,
+            is_active=True,
+            cover_image_url="/media/1.jpg",
+            images=[],
+            category=SimpleNamespace(slug="cpu", name="CPU"),
+            product_type=SimpleNamespace(name="CPU"),
+            manufacturer=SimpleNamespace(name="Brand"),
+            characteristics=[],
+        )
+
+    monkeypatch.setattr(
+        catalog_service,
+        "get_active_products_by_ids",
+        lambda db, ids: {pid: _detail() for pid in ids},
+    )
+    app.dependency_overrides[get_ai_session_factory] = lambda: RecordingSessionFactory()
+    chat_rate_limiter.clear()
+    try:
+        client = TestClient(app)
+        # The old camelCase payload must stay rejected by the strict schema.
+        camel = client.post(
+            "/api/v1/ai/proposals/applied",
+            json={
+                "proposalId": record.proposal_id,
+                "confirmationToken": token,
+                "draftId": "draft-1",
+                "draftRevision": 1,
+                "signature": signature,
+            },
+            cookies=guest_cookie,
+        )
+        assert camel.status_code == 422
+        entry = proposal_registry.get(record.proposal_id, "guest:wireowner")
+        assert entry is not None
+        assert entry.application_count == 0
+
+        # Exact wire contract identifiers survive serialization and apply.
+        # A foreign owner cannot confirm the proposal even with the right token.
+        foreign_cookie = {"pc_ai_guest": ai_api._sign_guest("intruder")}
+        foreign = client.post(
+            "/api/v1/ai/proposals/applied",
+            json={
+                "proposal_id": record.proposal_id,
+                "confirmation_token": token,
+                "draft_id": "draft-1",
+                "draft_revision": 1,
+                "signature": signature,
+            },
+            cookies=foreign_cookie,
+        )
+        assert foreign.status_code == 200
+        assert foreign.json()["applied"] is False
+        assert foreign.json()["code"] == "proposal_expired"
+        assert entry.application_count == 0
+
+        ok = client.post(
+            "/api/v1/ai/proposals/applied",
+            json={
+                "proposal_id": record.proposal_id,
+                "confirmation_token": token,
+                "draft_id": "draft-1",
+                "draft_revision": 1,
+                "signature": signature,
+            },
+            cookies=guest_cookie,
+        )
+        assert ok.status_code == 200
+        assert ok.json()["applied"] is True
+        assert entry.status == "applied"
+        assert entry.application_count == 1
+    finally:
+        app.dependency_overrides.pop(get_ai_session_factory, None)
+        chat_rate_limiter.clear()
+        proposal_registry.reset()

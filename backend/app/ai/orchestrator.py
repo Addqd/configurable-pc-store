@@ -28,6 +28,7 @@ from typing import Any, Literal
 
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models import Model
+from starlette.concurrency import run_in_threadpool
 
 from app.ai.agents import (
     assemble_builder_result,
@@ -40,8 +41,13 @@ from app.ai.authorization import (
     Authorization,
     affected_slots,
     changeset_violations,
+    normalize_text,
     proposal_violations,
     unchanged_message,
+)
+from app.ai.catalog_references import (
+    load_reference_products,
+    resolve_task_reference_ids,
 )
 from app.ai.dependencies import UXODeps
 from app.ai.guards import (
@@ -177,6 +183,25 @@ def _dynamic_instructions(ctx: RunContext[UXODeps]) -> str:
             "- previously offered verified product ids (in order): "
             + ", ".join(str(pid) for pid in conversation.offered_product_ids)
         )
+    extra_lines.append(
+        "- known-build product references: when the customer asks to show, list or "
+        "identify components already present in the current draft, the last "
+        "proposal or previously offered products, call delegate_to_catalog with "
+        'reference_source="current_draft" (or "last_proposal", '
+        '"offered_alternatives", "saved_build" with saved_build_id, or explicit '
+        "product_ids). Those components are retrieved deterministically in one "
+        "bounded batch lookup; never search each product individually and never "
+        "mix unrelated earlier search alternatives into a whole-build request"
+    )
+    if context_message.has_image_attachment:
+        extra_lines.append(
+            "- the current request carries a validated customer photograph: when "
+            "the customer asks to find an identical or visually similar product "
+            "in the store, delegate to Catalog — Catalog owns image-based product "
+            "search through its validated visual search tool. Do not attempt to "
+            "describe or identify the image yourself and do not ask the customer "
+            "to describe it in words first"
+        )
     auth_slots = (
         ", ".join(str(slot) for slot in context_message.authorized_slots) or "none"
     )
@@ -248,7 +273,7 @@ def _dynamic_instructions(ctx: RunContext[UXODeps]) -> str:
         f"- previous snapshot available for rollback: "
         f"{'yes' if deps.previous_snapshot is not None else 'no'}\n"
         f"- image attachment present: "
-        f"{'yes — image analysis is NOT supported, say so honestly' if deps.request_context.has_image_attachment else 'no'}\n"
+        f"{'yes (validated request-scoped photograph available to Catalog)' if deps.request_context.has_image_attachment else 'no'}\n"
         f"- routing hint (not binding): intent={decision.intent}, "
         f"suggested_plan={[s for s in decision.plan]}\n"
         f"{budget_line}"
@@ -660,7 +685,80 @@ def _recovered_builder(ctx: RunContext[UXODeps], error: ToolError) -> BuilderRes
 
 
 def _recovered_catalog(ctx: RunContext[UXODeps], error: ToolError) -> CatalogResult:
-    products = ctx.deps.stored_results("catalog").get("catalog_products") or []
+    """Recover a completed bounded catalog operation after a later failure.
+
+    Recovery distinguishes a verified partial set, a legitimate verified empty
+    result and an actual execution failure (no results at all). A specialist
+    failure never becomes a fabricated `success`.
+    """
+    results = ctx.deps.results
+    record = results.catalog_reference() if results is not None else None
+    source = None
+    if record is not None:
+        source = record.source
+        seen: set[int] = set()
+        products = []
+        for product in record.products:
+            pid = getattr(product, "product_id", None)
+            if pid is None or pid in seen:
+                continue
+            seen.add(pid)
+            products.append(product)
+        if not products:
+            # Legitimate verified empty result: honest no_results, not a failure
+            # and never an invented success.
+            logger.info(
+                "uxo_result_recovered run_id=%s target=catalog verified_empty=true "
+                "kind=%s",
+                ctx.deps.run_id,
+                error.kind,
+            )
+            return CatalogResult(
+                invoked=True,
+                status="no_results",
+                products=[],
+                notes=[
+                    _note(
+                        ctx.deps.locale,
+                        "Подходящих товаров не найдено.",
+                        "No matching products were found.",
+                    )
+                ],
+                error=error,
+                reference_source=source,  # type: ignore[arg-type]
+            )
+        logger.warning(
+            "uxo_result_recovered run_id=%s target=catalog products=%d complete=%s",
+            ctx.deps.run_id,
+            len(products),
+            record.complete,
+        )
+        return CatalogResult(
+            invoked=True,
+            status="partial",
+            products=products[:12],
+            notes=[
+                _note(
+                    ctx.deps.locale,
+                    "Результат сохранён до сбоя выполнения запроса.",
+                    "The result was saved before the request execution failed.",
+                )
+            ],
+            error=error,
+            reference_source=source,  # type: ignore[arg-type]
+        )
+    # Legacy fallback: a plain stored list (deduplicated in order).
+    raw = (
+        results.agent_keys("catalog").get("catalog_products") if results else None
+    ) or []
+    seen_legacy: set[int] = set()
+    products = []
+    for product in raw:
+        pid = getattr(product, "product_id", None)
+        if pid is None or pid in seen_legacy:
+            continue
+        seen_legacy.add(pid)
+        products.append(product)
     if not products:
         return CatalogResult(invoked=True, status="failed", error=error)
     logger.warning(
@@ -671,7 +769,7 @@ def _recovered_catalog(ctx: RunContext[UXODeps], error: ToolError) -> CatalogRes
     return CatalogResult(
         invoked=True,
         status="partial",
-        products=list(products)[:12],
+        products=products[:12],
         notes=[
             _note(
                 ctx.deps.locale,
@@ -707,6 +805,42 @@ def _recovered_value(ctx: RunContext[UXODeps], error: ToolError) -> ValueResult:
         ],
         error=error,
     )
+
+
+_KNOWN_COMPONENT_MARKERS = (
+    "покажи",
+    "показать",
+    "что это за",
+    "что за компонент",
+    "что за компл",
+    "в каталоге",
+    "список компонент",
+    "состав сборки",
+    "show me",
+    "show them",
+    "what are these",
+    "what components",
+    "list the components",
+    "in the catalog",
+)
+
+
+def _wants_known_components(message: str) -> bool:
+    """True when the customer asks to show already known build components."""
+    text = normalize_text(message or "")
+    return any(marker in text for marker in _KNOWN_COMPONENT_MARKERS)
+
+
+def _inferred_reference_source(
+    deps: UXODeps,
+) -> tuple[list[int], str, str | None]:
+    """Deterministic source priority: draft -> last proposal -> offered."""
+    for source in ("current_draft", "last_proposal", "offered_alternatives"):
+        probe = CatalogTask(goal="reference resolution", reference_source=source)
+        ids, resolved_source, _problem = resolve_task_reference_ids(deps, probe)
+        if ids:
+            return ids, resolved_source, None
+    return [], "search", None
 
 
 def _diagnostics(
@@ -773,6 +907,57 @@ def build_orchestrator(
             return CatalogResult(invoked=False, error=tool_error_from(exc))
         except Exception as exc:
             return CatalogResult(invoked=False, error=tool_error_from(exc))
+        # Deterministic batch path for known product references: the current
+        # draft, the last proposal, offered alternatives, an owned saved build
+        # or explicit ids are verified and retrieved in ONE bounded batch lookup
+        # — no per-product model/tool-call loops.
+        ids, source, problem = resolve_task_reference_ids(ctx.deps, task)
+        if (
+            source == "search"
+            and task.query is None
+            and task.category_slug is None
+            and task.max_price_rub is None
+            and _wants_known_components(ctx.deps.request_context.message or "")
+        ):
+            ids, source, problem = _inferred_reference_source(ctx.deps)
+        if source != "search":
+            if not ids:
+                complete_delegation(ctx.deps.budget, "catalog", success=True)
+                logger.info(
+                    "uxo_catalog_reference_empty run_id=%s source=%s problem=%s",
+                    ctx.deps.run_id,
+                    source,
+                    problem,
+                )
+                return CatalogResult(
+                    invoked=True,
+                    status="clarification",
+                    products=[],
+                    notes=[problem or "no_reference_products"],
+                    reference_source=source,  # type: ignore[arg-type]
+                )
+            reference_result = await run_in_threadpool(
+                lambda: load_reference_products(
+                    ctx.deps,
+                    ids,
+                    source=source,
+                    purpose=f"reference:{source}",
+                    task_text=task.goal,
+                )
+            )
+            complete_delegation(ctx.deps.budget, "catalog", success=True)
+            logger.info(
+                "uxo_catalog_reference_batch run_id=%s source=%s requested=%d "
+                "returned=%d status=%s tool_calls=%d requests=%d",
+                ctx.deps.run_id,
+                source,
+                len(ids),
+                len(reference_result.products),
+                reference_result.status,
+                ctx.deps.budget.tool_calls_used,
+                ctx.deps.budget.requests_used,
+            )
+            return reference_result
         limits = specialist_limits("catalog")
         token = set_model_call_context(
             _diagnostics(

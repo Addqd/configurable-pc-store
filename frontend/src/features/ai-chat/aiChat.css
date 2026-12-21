@@ -105,8 +105,9 @@
 .pc-ai-panel--expanded {
   inset: 0;
   margin: auto;
-  width: min(900px, calc(100vw - 48px));
-  height: min(700px, calc(100dvh - 48px));
+  /* Moderately enlarged desktop dialog: ~1080×800 with ~48px viewport margins. */
+  width: min(1080px, calc(100vw - 96px));
+  height: min(800px, calc(100dvh - 96px));
   border-radius: 18px;
 }
 
@@ -262,7 +263,7 @@
 .pc-ai-message--assistant {
   align-items: stretch;
   gap: calc(10px * var(--pc-ai-u));
-  max-width: min(100%, 636px);
+  max-width: min(100%, 780px);
 }
 
 .pc-ai-bubble {
@@ -1112,6 +1113,7 @@
 .pc-ai-product__body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: calc(3px * var(--pc-ai-u));
   min-width: 0;
 }
@@ -1146,12 +1148,15 @@
 }
 
 .pc-ai-product__meta {
+  /* Price and availability always occupy their own rows; the meta block stays
+     anchored to the bottom of equal-height cards. */
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: calc(4px * var(--pc-ai-u));
-  margin-top: calc(2px * var(--pc-ai-u));
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(2px * var(--pc-ai-u));
+  margin-top: auto;
+  padding-top: calc(2px * var(--pc-ai-u));
+  width: 100%;
 }
 
 .pc-ai-product__price {
@@ -1719,6 +1724,7 @@
   padding: 11px;
   gap: 9px;
   border-radius: 13px;
+  height: 100%;
 }
 
 .pc-ai-product__body {

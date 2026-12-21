@@ -248,6 +248,8 @@ def test_agent_tool_registration_boundaries() -> None:
     }
     assert _tool_names(suite.catalog) == {
         "search_products",
+        "get_products_by_ids",
+        "search_products_by_image",
         "get_product_details",
         "get_category_filters",
         "identify_product",

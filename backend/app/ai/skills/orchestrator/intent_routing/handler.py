@@ -133,6 +133,36 @@ def classify_intent(request_context: ChatRequestContext) -> IntentDecision:
     if _has(text, STORE_MARKERS) and not _has(text, PRODUCT_MARKERS):
         return IntentDecision(intent="store_info", plan=[], confidence="high")
 
+    # A component photograph with a request to find an identical/similar store
+    # product is always a Catalog task (native visual product search).
+    if request_context.has_image_attachment and (
+        _has(text, PRODUCT_MARKERS)
+        or _has(
+            text,
+            (
+                "похож",
+                "такой же",
+                "такая же",
+                "аналог",
+                "similar",
+                "identical",
+                "найди",
+                "find",
+                "looks like",
+                "как на фото",
+                "на фото",
+                "эту",
+                "этот",
+                "this",
+            ),
+        )
+    ):
+        return IntentDecision(
+            intent="product_search",
+            plan=PLANS["product_search"],
+            confidence="high",
+        )
+
     resolved = request_context.resolved_reference
     conversation = request_context.conversation
     has_change_verb = _has(text, MODIFY_MARKERS) or _has(text, REMOVE_MARKERS)

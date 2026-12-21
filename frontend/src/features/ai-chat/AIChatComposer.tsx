@@ -13,7 +13,7 @@ import {
   AI_ATTACHMENT_MAX_COUNT,
   getAttachmentPreviewUrl,
   releaseAttachmentPreviews,
-  selectAttachmentFiles,
+  selectAttachmentFilesChecked,
   type RejectedAttachment,
   type SelectedAttachment,
 } from './attachments'
@@ -36,8 +36,8 @@ interface AIChatComposerProps {
   focusToken: number
 }
 
-/** Images only in Phase 1; the picker mirrors the accepted types. */
-const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
+/** One customer photograph: JPEG, PNG or WebP only. */
+const ACCEPT = 'image/png,image/jpeg,image/webp'
 
 /** Height at which the field stops growing and scrolls internally (matches the CSS). */
 const MAX_INPUT_HEIGHT = 132
@@ -100,13 +100,23 @@ export function AIChatComposer({
     resize()
   }, [draft, resize])
 
-  const handleFiles = (event: ChangeEvent<HTMLInputElement>) => {
+  const handleFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? [])
     // Let the same file be chosen again after it was rejected or removed.
     event.target.value = ''
     if (files.length === 0) return
-    const selection = selectAttachmentFiles(files, attachments.length)
-    setAttachments((current) => [...current, ...selection.items])
+    // One photograph per request: choosing a new one replaces the previous
+    // attachment and revokes its preview immediately.
+    let base = attachments
+    if (attachments.length >= AI_ATTACHMENT_MAX_COUNT) {
+      releaseAttachmentPreviews(attachments.map((item) => item.attachment.id))
+      base = []
+    }
+    const selection = await selectAttachmentFilesChecked(files, base.length)
+    setAttachments((current) => [
+      ...(attachments.length >= AI_ATTACHMENT_MAX_COUNT ? [] : current),
+      ...selection.items,
+    ])
     setRejections(selection.rejections)
   }
 
@@ -140,7 +150,11 @@ export function AIChatComposer({
         ? 'ai_chat.composer.rejectType'
         : rejection.reason === 'size'
           ? 'ai_chat.composer.rejectSize'
-          : 'ai_chat.composer.rejectCount'
+          : rejection.reason === 'mismatch'
+            ? 'ai_chat.composer.rejectMismatch'
+            : rejection.reason === 'decode'
+              ? 'ai_chat.composer.rejectDecode'
+              : 'ai_chat.composer.rejectCount'
     return t(key, { name: rejection.name, count: AI_ATTACHMENT_MAX_COUNT })
   }
 
@@ -179,8 +193,7 @@ export function AIChatComposer({
           type="file"
           className="pc-ai-composer__file"
           accept={ACCEPT}
-          multiple
-          onChange={handleFiles}
+          onChange={(event) => void handleFiles(event)}
           tabIndex={-1}
           aria-hidden="true"
         />

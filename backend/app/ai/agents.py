@@ -50,6 +50,7 @@ from app.ai.authorization import (
     proposal_violations,
     unchanged_message,
 )
+from app.ai.catalog_references import load_reference_products
 from app.ai.concurrency import ActiveRunRejectedError, CapacityExceededError
 from app.ai.dependencies import ScopedDeps, UXODeps
 from app.ai.guards import (
@@ -134,6 +135,9 @@ from app.ai.skills.catalog.product_search.handler import (
 )
 from app.ai.skills.catalog.specification_analysis.handler import (
     extract_verified_specs,
+)
+from app.ai.skills.catalog.visual_product_search.handler import (
+    search_products_by_image as visual_search_handler,
 )
 from app.ai.skills.value.budget_optimization.handler import optimize_within_budget
 from app.ai.skills.value.price_comparison.handler import compare_verified_prices
@@ -593,12 +597,15 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
             )
             with ctx.deps.session_deps() as scoped:
                 page = search_catalog(filters, scoped)
-            if page.items:
-                ctx.deps.store_result("catalog", "catalog_products", list(page.items))
+            # Generic searches never overwrite the verified reference set of the
+            # current task; they are stored under their own key.
+            if page.items and ctx.deps.results is not None:
+                ctx.deps.results.put_catalog_search(list(page.items))
             return CatalogResult(
                 products=page.items,
                 notes=page.notes,
                 status="success" if page.items else "no_results",
+                reference_source="search",
             )
         except Exception as exc:
             return CatalogResult(
@@ -729,6 +736,91 @@ def build_catalog_agent(model: Model) -> Agent[UXODeps, CatalogResult]:
             return ProductImagesResult(
                 error=tool_error_from(
                     exc, run_id=ctx.deps.run_id, stage="catalog.product_images"
+                )
+            )
+
+    @agent.tool
+    def get_products_by_ids(
+        ctx: RunContext[UXODeps], product_ids: list[int]
+    ) -> CatalogResult:
+        """Batch-retrieve verified active products by known ids in one lookup.
+
+        Preserves the requested order and deduplicates ids; missing or inactive
+        products are reported honestly instead of being fabricated.
+        """
+        try:
+            ordered = list(
+                dict.fromkeys(
+                    int(pid) for pid in product_ids if isinstance(pid, int) and pid > 0
+                )
+            )
+            _guard_tool_call(
+                ctx, "catalog.get_products_by_ids", {"product_ids": ordered[:12]}
+            )
+            if not ordered:
+                return CatalogResult(
+                    status="no_results",
+                    products=[],
+                    notes=["No product ids were provided"],
+                    reference_source="explicit_ids",
+                )
+            if len(ordered) > 12:
+                return CatalogResult(
+                    products=[],
+                    notes=["Too many product ids requested"],
+                    error=ToolError(
+                        kind="validation",
+                        message="За один запрос можно получить не более 12 товаров",
+                    ),
+                )
+            return load_reference_products(
+                ctx.deps,
+                ordered,
+                source="explicit_ids",
+                purpose="products_by_ids",
+                task_text="batch retrieval by ids",
+            )
+        except Exception as exc:
+            return CatalogResult(
+                error=tool_error_from(
+                    exc, run_id=ctx.deps.run_id, stage="catalog.products_by_ids"
+                )
+            )
+
+    @agent.tool
+    async def search_products_by_image(
+        ctx: RunContext[UXODeps],
+        goal: str | None = None,
+        category_slug: str | None = None,
+        limit: int = 6,
+    ) -> CatalogResult:
+        """Find identical or visually similar store products from a customer photo.
+
+        Use only when the current request carries a validated image attachment
+        and the customer asks for an identical or similar product in the store.
+        """
+        try:
+            _guard_tool_call(
+                ctx,
+                "catalog.search_products_by_image",
+                {
+                    "goal": (goal or "")[:200],
+                    "category_slug": category_slug,
+                    "limit": max(1, min(12, int(limit))),
+                },
+            )
+            return await visual_search_handler(
+                ctx.deps,
+                goal=goal,
+                category_slug=category_slug,
+                limit=limit,
+            )
+        except Exception as exc:
+            return CatalogResult(
+                error=tool_error_from(
+                    exc,
+                    run_id=ctx.deps.run_id,
+                    stage="catalog.search_products_by_image",
                 )
             )
 

@@ -41,6 +41,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response
@@ -65,6 +66,12 @@ from app.ai.guards import (
     clean_text,
     reset_model_call_context,
     set_model_call_context,
+)
+from app.ai.image_input import (
+    MAX_IMAGE_BYTES,
+    ImageValidationError,
+    RequestImage,
+    validate_image_bytes,
 )
 from app.ai.orchestrator import get_agent_suite, orchestrator_limits, specialist_limits
 from app.ai.proposal_validation import (
@@ -110,6 +117,11 @@ logger = logging.getLogger("app.ai")
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
 
 MAX_BODY_BYTES = 200_000
+# Image-capable atomic chat transport: ordinary JSON requests keep the strict
+# 200 kB limit; only the dedicated bounded binary content type carries one
+# validated photograph, framed as [4-byte JSON length][JSON][image bytes].
+AI_BINARY_CONTENT_TYPE = "application/vnd.pcbuilder.ai-chat+bin"
+MAX_BINARY_BODY_BYTES = 4 + MAX_BODY_BYTES + MAX_IMAGE_BYTES
 GUEST_COOKIE = "pc_ai_guest"
 GUEST_COOKIE_MAX_AGE = 60 * 60 * 12
 # Server-established guest ownership: a per-process HMAC secret signs the opaque
@@ -207,6 +219,38 @@ def _receive(body: bytes):
         return {"type": "http.request", "body": body, "more_body": False}
 
     return receive
+
+
+async def _read_bounded_body(request: Request, limit: int) -> bytes:
+    """Read the request body in bounded chunks; never trust Content-Length."""
+    buffer = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        if len(buffer) + len(chunk) > limit:
+            raise PayloadTooLargeError("AI request body is too large")
+        buffer.extend(chunk)
+    return bytes(buffer)
+
+
+async def _read_chat_body(request: Request) -> tuple[bytes, bytes | None]:
+    """Read either the ordinary JSON chat body or one image-bearing body.
+
+    Both paths are bounded while streaming into memory only — no temporary file
+    spooling, no disk writes. Returns `(agui_json_bytes, image_bytes_or_none)`.
+    """
+    content_type = (
+        (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    )
+    if content_type != AI_BINARY_CONTENT_TYPE:
+        return await _read_bounded_body(request, MAX_BODY_BYTES), None
+    raw = await _read_bounded_body(request, MAX_BINARY_BODY_BYTES)
+    if len(raw) < 4:
+        raise InvalidInputError("Invalid image-enabled chat request body")
+    json_length = int.from_bytes(raw[:4], "big")
+    if json_length <= 0 or json_length > MAX_BODY_BYTES or 4 + json_length > len(raw):
+        raise InvalidInputError("Invalid image-enabled chat request body")
+    return raw[4 : 4 + json_length], raw[4 + json_length :]
 
 
 def _rate_limit_key(request: Request, user: Any | None) -> tuple[str, int]:
@@ -620,9 +664,18 @@ async def chat(
     key, limit = _rate_limit_key(request, user)
     chat_rate_limiter.check(key, limit)
 
-    body = await request.body()
-    if len(body) > MAX_BODY_BYTES:
-        raise PayloadTooLargeError("AI request body is too large")
+    body, image_bytes = await _read_chat_body(request)
+    validated_image: RequestImage | None = None
+    if image_bytes is not None:
+        try:
+            validated_image = validate_image_bytes(image_bytes)
+        except ImageValidationError as exc:
+            if exc.code == "image_too_large":
+                raise PayloadTooLargeError("Uploaded image is too large") from exc
+            # Only the safe validation code is reported — never image data.
+            raise InvalidInputError(f"Invalid image: {exc.code}") from exc
+        finally:
+            image_bytes = None
     try:
         run_input: RunAgentInput = AGUIAdapter.build_run_input(body)
     except ValidationError as exc:
@@ -653,7 +706,9 @@ async def chat(
             text_messages.append((str(role), cleaned))
     if not text_messages or text_messages[-1][0] != "user":
         raise InvalidInputError("A user message is required")
-    has_image = has_image or forwarded.has_image_attachment
+    # Only an actually validated, request-scoped photograph counts as an image:
+    # a filename or an attachment flag alone never claims image support.
+    has_image = validated_image is not None
 
     current_text = text_messages[-1][1]
     history = [
@@ -681,6 +736,8 @@ async def chat(
     # releases each resource exactly once.
     run_permit: RunPermit | None = None
     stream_owns_lifecycle = False
+    deps: UXODeps | None = None
+    closed_run = {"done": False}
     try:
         # Bounded admission wait; no database connection or run budget exists yet.
         try:
@@ -761,6 +818,8 @@ async def chat(
                 max_total_tool_calls=settings.ai_aggregate_tool_call_limit,
             ),
             session_factory=session_factory,
+            image=validated_image,
+            owner_scope=owner_scope,
         )
         budget = deps.budget
 
@@ -785,8 +844,16 @@ async def chat(
             }
         )
         sanitized_body = sanitized_input.model_dump_json(by_alias=True).encode("utf-8")
+        # The adapter always receives the canonical JSON content type, even when
+        # the atomic image transport used its bounded binary content type.
+        inner_scope = dict(request.scope)
+        inner_scope["headers"] = [
+            (key, value)
+            for key, value in inner_scope.get("headers", [])
+            if key.lower() != b"content-type"
+        ] + [(b"content-type", b"application/json")]
         inner_request = StarletteRequest(
-            scope=request.scope, receive=_receive(sanitized_body)
+            scope=inner_scope, receive=_receive(sanitized_body)
         )
 
         try:
@@ -843,12 +910,21 @@ async def chat(
             time.monotonic() - started,
         )
         _set_guest_cookie(response, guest_cookie)
+
+        def _close_run() -> None:
+            if closed_run["done"]:
+                return
+            closed_run["done"] = True
+            _release_run(owner_scope, thread_id, run_permit)
+            # Release the application-owned image buffer immediately.
+            deps.release_image()
+
         response = _with_run_diagnostics(
             response,
             deps,
             limits,
             prelude_events,
-            on_close=lambda: _release_run(owner_scope, thread_id, run_permit),
+            on_close=_close_run,
         )
         # Ownership of both resources moved to the stream lifecycle.
         stream_owns_lifecycle = True
@@ -858,6 +934,10 @@ async def chat(
             if run_permit is not None:
                 run_permit.release()
             capacity.active_runs.release(owner_scope, thread_id)
+            if deps is not None:
+                deps.release_image()
+            elif validated_image is not None:
+                validated_image.clear()
 
 
 def _release_run(
@@ -921,6 +1001,9 @@ def _with_run_diagnostics(
             )
 
     response.body_iterator = streaming()
+    # Safety net: if the stream generator is never started (early disconnect)
+    # the background task still releases the run resources and image buffer.
+    response.background = BackgroundTask(on_close)
     return response
 
 
@@ -939,7 +1022,9 @@ async def validate_proposal_endpoint(
     """
     _ensure_process_config()
     key, limit = _rate_limit_key(request, user)
-    chat_rate_limiter.check(key, limit)
+    # Separate namespace for proposal completion so normal chat capacity and
+    # proposal validation/confirmation never consume each other's budget.
+    chat_rate_limiter.check(f"proposal:{key}", limit)
     owner_scope, guest_cookie = _resolve_owner(request, user)
     try:
         payload = await request.json()
@@ -1048,7 +1133,7 @@ async def proposal_applied_endpoint(
     """
     _ensure_process_config()
     key, limit = _rate_limit_key(request, user)
-    chat_rate_limiter.check(key, limit)
+    chat_rate_limiter.check(f"proposal:{key}", limit)
     owner_scope, guest_cookie = _resolve_owner(request, user)
     try:
         body = ProposalAppliedRequest.model_validate(await request.json())

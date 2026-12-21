@@ -1,5 +1,6 @@
 import { HttpAgent, type Message } from '@ag-ui/client'
 import { authorizedFetch } from '../../api/transport'
+import { getAttachmentFile, releaseAttachmentFiles } from './attachments'
 import { parseToolResult } from './contracts'
 import { runErrorKeyFromMessage } from './failureMessages'
 import { TextMessageAssembler } from './messageBoundaries'
@@ -58,9 +59,45 @@ function errorKeyFor(error: unknown): string {
   return 'ai_chat.errors.failed'
 }
 
-async function streamingFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+/** Must match the backend image-enabled atomic chat transport. */
+export const AI_BINARY_CONTENT_TYPE = 'application/vnd.pcbuilder.ai-chat+bin'
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+function encodeBinaryChatBody(
+  jsonBody: string,
+  imageBytes: Uint8Array<ArrayBuffer>,
+): Blob {
+  const jsonBytes = new TextEncoder().encode(jsonBody) as Uint8Array<ArrayBuffer>
+  const header = new Uint8Array(new ArrayBuffer(4))
+  new DataView(header.buffer).setUint32(0, jsonBytes.length, false)
+  return new Blob([header, jsonBytes, imageBytes], { type: AI_BINARY_CONTENT_TYPE })
+}
+
+async function streamingFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  imageFile?: File | null,
+): Promise<Response> {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-  const response = await authorizedFetch(url, init)
+  let requestInit = init
+  // One atomic image-and-chat request: ordinary text-only requests keep the
+  // existing JSON transport; only the bounded binary content type carries the
+  // validated photograph alongside the unchanged AG-UI JSON payload.
+  if (imageFile && init && typeof init.body === 'string') {
+    const imageBytes = new Uint8Array(await imageFile.arrayBuffer())
+    if (imageBytes.byteLength > MAX_IMAGE_BYTES) {
+      throw new StreamHttpError(413, 'image_too_large')
+    }
+    const headers = new Headers(init.headers)
+    headers.delete('content-length')
+    headers.set('content-type', AI_BINARY_CONTENT_TYPE)
+    requestInit = {
+      ...init,
+      body: encodeBinaryChatBody(init.body, imageBytes),
+      headers,
+    }
+  }
+  const response = await authorizedFetch(url, requestInit)
   if (!response.ok) {
     let code: string | null = null
     try {
@@ -146,16 +183,18 @@ export function createAguiAdapter(): AgentAdapter {
         { toolName: string; agent: AgentId; activityId: string }
       >()
 
+      const imageAttachment = request.attachments.find((item) => item.kind === 'image')
+      const imageFile = imageAttachment ? getAttachmentFile(imageAttachment.id) : null
       const agent = new HttpAgent({
         url: '/api/v1/ai/chat',
         threadId: request.threadId,
         initialMessages: historyMessages(request),
-        fetch: streamingFetch,
+        fetch: (input, init) => streamingFetch(input, init, imageFile),
       })
 
       const forwardedProps: Record<string, unknown> = {
         locale: request.language === 'en' ? 'en' : 'ru',
-        has_image_attachment: request.attachments.some((item) => item.kind === 'image'),
+        has_image_attachment: Boolean(imageFile),
       }
       if (request.draft) forwardedProps.draft = request.draft
       if (request.previousSnapshot) forwardedProps.previous_snapshot = request.previousSnapshot
@@ -377,6 +416,9 @@ export function createAguiAdapter(): AgentAdapter {
         }
       } finally {
         signal.removeEventListener('abort', onAbort)
+        // Transient binary reference is cleared after processing; the message
+        // keeps only its metadata and preview, never the image bytes.
+        if (imageAttachment) releaseAttachmentFiles([imageAttachment.id])
       }
     },
   }

@@ -544,7 +544,7 @@ class ConversationContext(StrictModel):
     trusted as an instruction. It only carries identities, never model text.
     """
 
-    offered_product_ids: list[int] = Field(default_factory=list, max_length=6)
+    offered_product_ids: list[int] = Field(default_factory=list, max_length=12)
     selected_product_id: int | None = None
     pending_proposal_id: str | None = Field(default=None, max_length=128)
     pending_operation: AuthorizedOperation = "general"
@@ -750,11 +750,29 @@ class SlotProductId(StrictModel):
 
 
 class CatalogTask(StrictModel):
+    """Bounded request to the Catalog specialist.
+
+    `product_ids` / `reference_source` carry explicit verified product
+    references (current draft, last proposal, offered alternatives, saved build
+    or explicit ids) so a known complete build is retrieved deterministically in
+    one bounded batch lookup instead of a model/tool-call loop.
+    """
+
     goal: str = Field(max_length=400)
     query: str | None = Field(default=None, max_length=120)
     category_slug: str | None = Field(default=None, max_length=64)
     max_price_rub: Decimal | None = Field(default=None, gt=0)
     limit: int = Field(default=6, ge=1, le=12)
+    product_ids: list[int] = Field(default_factory=list, max_length=12)
+    reference_source: Literal[
+        "auto",
+        "explicit",
+        "current_draft",
+        "last_proposal",
+        "offered_alternatives",
+        "saved_build",
+    ] = "auto"
+    saved_build_id: int | None = Field(default=None, ge=1)
 
 
 class BuilderTask(StrictModel):
@@ -788,6 +806,21 @@ class CatalogResult(StrictModel):
     products: list[ProductReference] = Field(default_factory=list, max_length=12)
     notes: list[str] = Field(default_factory=list, max_length=6)
     error: ToolError | None = None
+    # Verified provenance of the returned products (never model-authored).
+    reference_source: (
+        Literal[
+            "search",
+            "explicit_ids",
+            "current_draft",
+            "last_proposal",
+            "offered_alternatives",
+            "saved_build",
+            "visual_search",
+        ]
+        | None
+    ) = None
+    exact_matches: list[int] = Field(default_factory=list, max_length=12)
+    similar_matches: list[int] = Field(default_factory=list, max_length=12)
 
     @model_validator(mode="after")
     def _honest_status(self) -> CatalogResult:
@@ -802,6 +835,50 @@ class CatalogResult(StrictModel):
         ):
             raise ValueError("CatalogResult cannot be an empty success")
         return self
+
+
+class VisualRecognition(StrictModel):
+    """Structured, observable-only reading of a customer component photograph."""
+
+    recognizable: bool = False
+    component_category: str | None = Field(default=None, max_length=80)
+    category_slug: str | None = Field(default=None, max_length=40)
+    manufacturer: str | None = Field(default=None, max_length=80)
+    model: str | None = Field(default=None, max_length=120)
+    confident_observations: list[str] = Field(default_factory=list, max_length=8)
+    uncertain_observations: list[str] = Field(default_factory=list, max_length=8)
+    search_terms: list[str] = Field(default_factory=list, max_length=4)
+    confidence: Literal["high", "medium", "low"] = "low"
+    explanation: str | None = Field(default=None, max_length=400)
+
+
+class VisualCandidateVerdict(StrictModel):
+    """One bounded visual comparison verdict for a verified candidate id."""
+
+    product_id: int = Field(gt=0)
+    match: Literal["exact", "similar", "unrelated"] = "unrelated"
+    similarity_notes: list[str] = Field(default_factory=list, max_length=4)
+    differences: list[str] = Field(default_factory=list, max_length=4)
+
+
+class VisualComparisonResult(StrictModel):
+    """Model answer of the single bounded candidate comparison request."""
+
+    verdicts: list[VisualCandidateVerdict] = Field(default_factory=list, max_length=12)
+    explanation: str | None = Field(default=None, max_length=400)
+
+
+class VisualSearchSummary(StrictModel):
+    """Recorded outcome of one bounded visual search operation."""
+
+    recognized: bool = False
+    candidates_considered: int = 0
+    exact_ids: list[int] = Field(default_factory=list, max_length=12)
+    similar_ids: list[int] = Field(default_factory=list, max_length=12)
+    stage: Literal["ok", "recognition_failed", "no_candidates", "comparison_failed"] = (
+        "ok"
+    )
+    notes: list[str] = Field(default_factory=list, max_length=6)
 
 
 class ProductDetailsResult(StrictModel):

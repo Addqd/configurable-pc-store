@@ -9,6 +9,7 @@ import {
   targetHasChanges,
   targetFromChangeSet,
   targetFromProposal,
+  type AppliedAcknowledgement,
   type ApplyOutcome,
   type ApplyTarget,
 } from './applyProposal'
@@ -52,6 +53,11 @@ export function ApplyPanel(props: ApplyPanelProps) {
   const [pending, setPending] = useState<ApplyTarget | null>(null)
   const [pendingUpdatedTotal, setPendingUpdatedTotal] = useState<number | null>(null)
   const [expiredLocal, setExpiredLocal] = useState(false)
+  /** Local changes stay applied; only the server confirmation is pending. */
+  const [ackFailure, setAckFailure] = useState<
+    Extract<AppliedAcknowledgement, { status: 'failed' }> | null
+  >(null)
+  const [ackBusy, setAckBusy] = useState(false)
   /** Synchronous guard: rapid repeated clicks can never start two applications. */
   const busyRef = useRef(false)
 
@@ -92,7 +98,52 @@ export function ApplyPanel(props: ApplyPanelProps) {
       setExpiredLocal(true)
     }
     setOutcome(result)
-    if (result.status === 'applied') finishApplied()
+    if (result.status === 'applied') {
+      // A successful local mutation is kept even when the server
+      // acknowledgement failed; the failure is shown truthfully with a retry.
+      const ack = result.acknowledgement
+      setAckFailure(ack && ack.status === 'failed' ? ack : null)
+      finishApplied()
+    } else {
+      setAckFailure(null)
+    }
+  }
+
+  const retryAcknowledgement = async () => {
+    if (!ackFailure || ackBusy) return
+    setAckBusy(true)
+    try {
+      const response = await confirmApplied.mutateAsync({
+        ...ackFailure.request,
+        confirmationToken:
+          ackFailure.confirmationToken ?? ackFailure.request.confirmationToken ?? null,
+      })
+      if (response.applied) {
+        setAckFailure(null)
+      } else {
+        setAckFailure({
+          status: 'failed',
+          code: response.code ?? 'not_applied',
+          priceChanged: response.priceChanged,
+          updatedTotalRub: response.totalPriceRub,
+          confirmationToken: response.confirmationToken,
+          request: ackFailure.request,
+        })
+      }
+    } catch (error) {
+      const status = (error as { status?: unknown } | null)?.status
+      setAckFailure({
+        ...ackFailure,
+        code:
+          status === 401 || status === 403
+            ? 'unauthorized'
+            : typeof status === 'number' && status !== 0
+              ? 'server_error'
+              : 'network',
+      })
+    } finally {
+      setAckBusy(false)
+    }
   }
 
   const run = async (requireConfirmation: boolean, frozen?: ApplyTarget | null) => {
@@ -112,6 +163,7 @@ export function ApplyPanel(props: ApplyPanelProps) {
       return
     }
     if (!requireConfirmation) setPending(null)
+    setAckFailure(null)
     busyRef.current = true
     setBusy(true)
     try {
@@ -355,8 +407,38 @@ export function ApplyPanel(props: ApplyPanelProps) {
       )}
       {outcome?.status === 'unchanged' && (
         <p className="pc-ai-apply__note" data-tone="muted" role="status">
-          {t('ai_chat.apply.noChanges')}
+          {outcome.alreadyApplied
+            ? isProposal
+              ? t('ai_chat.apply.alreadyAppliedConfiguration')
+              : t('ai_chat.apply.alreadyAppliedChanges')
+            : t('ai_chat.apply.noChanges')}
         </p>
+      )}
+      {ackFailure && (
+        <div className="pc-ai-apply__note" data-tone="error" role="alert">
+          <p>
+            {ackFailure.priceChanged && ackFailure.updatedTotalRub !== null
+              ? t('ai_chat.apply.confirmationPriceChanged', {
+                  price: formatPrice(ackFailure.updatedTotalRub),
+                })
+              : ackFailure.code === 'unauthorized'
+                ? t('ai_chat.apply.confirmationUnauthorized')
+                : ackFailure.code === 'stale_validation' ||
+                    ackFailure.code === 'proposal_expired'
+                  ? t('ai_chat.apply.confirmationStale')
+                  : ackFailure.code === 'network'
+                    ? t('ai_chat.apply.confirmationNetwork')
+                    : t('ai_chat.apply.confirmationPending')}
+          </p>
+          <button
+            type="button"
+            className="pc-ai-button pc-ai-button--secondary"
+            onClick={() => void retryAcknowledgement()}
+            disabled={ackBusy}
+          >
+            {t('ai_chat.apply.confirmationRetry')}
+          </button>
+        </div>
       )}
       {outcome?.status === 'stale' && (
         <p className="pc-ai-apply__note" data-tone="error" role="status">
