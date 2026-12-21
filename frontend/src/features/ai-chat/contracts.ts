@@ -503,6 +503,7 @@ const rawValidationResponseSchema = z.object({
   product_details: z.array(rawProductSchema).default([]),
   stale: z.boolean().default(false),
   price_changed: z.boolean().default(false),
+  confirmation_token: z.string().nullish(),
 })
 
 export interface ProposalValidationResponseModel {
@@ -520,6 +521,8 @@ export interface ProposalValidationResponseModel {
   productDetails: ProductCardModel[]
   stale: boolean
   priceChanged: boolean
+  /** Opaque server confirmation token of this exact validated snapshot. */
+  confirmationToken?: string | null
 }
 
 export type BuildValidationSlots = Record<Slot, number | null>
@@ -559,6 +562,7 @@ export const proposalValidationResponseSchema = rawValidationResponseSchema.tran
       ).map(toProduct),
       stale: value.stale,
       priceChanged: value.price_changed,
+      confirmationToken: value.confirmation_token ?? null,
     }
   },
 )

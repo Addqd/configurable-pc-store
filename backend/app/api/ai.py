@@ -25,6 +25,7 @@ import hmac
 import logging
 import secrets
 import time
+from decimal import Decimal
 from typing import Annotated, Any
 
 from ag_ui.core import (
@@ -48,6 +49,7 @@ from app.ai.authorization import interpret_operation, resolve_reference
 from app.ai.concurrency import (
     CapacityExceededError,
     CapacitySettings,
+    RunPermit,
     capacity,
 )
 from app.ai.dependencies import (
@@ -70,6 +72,7 @@ from app.ai.proposal_validation import (
     proposal_diagnostics,
     reference_for,
     reject_malformed_request,
+    slots_from_signature,
     validate_proposal,
 )
 from app.ai.proposals import proposal_registry
@@ -78,6 +81,8 @@ from app.ai.routing import plan_required_execution
 from app.ai.schemas import (
     ChatRequestContext,
     ForwardedProps,
+    ProposalAppliedRequest,
+    ProposalAppliedResponse,
     ProposalValidationRequest,
     ProposalValidationResponse,
     ValueResult,
@@ -87,6 +92,7 @@ from app.ai.skills.orchestrator.conversation_management.handler import prepare_c
 from app.ai.value_execution import (
     build_value_task,
     deterministic_price_execution,
+    select_comparison_subjects,
     summarize_value_result,
     verify_value_result,
 )
@@ -460,16 +466,29 @@ async def _precompute_mandatory_value(
     if not required.financial:
         return []
     settings = get_settings()
-    refs: list[Any] = []
-    seen: set[int] = set()
-    for ref in (
-        list(prepared["candidate_refs"])
-        + list(prepared["draft_refs"])
-        + ([prepared["resolved_target_ref"]] if prepared["resolved_target_ref"] else [])
-    ):
-        if ref is not None and ref.product_id not in seen:
-            seen.add(ref.product_id)
-            refs.append(ref)
+    # Comparison subjects are the explicitly selected products only (offered
+    # recommendations / resolved reference / explicit replacement pair / the
+    # draft when the request is about the draft). Unrelated draft components
+    # never contaminate a price comparison.
+    conversation = context.conversation
+    resolved = context.resolved_reference
+    refs: list[Any] = select_comparison_subjects(
+        required=required,
+        message=current_text,
+        offered_ids=(
+            list(conversation.offered_product_ids) if conversation is not None else []
+        ),
+        candidate_refs=list(prepared.get("candidate_refs") or []),
+        extra_refs=list(prepared.get("extra_refs") or []),
+        draft_refs=list(prepared.get("draft_refs") or []),
+        resolved_id=(
+            resolved.product_id
+            if resolved is not None and resolved.status == "resolved"
+            else None
+        ),
+        resolved_ref=prepared.get("resolved_target_ref"),
+        directive=prepared.get("directive"),
+    )
     frames: list[str] = []
     if required.value_mode == "deterministic":
         execution = deterministic_price_execution(refs, deps.locale)
@@ -654,14 +673,19 @@ async def chat(
             },
         )
 
-    admitted = False
+    # Two independent resources are owned by this request:
+    #   * the conversation lock (acquired above), and
+    #   * one run admission permit (acquired below, may stay unacquired).
+    # Neither is ever released by an exception handler: a single owner
+    # (this `finally`, or the stream lifecycle after ownership transfer)
+    # releases each resource exactly once.
+    run_permit: RunPermit | None = None
+    stream_owns_lifecycle = False
     try:
         # Bounded admission wait; no database connection or run budget exists yet.
         try:
-            await capacity.runs.acquire()
-            admitted = True
+            run_permit = await capacity.runs.acquire_lease()
         except CapacityExceededError:
-            capacity.active_runs.release(owner_scope, thread_id)
             return JSONResponse(
                 status_code=503,
                 content={
@@ -768,8 +792,6 @@ async def chat(
         try:
             suite = get_agent_suite()
         except ServiceUnavailableError as exc:
-            capacity.runs.release()
-            capacity.active_runs.release(owner_scope, thread_id)
             raise ServiceUnavailableError("AI service is not configured") from exc
 
         started = time.monotonic()
@@ -802,14 +824,10 @@ async def chat(
         except ServiceUnavailableError:
             if deps.results is not None:
                 deps.results.discard_all()
-            capacity.runs.release()
-            capacity.active_runs.release(owner_scope, thread_id)
             raise
         except Exception as exc:
             if deps.results is not None:
                 deps.results.discard_all()
-            capacity.runs.release()
-            capacity.active_runs.release(owner_scope, thread_id)
             logger.exception(
                 "uxo_chat_failed run_id=%s error_class=%s elapsed=%.2f",
                 run_id,
@@ -830,18 +848,23 @@ async def chat(
             deps,
             limits,
             prelude_events,
-            on_close=lambda: _release_run(owner_scope, thread_id),
+            on_close=lambda: _release_run(owner_scope, thread_id, run_permit),
         )
-        admitted = False  # ownership of capacity moved to the stream lifecycle
+        # Ownership of both resources moved to the stream lifecycle.
+        stream_owns_lifecycle = True
         return response
     finally:
-        if admitted:
-            capacity.runs.release()
+        if not stream_owns_lifecycle:
+            if run_permit is not None:
+                run_permit.release()
             capacity.active_runs.release(owner_scope, thread_id)
 
 
-def _release_run(owner_scope: str, thread_id: str) -> None:
-    capacity.runs.release()
+def _release_run(
+    owner_scope: str, thread_id: str, run_permit: RunPermit | None
+) -> None:
+    if run_permit is not None:
+        run_permit.release()
     capacity.active_runs.release(owner_scope, thread_id)
 
 
@@ -973,10 +996,17 @@ async def validate_proposal_endpoint(
     _set_guest_cookie(response, guest_cookie)
     diagnostics = proposal_diagnostics(body)
     if result.valid:
+        # Successful validation is NOT an application: it only issues a token for
+        # this exact validated snapshot and never marks the proposal applied.
         if body.proposal_id:
-            proposal_registry.mark_applied(
-                body.proposal_id, owner_scope, body.draft_revision
+            token = proposal_registry.mark_validated(
+                body.proposal_id,
+                owner_scope,
+                total_price_rub=result.total_price_rub,
+                signature=result.signature,
             )
+            if token is not None:
+                result = result.model_copy(update={"confirmation_token": token})
         logger.info(
             "uxo_proposal_valid run_id=%s proposal_id=%s operation=%s slots=%s total=%s",
             diagnostics["run_id"],
@@ -999,6 +1029,97 @@ async def validate_proposal_endpoint(
             result.reasons[:6],
         )
     return result
+
+
+@router.post("/proposals/applied", response_model=ProposalAppliedResponse)
+async def proposal_applied_endpoint(
+    request: Request,
+    response: Response,
+    user: OptionalUserDep,
+    session_factory: Annotated[SessionFactory, Depends(get_ai_session_factory)],
+) -> ProposalAppliedResponse:
+    """Report a proposal as applied — only after the configurator changed.
+
+    The client-side builder store is the application source of truth: this
+    endpoint records the successful mutation for the server registry. A report
+    is accepted only with the confirmation token of the exact validated
+    snapshot; if catalogue prices moved since validation, the old confirmation
+    is invalidated and the new amount is returned for explicit approval.
+    """
+    _ensure_process_config()
+    key, limit = _rate_limit_key(request, user)
+    chat_rate_limiter.check(key, limit)
+    owner_scope, guest_cookie = _resolve_owner(request, user)
+    try:
+        body = ProposalAppliedRequest.model_validate(await request.json())
+    except Exception as exc:
+        raise InvalidInputError("Invalid proposal application report") from exc
+
+    record = proposal_registry.get(body.proposal_id, owner_scope)
+    if record is None:
+        return ProposalAppliedResponse(applied=False, code="proposal_expired")
+    if (
+        record.validation_token is None
+        or body.confirmation_token != record.validation_token
+    ):
+        return ProposalAppliedResponse(applied=False, code="stale_validation")
+
+    def _current_total() -> Decimal | None:
+        slots = slots_from_signature(record.validated_signature)
+        if not slots:
+            return None
+        ids = [pid for pid in slots.values() if isinstance(pid, int) and pid > 0]
+        if not ids:
+            return None
+        session = session_factory()
+        try:
+            details = catalog_service.get_active_products_by_ids(session, ids)
+        finally:
+            session.close()
+        if len(details) != len(set(ids)):
+            return None
+        return sum((detail.price for detail in details.values()), Decimal("0.00"))
+
+    current_total = await run_in_threadpool(_current_total)
+    if (
+        current_total is not None
+        and record.validated_total_rub is not None
+        and current_total != record.validated_total_rub
+    ):
+        fresh_token = proposal_registry.mark_validated(
+            body.proposal_id,
+            owner_scope,
+            total_price_rub=current_total,
+            signature=record.validated_signature,
+        )
+        logger.info(
+            "uxo_proposal_price_moved proposal_id=%s owner_scope=%s",
+            body.proposal_id,
+            owner_scope,
+        )
+        return ProposalAppliedResponse(
+            applied=False,
+            code="changed_price",
+            total_price_rub=current_total,
+            confirmation_token=fresh_token,
+        )
+
+    applied = proposal_registry.mark_applied(
+        body.proposal_id,
+        owner_scope,
+        body.draft_revision,
+        token=body.confirmation_token,
+    )
+    _set_guest_cookie(response, guest_cookie)
+    if not applied:
+        return ProposalAppliedResponse(applied=False, code="stale_validation")
+    logger.info(
+        "uxo_proposal_applied proposal_id=%s owner_scope=%s revision=%s",
+        body.proposal_id,
+        owner_scope,
+        body.draft_revision,
+    )
+    return ProposalAppliedResponse(applied=True)
 
 
 __all__ = ["configure_process_state", "router"]

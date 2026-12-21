@@ -1,9 +1,36 @@
+import { memo, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion, useReducedMotion } from 'motion/react'
 import { LuSparkles } from 'react-icons/lu'
 import { MarkdownContent } from './MarkdownContent'
 import { pruneDuplicateTables } from './markdownTables'
-import { splitRevealBlocks } from './streamingText'
+import { createRevealBlocksCache, splitRevealBlocks } from './streamingText'
+
+/**
+ * One revealed Markdown block. Memoized so completed blocks are never re-parsed
+ * or re-rendered while later text of the same answer keeps streaming in.
+ */
+const RevealBlockView = memo(function RevealBlockView({
+  text,
+  active,
+  animate,
+}: {
+  text: string
+  active: boolean
+  animate: boolean
+}) {
+  return (
+    <motion.div
+      className="pc-ai-answer__block"
+      data-active={active ? 'true' : 'false'}
+      initial={animate ? { opacity: 0 } : false}
+      animate={{ opacity: 1 }}
+      transition={animate ? { duration: 0.13, ease: 'easeOut' } : { duration: 0 }}
+    >
+      <MarkdownContent content={text} />
+    </motion.div>
+  )
+})
 
 /**
  * The approved assistant answer card: distinct surface, thin border, rounded
@@ -34,7 +61,12 @@ export function AIAnswerCard({
   const { t } = useTranslation()
   const reduceMotion = useReducedMotion() ?? false
   const content = pruneDuplicateTables(text, knownProductNames)
-  const blocks = splitRevealBlocks(content, streaming)
+  // Completed blocks stay frozen between frames: only the growing tail is split.
+  const blocksCache = useRef(createRevealBlocksCache())
+  const blocks = useMemo(
+    () => splitRevealBlocks(content, streaming, blocksCache.current),
+    [content, streaming],
+  )
   const animate = streaming && !reduceMotion
 
   return (
@@ -47,16 +79,12 @@ export function AIAnswerCard({
       )}
       {blocks.length > 0 ? (
         blocks.map((block) => (
-          <motion.div
+          <RevealBlockView
             key={block.key}
-            className="pc-ai-answer__block"
-            data-active={block.active ? 'true' : 'false'}
-            initial={animate ? { opacity: 0 } : false}
-            animate={{ opacity: 1 }}
-            transition={animate ? { duration: 0.13, ease: 'easeOut' } : { duration: 0 }}
-          >
-            <MarkdownContent content={block.text} />
-          </motion.div>
+            text={block.text}
+            active={block.active}
+            animate={animate}
+          />
         ))
       ) : (
         <MarkdownContent content={content} />

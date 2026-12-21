@@ -42,8 +42,13 @@ describe('typed specialist failure categories', () => {
     )
     expect(failureMessageKey('cancelled', 'catalog')).toBe('ai_chat.failure.cancelled')
     expect(failureMessageKey('unknown', 'value')).toBe('ai_chat.failure.unexpected')
-    expect(failureMessageKey(undefined, 'builder')).toBe(
-      'ai_chat.failure.compatibilityUnverified',
+    // A generic / missing kind is never a compatibility verdict.
+    expect(failureMessageKey(undefined, 'builder')).toBe('ai_chat.failure.unexpected')
+    expect(failureMessageKey('schema_error', 'builder')).toBe(
+      'ai_chat.failure.outputFormat',
+    )
+    expect(failureMessageKey('schema_error', 'builder', true)).toBe(
+      'ai_chat.failure.recoveredOutput',
     )
   })
 

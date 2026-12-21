@@ -1,26 +1,27 @@
 """Mandatory specialist responsibilities and financial-intent routing.
 
-The routing plan is no longer only a non-binding hint: `plan_required_execution`
-derives deterministic *mandatory* specialist responsibilities for one customer
-message. Financial comparison/optimization requests always require a real Value
-result (either deterministic arithmetic over verified prices or the full Value
-agent for qualitative judgement), covering the requested products with verified
-quantitative evidence.
+The routing plan is not a binding hint: `plan_required_execution` derives
+deterministic *mandatory* specialist responsibilities for one customer message.
 
-Semantic intent handling covers Russian and English follow-ups:
+Routing contract:
 
-* product discovery / single price / technical comparison -> Catalog required;
-* price comparison / price difference -> deterministic Value arithmetic
-  (`compare_verified_prices`), Catalog only when identities need resolution;
-* premium justification / value judgement / trade-offs -> full Value agent;
-* budget optimization / savings / upgrade cost -> Value required, Builder and
-  Catalog as necessary;
-* build creation -> Builder required (Catalog/Value as necessary);
-* compatibility check -> Builder required.
+* Catalog — product discovery, filtering (including numeric price filters) and
+  single-product facts;
+* Builder — construction, compatibility and configuration changes;
+* Value — value-for-money, trade-offs, budget efficiency, comparative
+  purchasing decisions and cost/benefit judgements;
+* deterministic Value arithmetic — price comparison between already identified
+  products (no extra provider call).
+
+Technical/engineering questions (for example how many years a GPU will last or
+performance comparison) are NOT financial: they stay with Catalog/Builder.
+Simple numeric price filters ("дешевле 30 000", "до 30 000 ₽") are a catalog
+operation, not a Value judgement.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -66,29 +67,37 @@ TECHNICAL_COMPARISON_MARKERS = (
     "compare specifications",
     "which is faster",
 )
-PRICE_COMPARISON_MARKERS = (
-    "сравни цен",
-    "сравнить цен",
-    "сравнение цен",
-    "сравни по цене",
-    "какой дешевле",
-    "какая дешевле",
-    "какое дешевле",
-    "какие дешевле",
-    "что дешевле",
-    "что из них дешевле",
-    "кто дешевле",
-    "на сколько",
-    "дороже",
-    "дешевле",
-    "разница в цене",
-    "разницу цен",
-    "compare prices",
-    "price comparison",
-    "price difference",
-    "which is cheaper",
-    "how much more expensive",
-    "how much cheaper",
+# Longevity / engineering lifetime questions: technical, never financial.
+TECHNICAL_LONGEVITY_MARKERS = (
+    "на сколько лет хватит",
+    "на сколько лет хватит этой",
+    "сколько лет прослужит",
+    "сколько лет хватит",
+    "хватит ли мощности",
+    "хватит ли этой видеокарты",
+    "how many years will",
+    "how long will it last",
+    "longevity",
+)
+# Price comparison wording; matched against normalized text (lowercase).
+PRICE_COMPARISON_RE = re.compile(
+    r"сравн\w*[^.!?]{0,50}\bпо\s+цене\b"
+    r"|\bсравни(?:ть)?\s+цен"
+    r"|\bсравнение\s+цен"
+    r"|\bна\s+сколько\b[^.!?]{0,40}\b(?:дороже|дешевле|больше|меньше)\b"
+    r"|\bразниц\w*\s+в\s+цен"
+    r"|\bразниц\w*\s+цен"
+    r"|\b(?:что|кто|какой|какая|какое|какие)\b[^.!?]{0,40}\b(?:дешевле|дороже)\b"
+    r"|\b(?:дешевле|дороже)\s+чем\b"
+    r"|\bcompare\s+prices\b|\bprice\s+comparison\b|\bprice\s+difference\b"
+    r"|\bwhich\s+is\s+(?:cheaper|more\s+expensive)\b"
+    r"|\bhow\s+much\s+(?:more\s+expensive|cheaper)\b"
+)
+# Numeric price filter ("дешевле 30 000", "до 30000 ₽") — catalog, not Value.
+PRICE_FILTER_RE = re.compile(
+    r"\b(?:до|дешевле|не\s+дороже|в\s+пределах|under|below|less\s+than|up\s+to)\s*"
+    r"\d[\d\s.,]*(?:тыс\w*|к\b|₽|руб\w*|thousand)?"
+    r"|\bбюджет\w*\s*(?:до|в)\s*\d"
 )
 PREMIUM_MARKERS = (
     "переплачивать",
@@ -122,6 +131,19 @@ UPGRADE_COST_MARKERS = (
     "cost of upgrading",
     "how much to upgrade",
 )
+# Value-for-money / trade-off wording (Russian "выгодный" family included).
+VALUE_MARKERS = (
+    "выгодн",
+    "соотношение цены",
+    "цена/качество",
+    "цена-качество",
+    "цена качество",
+    "best value",
+    "value for money",
+    "value-for-money",
+    "more value",
+    "most value",
+)
 PRICE_QUERY_MARKERS = (
     "сколько стоит",
     "цена",
@@ -144,27 +166,59 @@ COMPATIBILITY_MARKERS = (
 )
 BUILD_MARKERS = (
     "собери",
-    "подбери",
+    "собрать",
+    "соберите",
+    "подбери сборку",
+    "подобрать сборку",
     "assemble",
     "build me",
     "new build",
     "новая сборка",
 )
 REVIEW_MARKERS = ("что улучшить", "improve my build", "review my build", "build review")
+DISCOVERY_MARKERS = (
+    "посоветуй",
+    "найди",
+    "найти",
+    "рекоменд",
+    "подбери",
+    "подобрать",
+    "show me",
+    "recommend",
+    "find ",
+    "suggest",
+)
+COMPARISON_CONTEXT_MARKERS = (
+    "из них",
+    "из этих",
+    "из двух",
+    "между ними",
+    "of them",
+    "of these",
+)
 
 
 def _has(text: str, markers: tuple[str, ...]) -> bool:
     return any(marker in text for marker in markers)
 
 
+def _is_price_filter(text: str) -> bool:
+    """True for a plain numeric price filter without comparison wording."""
+    if not PRICE_FILTER_RE.search(text):
+        return False
+    return not PRICE_COMPARISON_RE.search(text)
+
+
 def is_financial_text(message: str) -> bool:
     text = normalize_text(message)
-    return _has(
-        text,
-        PRICE_COMPARISON_MARKERS
-        + PREMIUM_MARKERS
-        + SAVINGS_MARKERS
-        + UPGRADE_COST_MARKERS,
+    if _is_price_filter(text):
+        return False
+    return bool(
+        PRICE_COMPARISON_RE.search(text)
+        or _has(text, PREMIUM_MARKERS)
+        or _has(text, SAVINGS_MARKERS)
+        or _has(text, UPGRADE_COST_MARKERS)
+        or _has(text, VALUE_MARKERS)
     )
 
 
@@ -193,6 +247,14 @@ def plan_required_execution(context: ChatRequestContext) -> RequiredExecution:
 
     if not text:
         return RequiredExecution(intent="general", mandatory=())
+
+    # A plain numeric price filter is a catalog search, never a Value judgement.
+    if _is_price_filter(text):
+        return RequiredExecution(
+            intent="product_search",
+            mandatory=("catalog",),
+            requires_product_resolution=True,
+        )
 
     # Qualitative financial judgement -> full Value specialist.
     if _has(text, PREMIUM_MARKERS):
@@ -225,18 +287,51 @@ def plan_required_execution(context: ChatRequestContext) -> RequiredExecution:
             requires_product_resolution=not draft_populated,
         )
 
+    # Technical longevity questions are engineering facts, not a money question.
+    if _has(text, TECHNICAL_LONGEVITY_MARKERS):
+        return RequiredExecution(
+            intent="product_search",
+            mandatory=("catalog",),
+            requires_product_resolution=True,
+        )
+
+    # "выгоднее/выгодный": comparative purchasing decision.
+    if _has(text, VALUE_MARKERS):
+        comparative = has_two_products or (
+            has_offered and _has(text, COMPARISON_CONTEXT_MARKERS)
+        )
+        if comparative:
+            return RequiredExecution(
+                intent="price_comparison",
+                mandatory=(("value",) if has_two_products else ("catalog", "value")),
+                value_mode="deterministic",
+                value_operation="compare_prices",
+                financial=True,
+                requires_product_resolution=not has_two_products,
+            )
+        return RequiredExecution(
+            intent="price_comparison",
+            mandatory=("value", "catalog"),
+            value_mode="agent",
+            value_operation="budget_optimization",
+            financial=True,
+            requires_product_resolution=True,
+        )
+
     # Pure arithmetic comparison over verified identities -> deterministic Value.
-    if _has(text, PRICE_COMPARISON_MARKERS):
+    if PRICE_COMPARISON_RE.search(text):
         needs_catalog = not has_two_products
-        mandatory: tuple[SpecialistId, ...] = (
+        mandatory_cmp: tuple[SpecialistId, ...] = (
             ("catalog", "value") if needs_catalog else ("value",)
         )
         operation: ValueOperation = (
-            "price_difference" if "на сколько" in text else "compare_prices"
+            "price_difference"
+            if re.search(r"на\s+сколько|how\s+much", text)
+            else "compare_prices"
         )
         return RequiredExecution(
             intent="price_comparison",
-            mandatory=mandatory,
+            mandatory=mandatory_cmp,
             value_mode="deterministic",
             value_operation=operation,
             financial=True,
@@ -258,10 +353,7 @@ def plan_required_execution(context: ChatRequestContext) -> RequiredExecution:
         return RequiredExecution(intent="build_review", mandatory=("builder",))
 
     # Single product price / product lookup -> Catalog required.
-    if _has(text, PRICE_QUERY_MARKERS) or _has(
-        text,
-        ("посоветуй", "найди", "найти", "рекоменд", "show me", "recommend", "find "),
-    ):
+    if _has(text, PRICE_QUERY_MARKERS) or _has(text, DISCOVERY_MARKERS):
         return RequiredExecution(
             intent="product_search",
             mandatory=("catalog",),

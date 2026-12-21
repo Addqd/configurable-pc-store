@@ -30,6 +30,7 @@ from pydantic_ai import Agent, RunContext
 from pydantic_ai.models import Model
 
 from app.ai.agents import (
+    assemble_builder_result,
     build_builder_agent,
     build_catalog_agent,
     build_value_agent,
@@ -77,6 +78,7 @@ from app.ai.skills.orchestrator.intent_routing.handler import classify_intent
 from app.ai.skills.orchestrator.store_consultation.handler import (
     get_store_info as store_info_handler,
 )
+from app.ai.value_execution import mentions_draft
 from app.core.security import get_settings
 from app.schemas.build import VALID_SLOTS
 
@@ -271,6 +273,79 @@ def _note(locale: str, ru: str, en: str) -> str:
 
 def _budget_amount(value: Decimal) -> str:
     return f"{value.quantize(Decimal(1))} ₽"
+
+
+def _allowed_value_targets(ctx: RunContext[UXODeps]) -> set[int]:
+    """Product ids the Value specialist may evaluate for this request.
+
+    The model's `product_ids` are a hint, not a source of truth: an unrelated
+    draft component or a product the customer never referenced is never a
+    comparison subject. Allowed ids come from verified conversation state
+    (offered recommendations, resolved reference, explicit replacement pair)
+    plus draft/build/catalog products only when the request is about them.
+    """
+    context = ctx.deps.request_context
+    allowed: set[int] = set()
+    conversation = context.conversation
+    if conversation is not None:
+        allowed.update(
+            pid for pid in conversation.offered_product_ids if isinstance(pid, int)
+        )
+    resolved = context.resolved_reference
+    if (
+        resolved is not None
+        and resolved.status == "resolved"
+        and isinstance(resolved.product_id, int)
+    ):
+        allowed.add(resolved.product_id)
+    directive = context.operation_directive
+    if directive is not None:
+        for pid in (directive.source_product_id, directive.target_product_id):
+            if isinstance(pid, int) and pid > 0:
+                allowed.add(pid)
+    required = plan_required_execution(context)
+    draft_requested = required.value_operation in (
+        "budget_optimization",
+        "upgrade_cost",
+    ) or mentions_draft(context.message or "")
+    if draft_requested:
+        draft = ctx.deps.draft_snapshot
+        if draft is not None:
+            allowed.update(
+                pid
+                for pid in draft.slots.as_dict().values()
+                if isinstance(pid, int) and pid > 0
+            )
+        stored = ctx.deps.stored_results("builder")
+        proposal = stored.get("build_proposal")
+        if isinstance(proposal, BuildProposal):
+            allowed.update(
+                item.product_id
+                for item in proposal.items
+                if item.product_id is not None
+            )
+    if required.value_operation == "budget_optimization":
+        products = ctx.deps.stored_results("catalog").get("catalog_products") or []
+        allowed.update(
+            getattr(item, "product_id", 0)
+            for item in products[:12]
+            if getattr(item, "product_id", 0)
+        )
+    return allowed
+
+
+def _normalized_value_task(ctx: RunContext[UXODeps], task: ValueTask) -> ValueTask:
+    """Drop unverified ids from a model-supplied Value task."""
+    allowed = _allowed_value_targets(ctx)
+    filtered = [pid for pid in task.product_ids if pid in allowed]
+    if len(filtered) != len(task.product_ids):
+        logger.info(
+            "uxo_value_task_filtered run_id=%s kept=%d dropped=%d",
+            ctx.deps.run_id,
+            len(filtered),
+            len(task.product_ids) - len(filtered),
+        )
+    return task.model_copy(update={"product_ids": filtered[:8]})
 
 
 def _normalized_task_budget(
@@ -565,22 +640,22 @@ def _recovered_builder(ctx: RunContext[UXODeps], error: ToolError) -> BuilderRes
         ctx.deps.run_id,
         ",".join(sorted(stored)),
     )
-    return BuilderResult(
-        invoked=True,
-        status="partial",
-        build_proposal=stored.get("build_proposal"),
-        build_changeset=stored.get("build_changeset"),
-        build_review=stored.get("build_review"),
-        compatibility=stored.get("compatibility"),
-        snapshot=stored.get("snapshot"),
-        notes=[
-            _note(
-                ctx.deps.locale,
-                "Результат сохранён до сбоя выполнения запроса.",
-                "The result was saved before the request execution failed.",
-            )
-        ],
-        error=error,
+    # Deterministic assembly: every validated payload stored for this run is
+    # preserved; only the failure metadata comes from the failed final output.
+    return assemble_builder_result(
+        ctx.deps,
+        BuilderResult(
+            invoked=True,
+            status="partial",
+            notes=[
+                _note(
+                    ctx.deps.locale,
+                    "Результат сохранён до сбоя выполнения запроса.",
+                    "The result was saved before the request execution failed.",
+                )
+            ],
+            error=error,
+        ),
     )
 
 
@@ -784,7 +859,9 @@ def build_orchestrator(
                 usage_limits=limits.usage_limits(),
                 timeout=_nested_timeout(ctx),
             )
-            output = _sanitize_builder_result(ctx, result.output)
+            output = _sanitize_builder_result(
+                ctx, assemble_builder_result(ctx.deps, result.output)
+            )
             if output.error is not None:
                 complete_delegation(ctx.deps.budget, "builder", success=False)
                 logger.warning(
@@ -832,6 +909,7 @@ def build_orchestrator(
         except Exception as exc:
             return ValueResult(invoked=False, error=tool_error_from(exc))
         limits = specialist_limits("value")
+        task = _normalized_value_task(ctx, task)
         token = set_model_call_context(
             _diagnostics(
                 ctx,

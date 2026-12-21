@@ -16,7 +16,8 @@ export type FailureCategory =
   | 'catalogUnavailable'
   | 'noResults'
   | 'insufficientInfo'
-  | 'compatibilityUnverified'
+  | 'outputFormat'
+  | 'recoveredOutput'
   | 'authRequired'
   | 'partial'
   | 'cancelled'
@@ -54,9 +55,16 @@ const NO_RESULTS = new Set(['not_found', 'no_results'])
 const INSUFFICIENT_INFO = new Set(['validation', 'insufficient_info'])
 const AUTH = new Set(['authorization_error', 'unauthorized'])
 
-export function failureCategory(kind: string | null | undefined, agent: AgentId): FailureCategory {
+export function failureCategory(
+  kind: string | null | undefined,
+  agent: AgentId,
+  recovered = false,
+): FailureCategory {
   const value = (kind ?? '').trim()
-  if (!value) return agent === 'builder' ? 'compatibilityUnverified' : 'unexpected'
+  // A validated result already survived this failure: report the recovered
+  // outcome instead of an execution error, and never as a compatibility verdict.
+  if (value === 'schema_error' && recovered) return 'recoveredOutput'
+  if (!value) return 'unexpected'
   if (value === 'cancelled') return 'cancelled'
   if (CAPACITY.has(value)) return 'capacity'
   if (EXECUTION_LIMIT.has(value)) return 'executionLimit'
@@ -70,15 +78,20 @@ export function failureCategory(kind: string | null | undefined, agent: AgentId)
   if (PROVIDER.has(value)) {
     return agent === 'catalog' ? 'catalogUnavailable' : 'providerUnavailable'
   }
-  if (value === 'schema_error') {
-    return agent === 'builder' ? 'compatibilityUnverified' : 'unexpected'
-  }
-  return agent === 'builder' ? 'compatibilityUnverified' : 'unexpected'
+  // A malformed structured answer is an agent-output failure. Compatibility is
+  // decided exclusively by the real server compatibility report, never by the
+  // general execution status of the agent.
+  if (value === 'schema_error') return 'outputFormat'
+  return 'unexpected'
 }
 
 /** Localization key of the accurate failure reason for one activity row. */
-export function failureMessageKey(kind: string | null | undefined, agent: AgentId): string {
-  return `ai_chat.failure.${failureCategory(kind, agent)}`
+export function failureMessageKey(
+  kind: string | null | undefined,
+  agent: AgentId,
+  recovered = false,
+): string {
+  return `ai_chat.failure.${failureCategory(kind, agent, recovered)}`
 }
 
 /** Run-level error key derived from an AG-UI RUN_ERROR message (allowlisted). */

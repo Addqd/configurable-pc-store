@@ -17,7 +17,7 @@ import {
   proposalAuthorizedTarget,
   useProposalApplicationState,
 } from './proposalState'
-import { useValidateProposal } from './useValidateProposal'
+import { useConfirmProposalApplied, useValidateProposal } from './useValidateProposal'
 import type { BuildChangeSetModel, BuildProposalModel, Slot } from './types'
 import { useFormatPrice } from '../../utils/useFormatPrice'
 
@@ -40,6 +40,7 @@ export function ApplyPanel(props: ApplyPanelProps) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
   const validate = useValidateProposal()
+  const confirmApplied = useConfirmProposalApplied()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const closeChat = useAIChatStore((state) => state.close)
@@ -116,6 +117,7 @@ export function ApplyPanel(props: ApplyPanelProps) {
     try {
       const result = await applyTarget(target, {
         validate: (request) => validate.mutateAsync(request),
+        confirmApplied: (request) => confirmApplied.mutateAsync(request),
         requireConfirmation,
       })
       applyResult(result)
@@ -168,6 +170,7 @@ export function ApplyPanel(props: ApplyPanelProps) {
     try {
       const result = await applyTarget(target, {
         validate: (request) => validate.mutateAsync(request),
+        confirmApplied: (request) => confirmApplied.mutateAsync(request),
         requireConfirmation: true,
       })
       applyResult(result)
@@ -199,6 +202,23 @@ export function ApplyPanel(props: ApplyPanelProps) {
       }
     }
     return null
+  }
+
+  const pendingProductNames =
+    outcome?.status === 'needs_confirmation' ? outcome.productNames ?? {} : {}
+  const targetProductName = (conflict: {
+    slot: Slot
+    newProduct: { productId: number; name: string } | null
+  }): string => {
+    if (conflict.newProduct?.name) return conflict.newProduct.name
+    const targetId = pending?.slots[conflict.slot] ?? null
+    if (targetId !== null) {
+      const validated = pendingProductNames[targetId]
+      if (validated) return validated
+      const known = productName(targetId)
+      if (known) return known
+    }
+    return t('ai_chat.build.productUnavailable')
   }
 
   const unavailableReasons =
@@ -306,7 +326,7 @@ export function ApplyPanel(props: ApplyPanelProps) {
                 <span className="pc-ai-apply__conflict-new">
                   {conflict.operation === 'remove'
                     ? t('ai_chat.apply.removed')
-                    : conflict.newProduct?.name ?? t('ai_chat.build.productUnavailable')}
+                    : targetProductName(conflict)}
                 </span>
               </li>
             ))}

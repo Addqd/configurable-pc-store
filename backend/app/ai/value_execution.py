@@ -56,6 +56,101 @@ def _unique_refs(refs: list[ProductReference]) -> list[ProductReference]:
     return result
 
 
+DRAFT_REFERENCE_MARKERS = (
+    "в сборке",
+    "в моей сборке",
+    "в черновике",
+    "текущая сборка",
+    "текущей сборке",
+    "current build",
+    "my build",
+    "in the draft",
+)
+
+
+def mentions_draft(message: str) -> bool:
+    text = (message or "").lower()
+    return any(marker in text for marker in DRAFT_REFERENCE_MARKERS)
+
+
+def select_comparison_subjects(
+    *,
+    required: RequiredExecution,
+    message: str,
+    offered_ids: list[int] | None = None,
+    candidate_refs: list[ProductReference] | None = None,
+    extra_refs: list[ProductReference] | None = None,
+    draft_refs: list[ProductReference] | None = None,
+    resolved_id: int | None = None,
+    resolved_ref: ProductReference | None = None,
+    directive: Any | None = None,
+) -> list[ProductReference]:
+    """Return the explicitly selected comparison subjects only.
+
+    A Value calculation never sees a merged pile of "all catalog results and
+    every draft part": unrelated draft components (for example the CPU of the
+    current draft while the user compares two SSDs) must not contaminate a
+    price spread. Subjects come from, in order of authority:
+
+    1. an explicit replacement intent (source product -> target product);
+    2. the contextual reference resolved for this message;
+    3. products previously offered/recommended in this conversation;
+    4. the current draft, but only when the request is about the draft
+       (budget optimization, or wording that names the draft explicitly).
+    """
+    pool: dict[int, ProductReference] = {}
+    for ref in [
+        *(candidate_refs or []),
+        *(extra_refs or []),
+        *(draft_refs or []),
+    ]:
+        if ref is not None:
+            pool.setdefault(ref.product_id, ref)
+    if resolved_ref is not None:
+        pool.setdefault(resolved_ref.product_id, resolved_ref)
+
+    subjects: list[ProductReference] = []
+
+    def add(pid: Any) -> bool:
+        if not isinstance(pid, int) or pid <= 0:
+            return False
+        ref = pool.get(pid)
+        if ref is None:
+            return False
+        if all(existing.product_id != ref.product_id for existing in subjects):
+            subjects.append(ref)
+        return True
+
+    source_id = getattr(directive, "source_product_id", None)
+    target_id = getattr(directive, "target_product_id", None)
+    if isinstance(source_id, int) and isinstance(target_id, int):
+        add(source_id)
+        add(target_id)
+        if len(subjects) >= 2:
+            return subjects[:6]
+
+    add(resolved_id)
+    for pid in offered_ids or []:
+        add(pid)
+    if len(subjects) >= 2:
+        return subjects[:6]
+
+    draft_requested = required.value_operation in (
+        "budget_optimization",
+        "upgrade_cost",
+    ) or mentions_draft(message)
+    if draft_requested and draft_refs:
+        for ref in draft_refs:
+            add(ref.product_id)
+        if subjects:
+            return subjects[:6]
+
+    if not subjects:
+        for ref in candidate_refs or []:
+            add(ref.product_id)
+    return subjects[:6]
+
+
 def deterministic_price_execution(
     refs: list[ProductReference], locale: str
 ) -> PrecomputedValue:
@@ -275,6 +370,8 @@ __all__ = [
     "PrecomputedValue",
     "build_value_task",
     "deterministic_price_execution",
+    "mentions_draft",
+    "select_comparison_subjects",
     "stored_value_from_audit",
     "summarize_value_result",
     "verify_value_result",

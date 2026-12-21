@@ -354,6 +354,10 @@ class RunResultStore:
             "value_comparison",
             "budget_assessment",
             "price_snapshot",
+            # Verified non-actionable outcomes and owner-scoped build lists must
+            # survive a later formatting failure like any other validated result.
+            "unchanged_message",
+            "saved_builds",
         }
     )
 

@@ -780,14 +780,19 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
         const nextState = event.type === 'activity_completed' ? 'completed' : 'failed'
         const errorKind =
           event.type === 'activity_failed' ? event.errorKind : undefined
+        const recovered =
+          event.type === 'activity_failed' ? event.recovered === true : undefined
         set({
           messages: replaceMessage(state.messages, messageId, (message) =>
             patchActivities(message, (activities) =>
               activities.map((activity) =>
                 activity.id === event.activityId
-                  ? errorKind !== undefined
-                    ? { ...activity, state: nextState, errorKind }
-                    : { ...activity, state: nextState }
+                  ? {
+                      ...activity,
+                      state: nextState,
+                      ...(errorKind !== undefined ? { errorKind } : {}),
+                      ...(recovered ? { recovered } : {}),
+                    }
                   : activity,
               ),
             ),

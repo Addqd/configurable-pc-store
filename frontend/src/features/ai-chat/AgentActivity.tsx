@@ -109,7 +109,7 @@ function AgentActivityRow({
   // that compatibility itself failed for every unrelated error.
   const detail =
     activity.state === 'failed'
-      ? t(failureMessageKey(activity.errorKind, agent))
+      ? t(failureMessageKey(activity.errorKind, agent, activity.recovered === true))
       : operationLabel
         ? operationLabel
         : preinvoked

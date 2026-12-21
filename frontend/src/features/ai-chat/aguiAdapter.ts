@@ -249,6 +249,7 @@ export function createAguiAdapter(): AgentAdapter {
                       runId,
                       activityId: call.activityId,
                       errorKind: parsed.errorKind,
+                      ...(parsed.results.length > 0 ? { recovered: true } : {}),
                     }
                   : { type: 'activity_completed', runId, activityId: call.activityId },
               )

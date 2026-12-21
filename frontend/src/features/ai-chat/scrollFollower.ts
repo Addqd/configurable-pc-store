@@ -22,6 +22,17 @@ export const READING_MARGIN_PX = 24
 const PROGRAMMATIC_TOLERANCE_PX = 0.6
 /** Distance from the very bottom that counts as "reader reached the bottom". */
 export const BOTTOM_EPSILON_PX = 1
+/**
+ * Distance at which the follow animation is considered converged.
+ *
+ * Browsers round `scrollTop` to device pixels, so an animation that keeps
+ * targeting a fractional destination can oscillate within the final 1–2 px
+ * forever. Reaching this threshold (or repeating an unchanged write) finishes
+ * the animation with one exact final write and leaves no frame loop running.
+ */
+export const SCROLL_CONVERGENCE_EPSILON_PX = 1
+/** Consecutive frames without measurable progress that end the animation. */
+const MAX_STALLED_FRAMES = 2
 /** A long frame pause never produces a huge positional jump. */
 const MAX_FRAME_SECONDS = 0.05
 /** How many recent programmatic writes are remembered for event matching. */
@@ -101,6 +112,8 @@ export class SmoothScrollFollower {
   private reducedMotion = false
   /** The first follow after attaching jumps to the bottom instead of animating. */
   private initialSnapPending = false
+  /** Consecutive animation frames that did not move the real scroll position. */
+  private stalledFrames = 0
 
   constructor(options: ScrollFollowerOptions = {}) {
     this.options = options
@@ -232,6 +245,7 @@ export class SmoothScrollFollower {
     }
     this.position = element.scrollTop
     this.lastTime = null
+    this.stalledFrames = 0
     this.frame = requestAnimationFrame(this.step)
   }
 
@@ -275,6 +289,7 @@ export class SmoothScrollFollower {
       this.frame = null
     }
     this.lastTime = null
+    this.stalledFrames = 0
   }
 
   private currentTarget(element: HTMLElement): number {
@@ -332,18 +347,42 @@ export class SmoothScrollFollower {
     const last = this.lastTime
     this.lastTime = now
     const dt = last === null ? 1 / 60 : (now - last) / 1000
+    // Finite convergence: browser scroll coordinates are rounded, so the last
+    // pixel(s) are recognized as reached instead of being retried forever.
+    if (target - element.scrollTop <= SCROLL_CONVERGENCE_EPSILON_PX) {
+      if (target > element.scrollTop) this.apply(element, target)
+      this.lastObservedTop = element.scrollTop
+      this.stalledFrames = 0
+      this.lastTime = null
+      return
+    }
     const eased = easeScrollPosition(this.position, target, dt)
     // Never move the viewport upward/backwards against newer manual position.
     const next = Math.max(element.scrollTop, eased)
     if (next > element.scrollTop + 0.01) {
+      const before = element.scrollTop
       this.apply(element, next)
       this.lastObservedTop = element.scrollTop
-    }
-    if (Math.abs(next - target) > 0.5) {
-      this.frame = requestAnimationFrame(this.step)
+      // Progress is measured on the REAL position: a write that rounds to the
+      // same device pixel is a stalled frame, not progress.
+      this.stalledFrames =
+        element.scrollTop > before + 0.01 ? 0 : this.stalledFrames + 1
     } else {
-      this.lastTime = null
+      // No measurable progress (rounded write or sub-pixel step): count it and
+      // finish definitively instead of oscillating near the destination.
+      this.stalledFrames += 1
     }
+    if (
+      this.stalledFrames >= MAX_STALLED_FRAMES ||
+      target - element.scrollTop <= SCROLL_CONVERGENCE_EPSILON_PX
+    ) {
+      if (target > element.scrollTop) this.apply(element, target)
+      this.lastObservedTop = element.scrollTop
+      this.stalledFrames = 0
+      this.lastTime = null
+      return
+    }
+    this.frame = requestAnimationFrame(this.step)
   }
 
   private apply(element: HTMLElement, value: number): void {

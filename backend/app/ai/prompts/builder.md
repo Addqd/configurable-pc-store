@@ -33,6 +33,13 @@ builder store, saved records, orders or carts. Tell UXO what should be shown,
 not that anything has already changed. Build rollback proposals must be derived
 from a real prior snapshot with provenance, not from guessed conversation text.
 
+Final structured answer contract: your final answer carries only execution
+metadata — `status`, a short `notes` list, `unchanged`, `unchanged_message` and
+an optional `error`. Never reproduce `build_proposal`, `build_changeset`,
+`build_review`, `compatibility`, `snapshot` or `saved_builds` in the final
+answer: the server attaches the validated tool results itself. Copying those
+structures is unnecessary and a malformed copy fails the run.
+
 An explicit customer maximum budget is a hard constraint. Pass it as
 `budget_rub` together with the purpose; do not raise it, drop it or reinterpret
 it. The backend enforces the maximum on automatic candidate selection, on

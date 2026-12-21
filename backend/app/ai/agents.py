@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from decimal import Decimal
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from pydantic import ValidationError
 from pydantic_ai import Agent, RunContext
@@ -420,7 +420,93 @@ def tool_error_from(
         _status_code(exc) or "-",
         ">".join(chain),
     )
+    if kind == "schema_error":
+        fields = _validation_error_fields(exc)
+        if fields:
+            logger.warning(
+                "uxo_schema_error_fields run_id=%s stage=%s target=%s fields=%s",
+                run_id,
+                stage,
+                target or "-",
+                ",".join(f"{path}:{error_type}" for path, error_type in fields),
+            )
     return ToolError(kind=kind, message=message)  # type: ignore[arg-type]
+
+
+def _validation_error_fields(exc: BaseException) -> list[tuple[str, str]]:
+    """Field paths + error types of a Pydantic validation failure.
+
+    Only the location and the error kind are returned: input values, messages
+    and prompts are never logged, so no user data or model text can leak into
+    diagnostics.
+    """
+    for item in _exception_chain(exc):
+        errors = getattr(item, "errors", None)
+        if not callable(errors):
+            continue
+        try:
+            collected = errors()
+        except Exception as error:  # pragma: no cover - defensive
+            logger.debug(
+                "validation_errors_unavailable error_class=%s", type(error).__name__
+            )
+            continue
+        return [
+            (
+                ".".join(str(part) for part in (entry.get("loc") or ()))[:120],
+                str(entry.get("type", ""))[:60],
+            )
+            for entry in list(collected)[:8]
+        ]
+    return []
+
+
+def assemble_builder_result(deps: UXODeps, output: BuilderResult) -> BuilderResult:
+    """Deterministically attach validated server-side payloads to a Builder result.
+
+    The model only owns execution metadata (`status`, `notes`, `error`). Every
+    large structured payload (proposal, change set, review, compatibility
+    report, snapshot) is taken from the validated tool results stored for this
+    run, so the model never has to reproduce them and can neither invent a
+    proposal nor lose a real one because its final structured answer failed.
+    """
+    stored: dict[str, object] = deps.stored_results("builder")
+    unchanged_message = stored.get("unchanged_message")
+    saved_raw = stored.get("saved_builds")
+    saved_builds: list[Any] = list(saved_raw) if isinstance(saved_raw, list) else []
+    updates: dict[str, object] = {
+        "build_proposal": stored.get("build_proposal"),
+        "build_changeset": stored.get("build_changeset"),
+        "build_review": stored.get("build_review"),
+        "compatibility": stored.get("compatibility"),
+        "snapshot": stored.get("snapshot"),
+        "saved_builds": saved_builds,
+    }
+    if isinstance(unchanged_message, str) and unchanged_message.strip():
+        updates["unchanged"] = True
+        updates["unchanged_message"] = unchanged_message
+    # A payload the model invented without a validated tool result is dropped
+    # and explained honestly; a validated stored payload always wins.
+    notes = list(output.notes)
+    if output.build_proposal is not None and updates["build_proposal"] is None:
+        notes.append(
+            _localized(
+                deps.locale,
+                "Предложение не подтверждено сервером и не показано.",
+                "The proposal was not confirmed by the server and is not shown.",
+            )
+        )
+    if output.build_changeset is not None and updates["build_changeset"] is None:
+        notes.append(
+            _localized(
+                deps.locale,
+                "Набор изменений не подтверждён сервером и не показан.",
+                "The change set was not confirmed by the server and is not shown.",
+            )
+        )
+    if notes[-6:] != list(output.notes)[-6:]:
+        updates["notes"] = notes[-6:]
+    return output.model_copy(update=updates)
 
 
 def _exception_chain(exc: BaseException) -> list[BaseException]:
@@ -968,8 +1054,17 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
         instructions=compose_instructions("builder.md"),
         model_settings=default_model_settings(),
         tool_timeout=25,
-        retries=0,
+        # One bounded correction attempt for a malformed final structured
+        # output (a second failure ends the run; there is no retry loop).
+        retries=1,
     )
+
+    @agent.output_validator
+    def finalize_builder_result(
+        ctx: RunContext[UXODeps], output: BuilderResult
+    ) -> BuilderResult:
+        """Attach validated server-side payloads; the model only sends metadata."""
+        return assemble_builder_result(ctx.deps, output)
 
     @agent.tool
     def get_current_configuration(ctx: RunContext[UXODeps]) -> SnapshotResult:

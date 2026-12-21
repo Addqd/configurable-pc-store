@@ -66,6 +66,29 @@ class ConcurrencyMetrics:
     admissions: int = 0
 
 
+@dataclass
+class RunPermit:
+    """One admitted run permit. It can be released exactly once.
+
+    Ownership is explicit: the component that acquired the permit hands it to
+    whoever owns the response lifecycle (the streaming wrapper). Releasing an
+    already released permit is a safe no-op, so an exception handler and a
+    `finally` block can never return the same permit twice and inflate the
+    shared capacity counters.
+    """
+
+    admission: RunAdmission
+    waited: float = 0.0
+    released: bool = False
+
+    def release(self) -> bool:
+        if self.released:
+            return False
+        self.released = True
+        self.admission._release_one()
+        return True
+
+
 class RunAdmission:
     """Level A: bounded active runs + bounded waiting requests + brief wait."""
 
@@ -83,6 +106,8 @@ class RunAdmission:
         self._active = 0
         self._waiting_lock = asyncio.Lock()
         self.metrics = ConcurrencyMetrics()
+        # Legacy acquire()/release() permits without explicit ownership.
+        self._legacy_permits: list[RunPermit] = []
         # Loop-agnostic creation: the semaphore is created lazily per running loop
         # so tests can use fresh event loops safely.
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -94,26 +119,22 @@ class RunAdmission:
             self._semaphore = asyncio.BoundedSemaphore(self.max_active)
             self._waiting = 0
             self._active = 0
+            self._legacy_permits = []
             self._waiting_lock = asyncio.Lock()
         return self._semaphore
 
-    async def acquire(self) -> float:
-        """Admit one run or raise `CapacityExceededError`.
+    async def acquire_lease(self) -> RunPermit:
+        """Admit one run and return its single-use permit.
 
-        Returns the admission wait in seconds. Callers MUST call `release()` in
-        a `finally` block once the response stream is finished or closed.
+        Raises `CapacityExceededError` when no capacity became available within
+        the bounded wait. Cancellation while waiting releases the waiting slot
+        and never grants a permit.
         """
         semaphore = self._semaphore_for_loop()
         # Immediate admission when capacity exists.
         if not semaphore.locked():
             await semaphore.acquire()
-            self._active += 1
-            self.metrics.accepted_runs += 1
-            self.metrics.admissions += 1
-            self.metrics.active_runs_peak = max(
-                self.metrics.active_runs_peak, self._active
-            )
-            return 0.0
+            return self._admitted(0.0)
         async with self._waiting_lock:
             if self._waiting >= self.max_waiting:
                 self.metrics.rejected_runs += 1
@@ -132,15 +153,37 @@ class RunAdmission:
             raise
         async with self._waiting_lock:
             self._waiting = max(0, self._waiting - 1)
-        waited = time.monotonic() - started
+        return self._admitted(time.monotonic() - started)
+
+    def _admitted(self, waited: float) -> RunPermit:
         self._active += 1
         self.metrics.accepted_runs += 1
         self.metrics.admissions += 1
-        self.metrics.total_admission_wait_seconds += waited
+        if waited > 0:
+            self.metrics.total_admission_wait_seconds += waited
         self.metrics.active_runs_peak = max(self.metrics.active_runs_peak, self._active)
-        return waited
+        return RunPermit(admission=self, waited=waited)
 
-    def release(self) -> None:
+    async def acquire(self) -> float:
+        """Legacy admission without an explicit permit.
+
+        Returns the admission wait in seconds. The matching permit is kept in a
+        stack so that a repeated `release()` call from the same admission pair
+        is a no-op instead of releasing foreign capacity.
+        """
+        permit = await self.acquire_lease()
+        self._legacy_permits.append(permit)
+        return permit.waited
+
+    def release(self) -> bool:
+        """Release the most recent legacy permit; never releases twice."""
+        while self._legacy_permits:
+            permit = self._legacy_permits.pop()
+            if permit.release():
+                return True
+        return False
+
+    def _release_one(self) -> None:
         if self._active <= 0:
             return
         self._active -= 1
@@ -314,5 +357,6 @@ __all__ = [
     "CapacitySettings",
     "ProviderCallGate",
     "RunAdmission",
+    "RunPermit",
     "capacity",
 ]

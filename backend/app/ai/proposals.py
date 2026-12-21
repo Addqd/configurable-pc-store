@@ -54,7 +54,14 @@ class RegisteredProposal:
     expected_post_slots: dict[str, int | None] | None = None
     created_at: float = field(default_factory=time.monotonic)
     expires_at: float = 0.0
-    status: str = "active"  # active | applied | restored
+    # Lifecycle: issued -> validated -> applied / restored (never skipped).
+    status: str = "issued"
+    # Token + snapshot of the most recent successful validation. A mutation is
+    # accepted as applied only for the exact validated snapshot.
+    validation_token: str | None = None
+    validated_at: float | None = None
+    validated_total_rub: Decimal | None = None
+    validated_signature: str | None = None
     applied_revisions: list[int] = field(default_factory=list)
     application_count: int = 0
 
@@ -181,19 +188,61 @@ class ProposalRegistry:
                 return None
             return entry
 
-    def mark_applied(
-        self, proposal_id: str, owner_key: str, revision: int | None
-    ) -> None:
+    def mark_validated(
+        self,
+        proposal_id: str,
+        owner_key: str,
+        *,
+        total_price_rub: Decimal | None,
+        signature: str | None,
+    ) -> str | None:
+        """Record a successful validation and issue its confirmation token.
+
+        Validation is never an application: `status` becomes `validated` and the
+        application counter stays untouched. Only a later `mark_applied` for
+        this exact token marks the proposal as applied.
+        """
         now = time.monotonic()
         with self._lock:
             self._cleanup_locked(now)
             entry = self._entries.get(proposal_id)
             if entry is None or entry.owner_key != owner_key:
-                return
+                return None
+            token = f"cnf_{secrets.token_urlsafe(18)}"
+            entry.validation_token = token
+            entry.validated_at = now
+            entry.validated_total_rub = total_price_rub
+            entry.validated_signature = signature
+            entry.status = "validated"
+            return token
+
+    def mark_applied(
+        self,
+        proposal_id: str,
+        owner_key: str,
+        revision: int | None,
+        *,
+        token: str | None = None,
+    ) -> bool:
+        """Mark a proposal applied after the real client-side mutation.
+
+        When a confirmation `token` is supplied it must match the latest
+        validated snapshot; an unknown, stale or foreign token never marks the
+        proposal as applied.
+        """
+        now = time.monotonic()
+        with self._lock:
+            self._cleanup_locked(now)
+            entry = self._entries.get(proposal_id)
+            if entry is None or entry.owner_key != owner_key:
+                return False
+            if token is not None and entry.validation_token != token:
+                return False
             entry.status = "restored" if entry.application_count > 0 else "applied"
             entry.application_count += 1
             if revision is not None and revision not in entry.applied_revisions:
                 entry.applied_revisions.append(revision)
+            return True
 
     def cleanup(self) -> int:
         with self._lock:

@@ -714,6 +714,26 @@ class ProposalValidationResponse(StrictModel):
     )
     stale: bool = False
     price_changed: bool = False
+    # Opaque token of this exact validated snapshot; the client returns it when
+    # it reports the actually applied configuration.
+    confirmation_token: str | None = Field(default=None, max_length=128)
+
+
+class ProposalAppliedRequest(StrictModel):
+    """Client report that a validated proposal was applied in the configurator."""
+
+    proposal_id: str = Field(min_length=1, max_length=128)
+    confirmation_token: str | None = Field(default=None, max_length=128)
+    draft_id: str | None = Field(default=None, max_length=64)
+    draft_revision: int | None = Field(default=None, ge=0)
+    signature: str | None = Field(default=None, max_length=200)
+
+
+class ProposalAppliedResponse(StrictModel):
+    applied: bool
+    code: str | None = Field(default=None, max_length=64)
+    total_price_rub: Decimal | None = None
+    confirmation_token: str | None = Field(default=None, max_length=128)
 
 
 class BuildItemRef(StrictModel):

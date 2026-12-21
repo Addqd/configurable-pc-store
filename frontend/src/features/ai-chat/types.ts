@@ -202,6 +202,11 @@ export interface AgentActivity {
   /** Allowlisted backend failure kind; raw exception text is never present. */
   errorKind?: string | null
   /**
+   * True when a validated result was preserved despite this execution failure
+   * (for example a recovered proposal after a malformed final answer).
+   */
+  recovered?: boolean
+  /**
    * Truthful execution mode: a real specialist agent invocation, a deterministic
    * arithmetic Value operation (no agent call), or a real specialist invoked
    * server-side before the visible stream began.
@@ -248,7 +253,13 @@ export type AgentUiEvent =
       operation?: string | null
     }
   | { type: 'activity_completed'; runId: string; activityId: string }
-  | { type: 'activity_failed'; runId: string; activityId: string; errorKind?: string | null }
+  | {
+      type: 'activity_failed'
+      runId: string
+      activityId: string
+      errorKind?: string | null
+      recovered?: boolean
+    }
   | { type: 'activity_removed'; runId: string; activityId: string }
   | { type: 'text_delta'; runId: string; delta: string }
   /** Retracts preliminary planning text emitted before a tool call. */

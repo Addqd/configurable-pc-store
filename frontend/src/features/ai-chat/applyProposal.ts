@@ -40,6 +40,8 @@ export type ApplyOutcome =
       replaceAll: boolean
       /** Fresh authoritative total shown when it differs from the original. */
       updatedTotalRub?: number | null
+      /** Validated product names by id (used when the proposal has no card). */
+      productNames?: Record<number, string>
       /** Exact validated target shown to the user; never recomputed later. */
       target: ApplyTarget
     }
@@ -93,6 +95,12 @@ export interface ApplyTarget {
   restore?: boolean
   /** Expected total shown before restoration; a changed price needs confirmation. */
   expectedTotalRub?: number | null
+  /**
+   * Amount the customer explicitly confirmed in the confirmation dialog. When
+   * the validated total no longer matches it, the confirmation is invalid and
+   * the new amount must be approved again.
+   */
+  confirmedTotalRub?: number | null
 }
 
 function productCard(product: Product): ProductCardModel {
@@ -428,6 +436,9 @@ export function buildValidationRequest(
     removal_allowed: target.removalAllowed ?? false,
   }
   if (target.totalPriceRub !== null) request.expected_total_rub = target.totalPriceRub
+  if (typeof target.confirmedTotalRub === 'number') {
+    request.expected_total_rub = target.confirmedTotalRub
+  }
   if (target.budgetMaxRub !== null && target.budgetMaxRub !== undefined) {
     request.max_total_rub = target.budgetMaxRub
   }
@@ -493,8 +504,18 @@ export function configuratorProduct(
   return restoredProduct(product)
 }
 
+export interface ProposalAppliedReport {
+  proposalId: string
+  confirmationToken?: string | null
+  draftId?: string | null
+  draftRevision?: number | null
+  signature?: string | null
+}
+
 export interface ApplyDeps {
   validate: (request: ProposalValidationRequestModel) => Promise<ProposalValidationResponseModel>
+  /** Reports a completed builder-store mutation to the server-side registry. */
+  confirmApplied?: (request: ProposalAppliedReport) => Promise<unknown>
   requireConfirmation: boolean
 }
 
@@ -612,6 +633,39 @@ export async function applyTarget(
   if (response.stale || response.code === 'changed_draft' || response.code === 'stale_proposal') {
     return { status: 'stale' }
   }
+  const validatedNames: Record<number, string> = {}
+  for (const product of [...response.productDetails, ...response.products]) {
+    validatedNames[product.productId] = product.name
+  }
+  // Price/availability confirmation binding: a confirmation dialog shown to the
+  // customer is bound to the exact validated amount. If the catalogue moved on
+  // after that amount was displayed (or the amount is no longer valid), the old
+  // confirmation is invalidated and the new values must be approved again.
+  const confirmedAmount =
+    typeof target.confirmedTotalRub === 'number' ? target.confirmedTotalRub : null
+  const priceChangedResponse =
+    response.priceChanged || response.code === 'changed_price'
+  if (
+    confirmedAmount !== null &&
+    (priceChangedResponse || response.totalPriceRub !== confirmedAmount)
+  ) {
+    return {
+      status: 'needs_confirmation',
+      conflicts,
+      replaceAll: target.replaceAll,
+      updatedTotalRub: response.totalPriceRub,
+      productNames: validatedNames,
+      target: {
+        ...target,
+        totalPriceRub: response.totalPriceRub,
+        expectedTotalRub: response.totalPriceRub,
+        confirmedTotalRub: null,
+        draftId: target.draftId ?? draftId,
+        baseRevision: revision,
+        frozenConfirmation: false,
+      },
+    }
+  }
   if (response.priceChanged || response.code === 'changed_price') {
     return { status: 'invalid', code: 'changed_price', reasons: response.reasons }
   }
@@ -640,10 +694,13 @@ export async function applyTarget(
       conflicts,
       replaceAll: target.replaceAll,
       updatedTotalRub: priceDiffers ? response.totalPriceRub : null,
+      productNames: validatedNames,
       target: {
         ...target,
         draftId: target.draftId ?? draftId,
         baseRevision: revision,
+        // The confirmation is bound to the exact amount shown right now.
+        confirmedTotalRub: response.totalPriceRub,
         frozenConfirmation: true,
       },
     }
@@ -661,12 +718,17 @@ export async function applyTarget(
     const nextId = target.slots[slot]
     if (nextId === null) continue
     const existing = selections[slot]
-    if (existing && existing.id === nextId) {
-      nextSelections[slot] = existing
-      continue
-    }
+    // Always refresh from the authoritative validated record — even when the
+    // same product id is already in the draft — so stale or incomplete
+    // specifications/prices are replaced while unrelated slots stay untouched.
     const reference = byId.get(nextId)
     if (!reference) {
+      if (existing && existing.id === nextId) {
+        // Unchanged slot whose validated payload carried no product record:
+        // keep the current selection instead of dropping a valid product.
+        nextSelections[slot] = existing
+        continue
+      }
       return {
         status: 'invalid',
         code: 'unavailable_product',
@@ -706,6 +768,22 @@ export async function applyTarget(
     intendedTotalRub: target.expectedTotalRub ?? target.totalPriceRub,
   })
   useBuilderStore.getState().applyConfiguration(nextSelections)
+  // The builder store is the application source of truth: the server-side
+  // proposal registry is notified only after the actual mutation succeeded.
+  if (deps.confirmApplied) {
+    try {
+      await deps.confirmApplied({
+        proposalId: target.proposalId,
+        confirmationToken: response.confirmationToken ?? null,
+        draftId: useBuilderStore.getState().draftId,
+        draftRevision: useBuilderStore.getState().revision ?? null,
+        signature: slotsSignature(currentSlots(nextSelections)),
+      })
+    } catch {
+      // The configuration is already applied locally; a failed registry
+      // notification never rolls back the user's confirmed change.
+    }
+  }
   return { status: 'applied', replaced: conflicts }
 }
 

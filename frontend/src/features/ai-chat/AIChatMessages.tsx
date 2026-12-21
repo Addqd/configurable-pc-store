@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion, useReducedMotion } from 'motion/react'
 import { LuSparkles } from 'react-icons/lu'
@@ -249,7 +249,7 @@ export function AssistantMessage({
   const changeset = message.results.find((result) => result.kind === 'build_changeset')
   const unchangedResult = message.results.find((result) => result.kind === 'unchanged')
   const reports = message.results.filter((result) => result.kind === 'compatibility_report')
-  const products = dedupeProducts([message])
+  const products = useMemo(() => dedupeProducts([message]), [message])
   const hasActivity = message.activities.length > 0
 
   const unchangedText =
