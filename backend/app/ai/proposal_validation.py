@@ -14,19 +14,21 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.ai.authorization import (
-    affected_slots,
-    removal_slots,
-)
+from app.ai.authorization import affected_slots
+from app.ai.proposals import ProposalRegistry, RegisteredProposal, proposal_registry
 from app.ai.schemas import (
+    AuthorizedOperation,
     BuildDraftInput,
     BuildSlots,
     BuildSnapshot,
     CompatibilityReport,
+    ProductCharacteristicValue,
     ProductReference,
     ProposalValidationRequest,
     ProposalValidationResponse,
+    ValidatedProductDetail,
     ValidationErrorCode,
+    availability_of,
     slots_signature,
 )
 from app.ai.skills.builder.compatibility_analysis.handler import check_build_selection
@@ -39,15 +41,78 @@ from app.services import compatibility as compatibility_service
 # problems exist at once (most specific/security-relevant first).
 _CODE_PRIORITY: dict[str, int] = {
     "malformed_proposal": 1,
-    "unauthorized_operation": 2,
-    "changed_draft": 3,
-    "stale_proposal": 4,
-    "unavailable_product": 5,
-    "invalid_category": 6,
-    "compatibility_failure": 7,
-    "budget_exceeded": 8,
-    "changed_price": 9,
+    "proposal_expired": 2,
+    "unauthorized_operation": 3,
+    "changed_draft": 4,
+    "stale_proposal": 5,
+    "unavailable_product": 6,
+    "invalid_category": 7,
+    "compatibility_failure": 8,
+    "budget_exceeded": 9,
+    "changed_price": 10,
 }
+
+
+def _characteristic_rows(detail: Any) -> list[ProductCharacteristicValue]:
+    """Complete verified structured characteristics of one catalog record."""
+    rows: list[ProductCharacteristicValue] = []
+    for row in getattr(detail, "characteristics", None) or []:
+        code = getattr(row, "code", None)
+        name = getattr(row, "name", None)
+        if not code or not name:
+            continue
+        options: list[dict[str, Any]] = []
+        for option in getattr(row, "options", None) or []:
+            if isinstance(option, dict):
+                options.append(dict(option))
+                continue
+            options.append(
+                {
+                    "option_id": getattr(option, "option_id", None)
+                    or getattr(option, "id", None),
+                    "value": getattr(option, "value", None),
+                    "quantity": getattr(option, "quantity", 1),
+                }
+            )
+        rows.append(
+            ProductCharacteristicValue(
+                code=str(code),
+                name=str(name),
+                data_type=str(getattr(row, "data_type", "string") or "string"),
+                editor=getattr(row, "editor", None),
+                unit=getattr(row, "unit", None),
+                value=getattr(row, "value", None),
+                display_value=str(getattr(row, "display_value", "") or ""),
+                options=options[:64],
+                show_in_short=bool(getattr(row, "show_in_short", False)),
+                show_in_details=bool(getattr(row, "show_in_details", False)),
+            )
+        )
+    return rows[:60]
+
+
+def to_validated_product_detail(detail: Any) -> ValidatedProductDetail:
+    """Map a real catalog detail (already fetched for validation) to the response."""
+    reference = to_product_reference(detail)
+    return ValidatedProductDetail(
+        product_id=reference.product_id,
+        slug=reference.slug,
+        name=reference.name,
+        category_slug=reference.category_slug,
+        category_name=reference.category_name,
+        product_type_name=reference.product_type_name,
+        manufacturer_name=reference.manufacturer_name,
+        image_url=reference.image_url,
+        price_rub=reference.price_rub,
+        short_specs=reference.short_specs,
+        is_active=reference.is_active,
+        availability=availability_of(
+            is_active=detail.is_active, stock_quantity=detail.stock_quantity
+        ),
+        stock_quantity=detail.stock_quantity,
+        product_url=reference.product_url,
+        characteristics=_characteristic_rows(detail),
+    )
 
 
 def slots_from_signature(signature: str | None) -> dict[str, int | None] | None:
@@ -175,10 +240,37 @@ def reject_malformed_request(
     )
 
 
-def validate_proposal(
-    db: Session, request: ProposalValidationRequest
+def _registry_rejection(
+    request: ProposalValidationRequest, reason: str = "proposal_unknown_or_expired"
 ) -> ProposalValidationResponse:
-    """Revalidate the complete proposed selection against live catalog data."""
+    return _invalid_response(
+        request,
+        [reason],
+        code="proposal_expired",
+        stage="registry",
+    )
+
+
+def validate_proposal(
+    db: Session,
+    request: ProposalValidationRequest,
+    *,
+    registry: ProposalRegistry | None = None,
+    owner_key: str = "guest",
+) -> ProposalValidationResponse:
+    """Revalidate the complete proposed selection against the registered proposal.
+
+    All client-supplied authorization claims (`operation`, `allowed_slots`,
+    `removal_allowed`, `baseline_signature`) are untrusted: the authoritative
+    effects are derived from the server-side `RegisteredProposal` retrieved by
+    its opaque id and verified owner. Unknown/expired/foreign proposals and
+    drafts are rejected with structured codes.
+    """
+    store = registry or proposal_registry
+    record: RegisteredProposal | None = store.get(request.proposal_id, owner_key)
+    if record is None:
+        return _registry_rejection(request)
+
     issues: list[tuple[int, ValidationErrorCode, str, str]] = []
 
     def add(code: ValidationErrorCode, reason: str, stage: str) -> None:
@@ -193,41 +285,36 @@ def validate_proposal(
         seen_slots.add(item.slot)
         selections[item.slot] = item.product_id
 
+    # Authoritative authorization derived exclusively from the registered proposal.
+    operation: AuthorizedOperation = record.operation
+    removal_allowed = record.removal_allowed
+
+    # Draft identity / editing build identity verification.
+    if record.draft_id is not None and (
+        request.draft_id is None or request.draft_id != record.draft_id
+    ):
+        add("changed_draft", "different_draft", "stale")
+    if (
+        record.editing_build_id is not None
+        and request.editing_build_id is not None
+        and request.editing_build_id != record.editing_build_id
+    ):
+        add("changed_draft", "different_editing_build", "stale")
+    if (
+        record.initial_revision is not None
+        and request.draft_revision is not None
+        and request.draft_revision < record.initial_revision
+    ):
+        add("changed_draft", "stale_revision", "stale")
+
+    # `current` is the client-declared current draft (parsed from the signature
+    # but re-derived only as a change baseline; the registered target is the
+    # authority for allowed effects).
     current = slots_from_signature(request.current_signature)
-    changed_slots: list[Slot] = []
-    if current is not None:
-        changed_slots = affected_slots(current, selections)
-        if not changed_slots:
-            add("stale_proposal", "no_changes", "stale")
-        if (
-            request.baseline_signature is not None
-            and request.current_signature is not None
-            and request.baseline_signature != request.current_signature
-        ):
-            add("changed_draft", "stale_baseline", "stale")
-            add("changed_draft", "changed_draft", "stale")
-        removals = removal_slots(current, selections)
-        for slot in removals:
-            if not request.removal_allowed:
-                add(
-                    "unauthorized_operation",
-                    f"unauthorized_removal:{slot}",
-                    "authorization",
-                )
-        if request.operation in ("general", "review") and changed_slots:
-            add("unauthorized_operation", "operation_not_authorized", "authorization")
-        if request.operation == "modify_slots" or (
-            request.allowed_slots and request.operation not in ("new_build", "rollback")
-        ):
-            allowed = {str(slot) for slot in request.allowed_slots}
-            for slot in changed_slots:
-                if str(slot) not in allowed:
-                    add(
-                        "unauthorized_operation",
-                        f"unexpected_slot:{slot}",
-                        "authorization",
-                    )
-    elif (
+    if current is None:
+        add("malformed_proposal", "missing_baseline", "request")
+        current = {slot: None for slot in VALID_SLOTS}
+    if (
         request.baseline_signature is not None
         and request.current_signature is not None
         and request.baseline_signature != request.current_signature
@@ -235,9 +322,66 @@ def validate_proposal(
         add("changed_draft", "stale_baseline", "stale")
         add("changed_draft", "changed_draft", "stale")
 
+    changed_slots = affected_slots(current, selections)
+    if not changed_slots:
+        add("stale_proposal", "no_changes", "stale")
+
+    # Registered target enforcement for every changed slot.
+    for slot in changed_slots:
+        slot_name = str(slot)
+        if not record.allows_slot(slot_name):
+            add(
+                "unauthorized_operation",
+                f"unexpected_slot:{slot_name}",
+                "authorization",
+            )
+            continue
+        expected = record.target_slots.get(slot_name)
+        actual = selections.get(slot_name)
+        if expected is None:
+            # Removing a component requires explicit registered authorization.
+            if not removal_allowed:
+                add(
+                    "unauthorized_operation",
+                    f"unauthorized_removal:{slot_name}",
+                    "authorization",
+                )
+            elif actual is not None:
+                add(
+                    "unauthorized_operation",
+                    f"unauthorized_target:{slot_name}",
+                    "authorization",
+                )
+        elif actual is None:
+            # Removing a component requires explicit registered removal
+            # authorization, even when the registered target is non-null.
+            if not removal_allowed:
+                add(
+                    "unauthorized_operation",
+                    f"unauthorized_removal:{slot_name}",
+                    "authorization",
+                )
+            else:
+                add(
+                    "unauthorized_operation",
+                    f"unauthorized_target:{slot_name}",
+                    "authorization",
+                )
+        elif actual != expected:
+            # An allowed slot may only be changed to the exact registered target:
+            # no unauthorized product substitution is ever accepted.
+            add(
+                "unauthorized_operation",
+                f"unauthorized_target:{slot_name}",
+                "authorization",
+            )
+    if operation in ("general", "review") and changed_slots:
+        add("unauthorized_operation", "operation_not_authorized", "authorization")
+
     ids = [item.product_id for item in request.items]
     details = catalog_service.get_active_products_by_ids(db, ids)
     products: list[ProductReference] = []
+    product_details: list[ValidatedProductDetail] = []
     seen_products: set[int] = set()
     for item in request.items:
         if item.product_id in seen_products:
@@ -265,6 +409,7 @@ def validate_proposal(
                 "category",
             )
         products.append(to_product_reference(detail))
+        product_details.append(to_validated_product_detail(detail))
 
     signature = slots_signature(selections)
     selection = {slot: pid for slot, pid in selections.items() if pid is not None}
@@ -290,9 +435,10 @@ def validate_proposal(
     if request.expected_total_rub is not None and request.expected_total_rub != total:
         price_changed = True
         add("changed_price", "price_changed", "price")
-    # Fresh pre-application enforcement of the customer's explicit maximum: an
-    # over-budget selection can never be applied under the original constraint.
-    if request.max_total_rub is not None and total > request.max_total_rub:
+    # Fresh pre-application enforcement of the explicit maximum captured when the
+    # proposal was registered: a client can neither raise nor drop it.
+    budget_max = record.budget_max_rub
+    if budget_max is not None and total > budget_max:
         add("budget_exceeded", "budget_exceeded", "budget")
 
     issues.sort(key=lambda entry: entry[0])
@@ -311,6 +457,7 @@ def validate_proposal(
         total_price_rub=total,
         compatibility=compatibility,
         products=products[:8],
+        product_details=product_details[:8],
         stale=stale,
         price_changed=price_changed,
     )

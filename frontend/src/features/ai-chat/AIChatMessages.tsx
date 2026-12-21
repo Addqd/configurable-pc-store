@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useReducedMotion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { LuSparkles } from 'react-icons/lu'
 import { AIAnswerCard } from './AIAnswerCard'
 import { AIBuildCard } from './AIBuildCard'
@@ -11,7 +11,6 @@ import { ApplyPanel } from './ApplyPanel'
 import { CompatibilitySummary } from './CompatibilitySummary'
 import { ThinkingIndicator } from './ThinkingIndicator'
 import { getAttachmentPreviewUrl } from './attachments'
-import { targetFromChangeSet, targetFromProposal } from './applyProposal'
 import { SmoothScrollFollower } from './scrollFollower'
 import { useStreamingText } from './streamingText'
 import type { ChatMessage, ChatMode, ProductCardModel } from './types'
@@ -27,6 +26,7 @@ interface AIChatMessagesProps {
   suggestions: readonly string[]
   onSuggestion: (text: string) => void
   onToggleActivities: (messageId: string) => void
+  onRetryMessage?: (messageId: string) => void
 }
 
 export function AIChatMessages({
@@ -36,6 +36,7 @@ export function AIChatMessages({
   suggestions,
   onSuggestion,
   onToggleActivities,
+  onRetryMessage,
 }: AIChatMessagesProps) {
   const { t } = useTranslation()
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -122,6 +123,7 @@ export function AIChatMessages({
               message={message}
               anchorActive={message.id === lastAssistantId}
               onToggleActivities={onToggleActivities}
+              onRetryMessage={onRetryMessage}
             />
           ),
         )}
@@ -223,10 +225,12 @@ export function AssistantMessage({
   message,
   anchorActive = false,
   onToggleActivities,
+  onRetryMessage,
 }: {
   message: ChatMessage
   anchorActive?: boolean
   onToggleActivities: (messageId: string) => void
+  onRetryMessage?: (messageId: string) => void
 }) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
@@ -235,6 +239,12 @@ export function AssistantMessage({
   // The store keeps the full authoritative text; only the painted prefix is
   // animated while this answer is streaming in.
   const displayedText = useStreamingText(message.text, running, shouldReduceMotion)
+  const textRevealInProgress =
+    message.status === 'pending' ||
+    (message.text.length > 0 && displayedText.length < message.text.length)
+  const cardReveal = shouldReduceMotion
+    ? { initial: false as const, transition: { duration: 0 } }
+    : { initial: { opacity: 0 }, transition: { duration: 0.14, ease: 'easeOut' as const } }
   const proposal = message.results.find((result) => result.kind === 'build_proposal')
   const changeset = message.results.find((result) => result.kind === 'build_changeset')
   const unchangedResult = message.results.find((result) => result.kind === 'unchanged')
@@ -305,7 +315,7 @@ export function AssistantMessage({
 
       {activity}
 
-      <div className="pc-ai-reveal" data-ai-reveal-anchor={anchorActive ? 'true' : 'false'}>
+      <div className="pc-ai-reveal">
         <p className="pc-ai-message__label" data-testid="ai-response-heading">
           <LuSparkles className="pc-ai-message__spark" aria-hidden="true" />
           <span>{t(running ? 'ai_chat.status.working' : 'ai_chat.name')}</span>
@@ -315,59 +325,94 @@ export function AssistantMessage({
           <AIAnswerCard
             text={text}
             running={running}
+            streaming={textRevealInProgress}
             showLabel={false}
             knownProductNames={products.map((product) => product.name)}
           />
         )}
-
-        {proposalVisible && proposal?.kind === 'build_proposal' && (
-          <AIBuildCard proposal={proposal.proposal} />
-        )}
-
-        {changesetVisible && changeset?.kind === 'build_changeset' && (
-          <AIChangeCard changeset={changeset.changeset} />
-        )}
-
-        {compatReport && <CompatibilitySummary report={compatReport} />}
-
-        {!proposalVisible &&
-          !changesetVisible &&
-          reports.map((report) =>
-            report.kind === 'compatibility_report' ? (
-              <CompatibilitySummary key={report.id} report={report.report} />
-            ) : null,
-          )}
-
-        {products.length > 0 && (
-          <section className="pc-ai-products">
-            <h4 className="pc-ai-products__title">{t('ai_chat.products.title')}</h4>
-            <div className="pc-ai-products__grid">
-              {products.map((product) => (
-                <AIProductCard key={product.productId} product={product} />
-              ))}
-            </div>
-          </section>
-        )}
       </div>
+
+      {/**
+       * Dedicated reading anchor immediately after the progressively revealed
+       * assistant text. Structured blocks (build tables, changes, compatibility,
+       * apply actions, product grids, images) mount below it and therefore never
+       * change the text-follow geometry. For a card-only answer the anchor sits
+       * at the beginning of the first relevant card.
+       */}
+      <div
+        className="pc-ai-reveal-anchor"
+        data-ai-reveal-anchor={anchorActive ? 'true' : 'false'}
+        aria-hidden="true"
+      />
+
+      {proposalVisible && proposal?.kind === 'build_proposal' && (
+        <motion.div {...cardReveal} animate={{ opacity: 1 }}>
+          <AIBuildCard proposal={proposal.proposal} />
+        </motion.div>
+      )}
+
+      {changesetVisible && changeset?.kind === 'build_changeset' && (
+        <motion.div {...cardReveal} animate={{ opacity: 1 }}>
+          <AIChangeCard changeset={changeset.changeset} />
+        </motion.div>
+      )}
+
+      {compatReport && (
+        <motion.div {...cardReveal} animate={{ opacity: 1 }}>
+          <CompatibilitySummary report={compatReport} />
+        </motion.div>
+      )}
+
+      {!proposalVisible &&
+        !changesetVisible &&
+        reports.map((report) =>
+          report.kind === 'compatibility_report' ? (
+            <motion.div key={report.id} {...cardReveal} animate={{ opacity: 1 }}>
+              <CompatibilitySummary report={report.report} />
+            </motion.div>
+          ) : null,
+        )}
+
+      {products.length > 0 && (
+        <motion.section className="pc-ai-products" {...cardReveal} animate={{ opacity: 1 }}>
+          <h4 className="pc-ai-products__title">{t('ai_chat.products.title')}</h4>
+          <div className="pc-ai-products__grid">
+            {products.map((product) => (
+              <AIProductCard key={product.productId} product={product} />
+            ))}
+          </div>
+        </motion.section>
+      )}
 
       {canApplyProposal && proposal?.kind === 'build_proposal' && (
         <ApplyPanel
-          makeTarget={() => targetFromProposal(proposal.proposal)}
+          kind="proposal"
+          proposal={proposal.proposal}
           labelKey="ai_chat.apply.configuration"
         />
       )}
 
       {canApplyChangeset && changeset?.kind === 'build_changeset' && (
         <ApplyPanel
-          makeTarget={() => targetFromChangeSet(changeset.changeset)}
+          kind="changeset"
+          changeset={changeset.changeset}
           labelKey="ai_chat.apply.changes"
         />
       )}
 
       {message.status === 'failed' && (
-        <p className="pc-ai-status-note" data-tone="error" role="status">
-          {t(message.errorKey ?? 'ai_chat.errors.failed')}
-        </p>
+        <div className="pc-ai-status-note" data-tone="error" role="status">
+          <p>{t(message.errorKey ?? 'ai_chat.errors.failed')}</p>
+          {message.retryable && onRetryMessage && (
+            <button
+              type="button"
+              className="pc-ai-button pc-ai-button--secondary"
+              onClick={() => onRetryMessage(message.id)}
+            >
+              {t('ai_chat.errors.retry')}
+            </button>
+          )}
+        </div>
       )}
       {message.status === 'cancelled' && (
         <p className="pc-ai-status-note" data-tone="muted" role="status">

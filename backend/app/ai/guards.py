@@ -4,10 +4,13 @@ The model is never trusted to stay within budgets: every run carries an explicit
 `RunBudget`, every real model request goes through `ModelRequestGate`, and the
 HTTP layer applies per-identity rate limits. Checks fail closed.
 
-Production model limits are a sliding window (they recover with time). A
-temporary live-test spending limit is a separate, explicitly armed counter and is
-never enabled by default, so a smoke-test budget can never become a permanent
-production outage.
+The historical global production sliding-window provider limit
+(`ai_model_requests_per_window` / `ai_model_window_seconds`) was removed: it
+failed legitimate bursts above 120 calls per minute unrelated to real provider
+capacity. Concurrency is now governed by `app.ai.concurrency` (bounded active
+runs and bounded concurrent provider calls). A temporary live-test spending
+limit remains a separate, explicitly armed counter and is never enabled by
+default.
 """
 
 from __future__ import annotations
@@ -120,29 +123,20 @@ class DelegationRejected(DelegationBudgetExceeded):
 
 
 class ModelRequestGate:
-    """Process-wide provider-request gate with two separate safeguards.
+    """Process-wide provider-request accounting with one explicit safeguard.
 
-    * production: a sliding-window rate limit that recovers automatically;
     * temporary live-test budget: armed explicitly for one bounded verification
-      phase (never armed by production code).
+      phase (never armed by production code);
+    * monotonic total attempt counter kept for diagnostics only, never blocking.
 
-    The monotonic total counter is kept for diagnostics only and never blocks
-    requests by itself.
+    There is no production sliding-window limit; real concurrency is governed
+    by the bounded provider-call admission gate in `app.ai.concurrency`.
     """
 
     _lock: ClassVar[threading.Lock] = threading.Lock()
     _attempted: ClassVar[int] = 0
-    _window: ClassVar[deque[float]] = deque()
-    _window_limit: ClassVar[int] = 120
-    _window_seconds: ClassVar[float] = 60.0
     _temporary_budget: ClassVar[int | None] = None
     _temporary_used: ClassVar[int] = 0
-
-    @classmethod
-    def configure_production(cls, limit: int, window_seconds: float) -> None:
-        with cls._lock:
-            cls._window_limit = max(1, int(limit))
-            cls._window_seconds = max(0.001, float(window_seconds))
 
     @classmethod
     def arm_temporary_budget(cls, cap: int) -> None:
@@ -166,16 +160,12 @@ class ModelRequestGate:
 
     @classmethod
     def consume(cls, *, now: float | None = None) -> int:
-        """Count one attempted provider request or raise a typed budget/rate error.
+        """Count one attempted provider request or raise the temporary budget error.
 
-        `now` is injectable for deterministic unit tests; production calls use
-        `time.monotonic()`.
+        `now` is accepted for backwards-compatible test seams; no sliding window
+        is enforced. A refusal happens before any provider dispatch.
         """
-        timestamp = time.monotonic() if now is None else now
         with cls._lock:
-            boundary = timestamp - cls._window_seconds
-            while cls._window and cls._window[0] <= boundary:
-                cls._window.popleft()
             if (
                 cls._temporary_budget is not None
                 and cls._temporary_used >= cls._temporary_budget
@@ -183,10 +173,7 @@ class ModelRequestGate:
                 raise ModelBudgetExceededError(
                     "Temporary live-test model request budget reached"
                 )
-            if len(cls._window) >= cls._window_limit:
-                raise ModelRateLimitExceededError()
             cls._attempted += 1
-            cls._window.append(timestamp)
             if cls._temporary_budget is not None:
                 cls._temporary_used += 1
             return cls._attempted
@@ -201,11 +188,8 @@ class ModelRequestGate:
         """Test seam only; production code never resets the counter."""
         with cls._lock:
             cls._attempted = 0
-            cls._window.clear()
             cls._temporary_budget = None
             cls._temporary_used = 0
-            cls._window_limit = 120
-            cls._window_seconds = 60.0
 
 
 @dataclass
@@ -237,6 +221,16 @@ class RunBudget:
 
     def expired(self) -> bool:
         return self.remaining() <= 0.0
+
+    def check_model_request_capacity(self, *, reserve_seconds: float = 0.0) -> None:
+        """Non-mutating check so a refusal never charges for an undispatched attempt."""
+        with self._lock:
+            if self.remaining() <= reserve_seconds:
+                raise RunDeadlineExceeded()
+            if self.requests_used >= self.max_total_requests:
+                raise AggregateBudgetExceededError(
+                    "Aggregate model request budget for this request reached"
+                )
 
     def charge_model_request(self, *, reserve_seconds: float = 0.0) -> int:
         """Count one provider attempt of any agent or raise a typed budget error."""
@@ -435,23 +429,57 @@ def reset_model_call_context(
 
 
 class SlidingWindowRateLimiter:
-    """In-process sliding-window limiter keyed by authenticated id or guest fingerprint."""
+    """In-process sliding-window limiter keyed by authenticated id or guest fingerprint.
+
+    Expired entries are reclaimed automatically on every check (empty buckets are
+    dropped and stale buckets are pruned) so long-lived processes keep bounded
+    memory without a background task.
+    """
+
+    MAX_TRACKED_KEYS = 4096
 
     def __init__(self, window_seconds: float = 60.0) -> None:
         self._window = window_seconds
         self._hits: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
 
+    def _prune(self, now: float) -> None:
+        boundary = now - self._window
+        stale = []
+        for key, bucket in self._hits.items():
+            while bucket and bucket[0] <= boundary:
+                bucket.popleft()
+            if not bucket:
+                stale.append(key)
+        for key in stale:
+            self._hits.pop(key, None)
+        # Hard bound: drop the oldest-inserted keys if the map still grew.
+        overflow = len(self._hits) - self.MAX_TRACKED_KEYS
+        if overflow > 0:
+            for key in list(self._hits.keys())[:overflow]:
+                self._hits.pop(key, None)
+
     def check(self, key: str, limit: int) -> None:
         now = time.monotonic()
         with self._lock:
-            bucket = self._hits.setdefault(key, deque())
-            boundary = now - self._window
-            while bucket and bucket[0] <= boundary:
-                bucket.popleft()
+            # Cleanup runs on every request so expired entries never accumulate.
+            self._prune(now)
+            bucket = self._hits.get(key)
+            if bucket is None:
+                bucket = deque()
+                self._hits[key] = bucket
             if len(bucket) >= limit:
                 raise RateLimitExceededError("Too many AI requests; try again later")
             bucket.append(now)
+
+    def prune(self) -> None:
+        with self._lock:
+            self._prune(time.monotonic())
+
+    def tracked_keys(self) -> int:
+        with self._lock:
+            self._prune(time.monotonic())
+            return len(self._hits)
 
     def clear(self) -> None:
         with self._lock:

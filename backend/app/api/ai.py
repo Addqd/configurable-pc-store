@@ -1,21 +1,55 @@
-"""UXO AI HTTP endpoints: AG-UI streaming chat and deterministic proposal validation."""
+"""UXO AI HTTP endpoints: AG-UI streaming chat and deterministic proposal validation.
+
+Concurrency policy (process-local, see `app.ai.concurrency`):
+
+* Level A admits at most `ai_max_active_runs` concurrent customer runs with a
+  brief bounded admission wait and a bounded waiting list; sustained overload is
+  rejected with HTTP 503 `ai_capacity_exceeded`. Run capacity is released only
+  when the actual AG-UI response stream finishes or is closed.
+* Level B is enforced inside `CountingModel` for the lifetime of each real
+  provider operation.
+* Only one active generation is allowed for the same verified owner and
+  conversation (`409 ai_run_in_progress`).
+
+Ownership: authenticated users are identified by the verified session; guests
+receive a server-established signed HttpOnly guest cookie (`pc_ai_guest`). A
+client-supplied run/thread/account label is never proof of ownership. Every
+actionable proposal is registered in the bounded in-memory proposal registry and
+the validation endpoint derives permitted effects exclusively from it.
+"""
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
+import secrets
 import time
 from typing import Annotated, Any
 
-from ag_ui.core import AssistantMessage, RunAgentInput, UserMessage
+from ag_ui.core import (
+    AssistantMessage,
+    CustomEvent,
+    EventType,
+    RunAgentInput,
+    UserMessage,
+)
+from ag_ui.encoder import EventEncoder
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response
 
-from app.ai.authorization import authorize_request, resolve_reference
+from app.ai.authorization import interpret_operation, resolve_reference
+from app.ai.concurrency import (
+    CapacityExceededError,
+    CapacitySettings,
+    capacity,
+)
 from app.ai.dependencies import (
     SessionFactory,
     UserIdentity,
@@ -30,25 +64,34 @@ from app.ai.guards import (
     reset_model_call_context,
     set_model_call_context,
 )
-from app.ai.orchestrator import get_agent_suite, orchestrator_limits
+from app.ai.orchestrator import get_agent_suite, orchestrator_limits, specialist_limits
 from app.ai.proposal_validation import (
     build_draft_snapshot,
     proposal_diagnostics,
+    reference_for,
     reject_malformed_request,
     validate_proposal,
 )
+from app.ai.proposals import proposal_registry
 from app.ai.requirements import parse_requirements
+from app.ai.routing import plan_required_execution
 from app.ai.schemas import (
     ChatRequestContext,
     ForwardedProps,
     ProposalValidationRequest,
     ProposalValidationResponse,
+    ValueResult,
 )
 from app.ai.skills.catalog.product_search.handler import to_product_reference
 from app.ai.skills.orchestrator.conversation_management.handler import prepare_context
+from app.ai.value_execution import (
+    build_value_task,
+    deterministic_price_execution,
+    summarize_value_result,
+    verify_value_result,
+)
 from app.api.deps import OptionalUserDep
 from app.core.security import get_settings
-from app.db.session import get_db_session
 from app.services import catalog as catalog_service
 from app.services.errors import (
     InvalidInputError,
@@ -61,6 +104,96 @@ logger = logging.getLogger("app.ai")
 router = APIRouter(prefix="/api/v1/ai", tags=["ai"])
 
 MAX_BODY_BYTES = 200_000
+GUEST_COOKIE = "pc_ai_guest"
+GUEST_COOKIE_MAX_AGE = 60 * 60 * 12
+# Server-established guest ownership: a per-process HMAC secret signs the opaque
+# guest token. No secret is ever sent to the model or browser (HttpOnly cookie).
+_GUEST_SECRET = secrets.token_bytes(32)
+_encoder = EventEncoder()
+
+_process_config: tuple[Any, ...] | None = None
+
+
+def _ensure_process_config() -> None:
+    """Apply settings-driven capacity/registry limits once per config change."""
+    global _process_config
+    settings = get_settings()
+    fingerprint = (
+        settings.ai_max_active_runs,
+        settings.ai_max_waiting_runs,
+        settings.ai_admission_wait_seconds,
+        settings.ai_max_provider_calls,
+        settings.ai_provider_wait_seconds,
+        settings.ai_proposal_ttl_seconds,
+        settings.ai_proposal_max_entries,
+    )
+    if fingerprint == _process_config:
+        return
+    capacity.configure(
+        CapacitySettings(
+            max_active_runs=settings.ai_max_active_runs,
+            max_waiting_runs=settings.ai_max_waiting_runs,
+            admission_wait_seconds=settings.ai_admission_wait_seconds,
+            max_provider_calls=settings.ai_max_provider_calls,
+            provider_wait_seconds=settings.ai_provider_wait_seconds,
+        )
+    )
+    proposal_registry.configure(
+        settings.ai_proposal_ttl_seconds, settings.ai_proposal_max_entries
+    )
+    _process_config = fingerprint
+
+
+def configure_process_state() -> None:
+    """Explicit hook used by the app lifespan and tests."""
+    global _process_config
+    _process_config = None
+    _ensure_process_config()
+
+
+def _sign_guest(token: str) -> str:
+    signature = hmac.new(
+        _GUEST_SECRET, token.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return f"{token}.{signature[:32]}"
+
+
+def _verify_guest(value: str | None) -> str | None:
+    if not value or "." not in value:
+        return None
+    token, _, signature = value.partition(".")
+    if not token or not signature:
+        return None
+    expected = hmac.new(
+        _GUEST_SECRET, token.encode("utf-8"), hashlib.sha256
+    ).hexdigest()[:32]
+    if not hmac.compare_digest(signature, expected):
+        return None
+    return token
+
+
+def _resolve_owner(request: Request, user: Any | None) -> tuple[str, str | None]:
+    """Verified owner key + optional new guest cookie value to set."""
+    if user is not None:
+        return f"user:{user.id}", None
+    existing = _verify_guest(request.cookies.get(GUEST_COOKIE))
+    if existing is not None:
+        return f"guest:{existing}", None
+    token = secrets.token_urlsafe(18)
+    return f"guest:{token}", _sign_guest(token)
+
+
+def _set_guest_cookie(response: Response, value: str | None) -> None:
+    if not value:
+        return
+    response.set_cookie(
+        GUEST_COOKIE,
+        value,
+        max_age=GUEST_COOKIE_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+        path="/api/v1/ai",
+    )
 
 
 def _receive(body: bytes):
@@ -105,20 +238,365 @@ def _extract_text_and_images(message: Any) -> tuple[str, bool]:
     return "\n".join(texts), has_image
 
 
+def _augment_pool_from_catalog(
+    db: Session, message: str, existing_ids: set[int]
+) -> list[Any]:
+    """Bounded catalog lookups for product names/brands used in an operation.
+
+    Only runs for messages that carry a mutation wording; at most two bounded
+    searches. Resolved identities still come from verified catalog records.
+    """
+    tokens = [
+        token
+        for token in clean_text(message, 400).replace("/", " ").split()
+        if len(token.strip(".,!?«»\"'()")) >= 2
+    ]
+    known_verbs = {
+        "замени",
+        "поменяй",
+        "смени",
+        "вместо",
+        "поставь",
+        "установи",
+        "добавь",
+        "удали",
+        "убери",
+        "replace",
+        "swap",
+        "with",
+        "на",
+        "the",
+        "and",
+        "для",
+        "мне",
+        "сборку",
+        "сборке",
+    }
+    queries: list[str] = []
+    for token in tokens:
+        normalized = token.lower().strip(".,!?«»\"'()")
+        if normalized in known_verbs or len(normalized) < 2:
+            continue
+        if normalized not in queries:
+            queries.append(normalized)
+        if len(queries) >= 2:
+            break
+    refs: list[Any] = []
+    for query in queries:
+        try:
+            page = catalog_service.list_products(
+                db, page=1, page_size=4, q=query, sort="relevance"
+            )
+        except Exception as exc:
+            logger.info(
+                "uxo_catalog_pool_lookup_failed query=%s error_class=%s",
+                query[:40],
+                type(exc).__name__,
+            )
+            continue
+        ids = [item.id for item in page.items if item.id not in existing_ids]
+        if not ids:
+            continue
+        details = catalog_service.get_active_products_by_ids(db, ids)
+        for pid in ids:
+            detail = details.get(pid)
+            if detail is None:
+                continue
+            existing_ids.add(pid)
+            refs.append(to_product_reference(detail))
+        if len(refs) >= 8:
+            break
+    return refs
+
+
+def _prepare_chat_payload(
+    session_factory: SessionFactory,
+    forwarded: ForwardedProps,
+    owner_scope: str,
+    history: list[dict[str, str]],
+    current_text: str,
+) -> dict[str, Any]:
+    """Synchronous DB-dependent pre-stream preparation in a worker thread.
+
+    Owns one short-lived session that is always closed before any model capacity
+    is awaited, so no database connection is retained during model execution.
+    """
+    session = session_factory()
+    try:
+        draft_snapshot = build_draft_snapshot(
+            session, forwarded.draft, owner_scope=owner_scope, source="current_draft"
+        )
+        previous_snapshot = build_draft_snapshot(
+            session,
+            forwarded.previous_snapshot,
+            owner_scope=owner_scope,
+            source="proposed",
+        )
+        previous_post_snapshot = build_draft_snapshot(
+            session,
+            forwarded.previous_snapshot_post,
+            owner_scope=owner_scope,
+            source="proposed",
+        )
+        conversation = forwarded.conversation
+        candidate_ids: list[int] = []
+        if conversation is not None:
+            for pid in conversation.offered_product_ids:
+                if isinstance(pid, int) and pid > 0 and pid not in candidate_ids:
+                    candidate_ids.append(pid)
+        candidate_refs: list[Any] = []
+        known_ids: set[int] = set()
+        if candidate_ids:
+            details_by_id = catalog_service.get_products_by_ids(
+                session, candidate_ids[:6], include_inactive=True
+            )
+            ordered = [pid for pid in candidate_ids[:6] if pid in details_by_id]
+            candidate_refs = [
+                to_product_reference(details_by_id[pid]) for pid in ordered
+            ]
+            known_ids = set(ordered)
+        draft_refs: list[Any] = []
+        if draft_snapshot is not None:
+            draft_ids = [
+                pid
+                for pid in draft_snapshot.slots.as_dict().values()
+                if pid is not None
+            ]
+            for pid in draft_ids:
+                if pid in known_ids:
+                    continue
+                ref = reference_for(session, pid)
+                if ref is not None:
+                    draft_refs.append(ref)
+                    known_ids.add(pid)
+        resolved = resolve_reference(
+            current_text,
+            candidate_refs,
+            conversation=conversation,
+            history=history,
+            draft_snapshot=draft_snapshot,
+        )
+        pool_extra: list[Any] = []
+        lowered = current_text.lower()
+        if any(
+            verb in lowered
+            for verb in ("замени", "поменяй", "смени", "вместо", "replace", "swap")
+        ):
+            pool_extra = _augment_pool_from_catalog(session, current_text, known_ids)
+        parsed_customer = parse_requirements(current_text)
+        authorization, directive = interpret_operation(
+            current_text,
+            locale=forwarded.locale,
+            conversation=conversation,
+            resolved=resolved,
+            parsed_category_slug=parsed_customer.category_slug,
+            draft_snapshot=draft_snapshot,
+            candidates=list(candidate_refs) + pool_extra,
+            draft_products=draft_refs,
+        )
+        # Resolved target product for a replace operation (for Value/catalog data).
+        resolved_target_ref = None
+        if directive.target_product_id is not None:
+            for ref in list(candidate_refs) + pool_extra + draft_refs:
+                if ref.product_id == directive.target_product_id:
+                    resolved_target_ref = ref
+                    break
+        return {
+            "draft_snapshot": draft_snapshot,
+            "previous_snapshot": previous_snapshot,
+            "previous_post_snapshot": previous_post_snapshot,
+            "candidate_refs": candidate_refs,
+            "draft_refs": draft_refs,
+            "extra_refs": pool_extra,
+            "resolved": resolved,
+            "authorization": authorization,
+            "directive": directive,
+            "parsed_customer": parsed_customer,
+            "resolved_target_ref": resolved_target_ref,
+        }
+    finally:
+        session.close()
+
+
+def _sse_custom(name: str, value: dict[str, Any]) -> str:
+    event = CustomEvent(type=EventType.CUSTOM, name=name, value=value)
+    return _encoder.encode(event)
+
+
+def _diagnostics_for(
+    deps: UXODeps,
+    agent: str,
+    stage: str,
+    limits,
+    reserve_seconds: float,
+) -> ModelCallDiagnostics:
+    return ModelCallDiagnostics(
+        run_id=deps.run_id,
+        agent=agent,
+        stage=stage,
+        tool_calls=deps.budget.tool_calls_used,
+        request_limit=limits.request_limit,
+        tool_calls_limit=limits.tool_calls_limit,
+        results_available=False,
+        reserve_seconds=reserve_seconds,
+        budget=deps.budget,
+    )
+
+
+async def _precompute_mandatory_value(
+    suite: Any,
+    deps: UXODeps,
+    prepared: dict[str, Any],
+    context: ChatRequestContext,
+    current_text: str,
+) -> list[str]:
+    """Execute mandatory Value work BEFORE the orchestrator stream starts.
+
+    Deterministic arithmetic runs the real handler without an extra provider
+    call; qualitative financial judgement invokes the real Value agent. Returns
+    AG-UI SSE frames describing the truthful activity actually performed.
+    """
+    required = plan_required_execution(context)
+    if not required.financial:
+        return []
+    settings = get_settings()
+    refs: list[Any] = []
+    seen: set[int] = set()
+    for ref in (
+        list(prepared["candidate_refs"])
+        + list(prepared["draft_refs"])
+        + ([prepared["resolved_target_ref"]] if prepared["resolved_target_ref"] else [])
+    ):
+        if ref is not None and ref.product_id not in seen:
+            seen.add(ref.product_id)
+            refs.append(ref)
+    frames: list[str] = []
+    if required.value_mode == "deterministic":
+        execution = deterministic_price_execution(refs, deps.locale)
+        if execution.satisfied and execution.result.product_comparison is not None:
+            deps.store_result(
+                "value", "value_comparison", execution.result.product_comparison
+            )
+            if execution.result.price_snapshot is not None:
+                deps.store_result(
+                    "value", "price_snapshot", execution.result.price_snapshot
+                )
+            deps.request_audit["value_summary"] = execution.summary
+            deps.request_audit["value_product_ids"] = execution.product_ids
+            deps.request_audit["value_execution"] = "deterministic"
+            frames.append(
+                _sse_custom(
+                    "uxo_value_deterministic",
+                    {
+                        "operation": execution.operation,
+                        "mode": "deterministic",
+                        "product_ids": execution.product_ids,
+                        "status": "completed",
+                    },
+                )
+            )
+        return frames
+
+    # Full Value specialist (qualitative judgement).
+    limits = specialist_limits("value")
+    task = build_value_task(
+        required,
+        current_text,
+        refs,
+        budget_rub=context.hard_total_budget_rub or context.hard_budget_rub,
+    )
+    prompt = (
+        "Customer request for the Value specialist.\n"
+        f"Task: {task.goal}\n"
+        f"Structured task: {task.model_dump_json()}\n"
+        f"Reply language: {deps.locale}"
+    )
+    token = set_model_call_context(
+        _diagnostics_for(
+            deps,
+            "value",
+            "precomputed_value",
+            limits,
+            settings.ai_specialist_reserve_seconds,
+        )
+    )
+    try:
+        deps.budget.reserve_delegation("value")
+        remaining = deps.budget.remaining()
+        timeout = max(
+            1.0,
+            min(
+                remaining - settings.ai_specialist_reserve_seconds,
+                settings.effective_specialist_timeout,
+            ),
+        )
+        result = await suite.value.run(
+            prompt,
+            deps=deps,
+            usage_limits=limits.usage_limits(),
+            timeout=timeout,
+        )
+        value_result: ValueResult = result.output
+        deps.budget.complete_delegation("value", success=value_result.error is None)
+        missing = verify_value_result(
+            value_result,
+            required=required,
+            required_product_ids=[ref.product_id for ref in refs][:6],
+        )
+        if value_result.product_comparison is not None:
+            deps.store_result(
+                "value", "value_comparison", value_result.product_comparison
+            )
+        if value_result.price_snapshot is not None:
+            deps.store_result("value", "price_snapshot", value_result.price_snapshot)
+        if value_result.budget_assessment is not None:
+            deps.store_result(
+                "value", "budget_assessment", value_result.budget_assessment
+            )
+        summary = summarize_value_result(value_result)
+        if summary:
+            deps.request_audit["value_summary"] = summary
+        deps.request_audit["value_execution"] = "agent"
+        deps.request_audit["value_missing"] = missing
+        frames.append(
+            _sse_custom(
+                "uxo_specialist_preinvoked",
+                {
+                    "agent": "value",
+                    "status": "completed" if not missing else "failed",
+                    "error_kind": (
+                        value_result.error.kind if value_result.error else None
+                    )
+                    or (missing[0] if missing else None),
+                },
+            )
+        )
+    except Exception as exc:
+        deps.budget.complete_delegation("value", success=False)
+        logger.warning(
+            "uxo_precomputed_value_failed run_id=%s error_class=%s",
+            deps.run_id,
+            type(exc).__name__,
+        )
+        frames.append(
+            _sse_custom(
+                "uxo_specialist_preinvoked",
+                {"agent": "value", "status": "failed", "error_kind": "unknown"},
+            )
+        )
+    finally:
+        reset_model_call_context(token)
+    return frames
+
+
 @router.post("/chat")
 async def chat(
     request: Request,
     user: OptionalUserDep,
-    db: Annotated[Session, Depends(get_db_session, scope="function")],
     session_factory: Annotated[SessionFactory, Depends(get_ai_session_factory)],
 ) -> Response:
-    """Stream the real PydanticAI UXO orchestrator over the AG-UI protocol.
-
-    The request-scoped `db` session is used only for synchronous pre-stream
-    validation (auth dependency + draft snapshot). It is closed before the
-    streamed response is consumed; streamed specialist tools acquire their own
-    short-lived sessions through `session_factory`.
-    """
+    """Stream the real PydanticAI UXO orchestrator over the AG-UI protocol."""
+    _ensure_process_config()
     settings = get_settings()
     key, limit = _rate_limit_key(request, user)
     chat_rate_limiter.check(key, limit)
@@ -143,7 +621,6 @@ async def chat(
     thread_id = clean_text(run_input.thread_id, 128) or "thread"
     run_id = clean_text(run_input.run_id, 128) or "run"
 
-    # Extract plain text only; binary/attachment content is never forwarded.
     text_messages: list[tuple[str, str]] = []
     has_image = False
     for message in run_input.messages:
@@ -155,7 +632,6 @@ async def chat(
         cleaned = clean_text(text, 8000)
         if cleaned:
             text_messages.append((str(role), cleaned))
-
     if not text_messages or text_messages[-1][0] != "user":
         raise InvalidInputError("A user message is required")
     has_image = has_image or forwarded.has_image_attachment
@@ -164,188 +640,222 @@ async def chat(
     history = [
         {"role": role, "content": content} for role, content in text_messages[:-1]
     ]
-
-    owner_scope = f"user:{user.id}" if user is not None else "guest"
-    # The explicit customer maximum budget is parsed deterministically from the
-    # customer's own message (never from model output) and carried through the
-    # whole request. It constrains the complete configuration when no single
-    # component is named; a named component keeps it as that component's limit.
-    parsed_customer = parse_requirements(current_text)
-    hard_budget = parsed_customer.max_budget_rub
-    hard_total_budget = (
-        hard_budget
-        if hard_budget is not None and parsed_customer.category_slug is None
-        else None
-    )
-    draft_snapshot = build_draft_snapshot(
-        db, forwarded.draft, owner_scope=owner_scope, source="current_draft"
-    )
-    previous_snapshot = build_draft_snapshot(
-        db, forwarded.previous_snapshot, owner_scope=owner_scope, source="proposed"
-    )
-    previous_post_snapshot = build_draft_snapshot(
-        db,
-        forwarded.previous_snapshot_post,
-        owner_scope=owner_scope,
-        source="proposed",
-    )
-    # Conversational product references are resolved against re-verified catalog
-    # records, never trusted from model output or client-supplied ids.
-    conversation = forwarded.conversation
-    candidate_ids: list[int] = []
-    if conversation is not None:
-        for pid in conversation.offered_product_ids:
-            if isinstance(pid, int) and pid > 0 and pid not in candidate_ids:
-                candidate_ids.append(pid)
-    candidate_refs = []
-    if candidate_ids:
-        details_by_id = catalog_service.get_products_by_ids(
-            db, candidate_ids[:6], include_inactive=True
-        )
-        ordered = [pid for pid in candidate_ids[:6] if pid in details_by_id]
-        candidate_refs = [to_product_reference(details_by_id[pid]) for pid in ordered]
     history_dicts = [{"role": role, "content": content} for role, content in history]
-    resolved = resolve_reference(
-        current_text,
-        candidate_refs,
-        conversation=conversation,
-        history=history_dicts,
-        draft_snapshot=draft_snapshot,
-    )
-    authorization = authorize_request(
-        current_text,
-        locale=forwarded.locale,
-        conversation=conversation,
-        resolved=resolved,
-        parsed_category_slug=parsed_customer.category_slug,
-        draft_snapshot=draft_snapshot,
-    )
-    context = ChatRequestContext(
-        locale=forwarded.locale,
-        thread_id=thread_id,
-        run_id=run_id,
-        user_id=user.id if user is not None else None,
-        owner_scope=owner_scope,
-        draft=forwarded.draft,
-        message=current_text[:4000],
-        has_image_attachment=has_image,
-        hard_budget_rub=hard_budget,
-        hard_total_budget_rub=hard_total_budget,
-        conversation=conversation,
-        resolved_reference=resolved,
-        authorized_operation=authorization.operation,
-        authorized_slots=list(authorization.allowed_slots),
-        removal_allowed=authorization.removal_allowed,
-        explicit_rollback=authorization.explicit_rollback,
-        clarification_required=authorization.clarification,
-    )
-    bounded = prepare_context(
-        history,
-        context,
-        max_messages=settings.ai_max_history_messages,
-        max_chars=max(4000, settings.ai_max_history_messages * 2000),
-    )
 
-    deps = UXODeps(
-        user=UserIdentity(id=user.id, role=user.role) if user is not None else None,
-        locale=bounded.locale,
-        thread_id=thread_id,
-        run_id=run_id,
-        request_context=context,
-        draft_input=forwarded.draft,
-        draft_snapshot=draft_snapshot,
-        previous_snapshot=previous_snapshot,
-        previous_post_snapshot=previous_post_snapshot,
-        budget=RunBudget(
-            max_delegations=settings.ai_max_delegations_per_run,
-            timeout_seconds=settings.ai_run_timeout_seconds,
-            max_total_requests=settings.ai_aggregate_request_limit,
-            max_total_tool_calls=settings.ai_aggregate_tool_call_limit,
-        ),
-        session_factory=session_factory,
-    )
-    budget = deps.budget
+    owner_scope, guest_cookie = _resolve_owner(request, user)
 
-    # Rebuild a bounded, tool-free AG-UI input for the adapter.
-    sanitized_messages: list[Any] = []
-    for index, turn in enumerate(bounded.history):
-        model = UserMessage if turn.role == "user" else AssistantMessage
-        sanitized_messages.append(model(id=f"history-{index}", content=turn.content))
-    sanitized_messages.append(
-        UserMessage(id="current-user-message", content=bounded.message)
-    )
-    sanitized_input = run_input.model_copy(
-        update={
-            "thread_id": thread_id,
-            "run_id": run_id,
-            "messages": sanitized_messages,
-            "tools": [],
-            "context": [],
-            "state": {},
-            "forwarded_props": {},
-        }
-    )
-    sanitized_body = sanitized_input.model_dump_json(by_alias=True).encode("utf-8")
-    inner_request = StarletteRequest(
-        scope=request.scope, receive=_receive(sanitized_body)
-    )
-
-    try:
-        suite = get_agent_suite()
-    except ServiceUnavailableError as exc:
-        raise ServiceUnavailableError("AI service is not configured") from exc
-
-    started = time.monotonic()
-    limits = orchestrator_limits()
-    logger.info(
-        "uxo_chat_start run_id=%s scope=%s locale=%s history=%d "
-        "limits=requests:%d/tools:%d aggregate=requests:%d/tools:%d timeout_s=%.1f",
-        run_id,
-        owner_scope,
-        bounded.locale,
-        len(bounded.history),
-        limits.request_limit,
-        limits.tool_calls_limit,
-        budget.max_total_requests,
-        budget.max_total_tool_calls,
-        budget.timeout_seconds,
-    )
-    try:
-        response = await AGUIAdapter.dispatch_request(
-            inner_request,
-            agent=suite.orchestrator,
-            deps=deps,
-            usage_limits=limits.usage_limits(),
-            timeout=deps.budget.remaining(),
-            manage_message_history="client",
+    # One active generation per verified owner + conversation identity.
+    if not capacity.active_runs.acquire(owner_scope, thread_id):
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": "ai_run_in_progress",
+                "detail": "AI run already in progress",
+            },
         )
-    except ServiceUnavailableError:
-        if deps.results is not None:
-            deps.results.discard_all()
-        raise
-    except Exception as exc:
-        if deps.results is not None:
-            deps.results.discard_all()
-        logger.exception(
-            "uxo_chat_failed run_id=%s error_class=%s elapsed=%.2f",
+
+    admitted = False
+    try:
+        # Bounded admission wait; no database connection or run budget exists yet.
+        try:
+            await capacity.runs.acquire()
+            admitted = True
+        except CapacityExceededError:
+            capacity.active_runs.release(owner_scope, thread_id)
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "code": "ai_capacity_exceeded",
+                    "detail": "The assistant is currently busy. Please try again shortly.",
+                },
+            )
+
+        # Blocking SQLAlchemy preparation moved off the event loop; the session
+        # closes before the model is invoked, so no connection is held while
+        # waiting for model capacity or completion.
+        prepared = await run_in_threadpool(
+            _prepare_chat_payload,
+            session_factory,
+            forwarded,
+            owner_scope,
+            history_dicts,
+            current_text,
+        )
+        draft_snapshot = prepared["draft_snapshot"]
+        previous_snapshot = prepared["previous_snapshot"]
+        previous_post_snapshot = prepared["previous_post_snapshot"]
+        resolved = prepared["resolved"]
+        authorization = prepared["authorization"]
+        directive = prepared["directive"]
+        parsed_customer = prepared["parsed_customer"]
+        hard_budget = parsed_customer.max_budget_rub
+        hard_total_budget = (
+            hard_budget
+            if hard_budget is not None and parsed_customer.category_slug is None
+            else None
+        )
+        context = ChatRequestContext(
+            locale=forwarded.locale,
+            thread_id=thread_id,
+            run_id=run_id,
+            user_id=user.id if user is not None else None,
+            owner_scope=owner_scope,
+            draft=forwarded.draft,
+            message=current_text[:4000],
+            has_image_attachment=has_image,
+            hard_budget_rub=hard_budget,
+            hard_total_budget_rub=hard_total_budget,
+            conversation=forwarded.conversation,
+            resolved_reference=resolved,
+            operation_directive=directive,
+            authorized_operation=authorization.operation,
+            authorized_slots=list(authorization.allowed_slots),
+            removal_allowed=authorization.removal_allowed,
+            explicit_rollback=authorization.explicit_rollback,
+            clarification_required=authorization.clarification,
+        )
+        bounded = prepare_context(
+            history,
+            context,
+            max_messages=settings.ai_max_history_messages,
+            max_chars=max(4000, settings.ai_max_history_messages * 2000),
+        )
+        deps = UXODeps(
+            user=UserIdentity(id=user.id, role=user.role) if user is not None else None,
+            locale=bounded.locale,
+            thread_id=thread_id,
+            run_id=run_id,
+            request_context=context,
+            draft_input=forwarded.draft,
+            draft_snapshot=draft_snapshot,
+            previous_snapshot=previous_snapshot,
+            previous_post_snapshot=previous_post_snapshot,
+            budget=RunBudget(
+                max_delegations=settings.ai_max_delegations_per_run,
+                timeout_seconds=settings.ai_run_timeout_seconds,
+                max_total_requests=settings.ai_aggregate_request_limit,
+                max_total_tool_calls=settings.ai_aggregate_tool_call_limit,
+            ),
+            session_factory=session_factory,
+        )
+        budget = deps.budget
+
+        sanitized_messages: list[Any] = []
+        for index, turn in enumerate(bounded.history):
+            model = UserMessage if turn.role == "user" else AssistantMessage
+            sanitized_messages.append(
+                model(id=f"history-{index}", content=turn.content)
+            )
+        sanitized_messages.append(
+            UserMessage(id="current-user-message", content=bounded.message)
+        )
+        sanitized_input = run_input.model_copy(
+            update={
+                "thread_id": thread_id,
+                "run_id": run_id,
+                "messages": sanitized_messages,
+                "tools": [],
+                "context": [],
+                "state": {},
+                "forwarded_props": {},
+            }
+        )
+        sanitized_body = sanitized_input.model_dump_json(by_alias=True).encode("utf-8")
+        inner_request = StarletteRequest(
+            scope=request.scope, receive=_receive(sanitized_body)
+        )
+
+        try:
+            suite = get_agent_suite()
+        except ServiceUnavailableError as exc:
+            capacity.runs.release()
+            capacity.active_runs.release(owner_scope, thread_id)
+            raise ServiceUnavailableError("AI service is not configured") from exc
+
+        started = time.monotonic()
+        limits = orchestrator_limits()
+        logger.info(
+            "uxo_chat_start run_id=%s scope=%s locale=%s history=%d "
+            "limits=requests:%d/tools:%d aggregate=requests:%d/tools:%d timeout_s=%.1f",
             run_id,
-            type(exc).__name__,
+            owner_scope,
+            bounded.locale,
+            len(bounded.history),
+            limits.request_limit,
+            limits.tool_calls_limit,
+            budget.max_total_requests,
+            budget.max_total_tool_calls,
+            budget.timeout_seconds,
+        )
+        try:
+            prelude_events = await _precompute_mandatory_value(
+                suite, deps, prepared, context, current_text
+            )
+            response = await AGUIAdapter.dispatch_request(
+                inner_request,
+                agent=suite.orchestrator,
+                deps=deps,
+                usage_limits=limits.usage_limits(),
+                timeout=deps.budget.remaining(),
+                manage_message_history="client",
+            )
+        except ServiceUnavailableError:
+            if deps.results is not None:
+                deps.results.discard_all()
+            capacity.runs.release()
+            capacity.active_runs.release(owner_scope, thread_id)
+            raise
+        except Exception as exc:
+            if deps.results is not None:
+                deps.results.discard_all()
+            capacity.runs.release()
+            capacity.active_runs.release(owner_scope, thread_id)
+            logger.exception(
+                "uxo_chat_failed run_id=%s error_class=%s elapsed=%.2f",
+                run_id,
+                type(exc).__name__,
+                time.monotonic() - started,
+            )
+            raise ServiceUnavailableError(
+                "AI service is temporarily unavailable"
+            ) from exc
+        logger.info(
+            "uxo_chat_dispatched run_id=%s elapsed=%.2f",
+            run_id,
             time.monotonic() - started,
         )
-        raise ServiceUnavailableError("AI service is temporarily unavailable") from exc
-    logger.info(
-        "uxo_chat_dispatched run_id=%s elapsed=%.2f", run_id, time.monotonic() - started
-    )
-    # The streamed body runs in the same request task; the diagnostics context
-    # (run_id, agent, limits, remaining budget) must therefore be attached while
-    # the body is consumed and always reset afterwards.
-    response = _with_run_diagnostics(response, deps, limits)
-    return response
+        _set_guest_cookie(response, guest_cookie)
+        response = _with_run_diagnostics(
+            response,
+            deps,
+            limits,
+            prelude_events,
+            on_close=lambda: _release_run(owner_scope, thread_id),
+        )
+        admitted = False  # ownership of capacity moved to the stream lifecycle
+        return response
+    finally:
+        if admitted:
+            capacity.runs.release()
+            capacity.active_runs.release(owner_scope, thread_id)
 
 
-def _with_run_diagnostics(response: Response, deps: UXODeps, limits) -> Response:
+def _release_run(owner_scope: str, thread_id: str) -> None:
+    capacity.runs.release()
+    capacity.active_runs.release(owner_scope, thread_id)
+
+
+def _with_run_diagnostics(
+    response: Response,
+    deps: UXODeps,
+    limits,
+    prelude_events: list[str],
+    *,
+    on_close: Any,
+) -> Response:
     body_iterator = getattr(response, "body_iterator", None)
     if body_iterator is None:
+        on_close()
         return response
     diagnostics = ModelCallDiagnostics(
         run_id=deps.run_id,
@@ -360,7 +870,10 @@ def _with_run_diagnostics(response: Response, deps: UXODeps, limits) -> Response
 
     async def streaming():
         token = set_model_call_context(diagnostics)
+        closed = False
         try:
+            for frame in prelude_events:
+                yield frame.encode("utf-8")
             async for chunk in body_iterator:
                 diagnostics.tool_calls = deps.budget.tool_calls_used
                 diagnostics.results_available = bool(
@@ -374,6 +887,9 @@ def _with_run_diagnostics(response: Response, deps: UXODeps, limits) -> Response
             raise
         finally:
             reset_model_call_context(token)
+            if not closed:
+                closed = True
+                on_close()
             logger.info(
                 "uxo_chat_finished run_id=%s elapsed=%.2f bus=%s",
                 deps.run_id,
@@ -388,17 +904,20 @@ def _with_run_diagnostics(response: Response, deps: UXODeps, limits) -> Response
 @router.post("/proposals/validate", response_model=ProposalValidationResponse)
 async def validate_proposal_endpoint(
     request: Request,
+    response: Response,
     user: OptionalUserDep,
-    db: Annotated[Session, Depends(get_db_session, scope="function")],
+    session_factory: Annotated[SessionFactory, Depends(get_ai_session_factory)],
 ) -> ProposalValidationResponse:
-    """Read-only deterministic validation of a proposed configuration.
+    """Read-only deterministic validation derived from the registered proposal.
 
-    The strict request schema keeps its `min_length=1` constraint. An empty
-    selection (which would remove every component) or a schema-invalid body is
-    rejected with a structured code instead of a generic 422 collapse.
+    Client-supplied authorization claims are ignored: permitted slots, removal
+    and target product ids come exclusively from the server-side registry entry
+    authenticated for this verified owner.
     """
+    _ensure_process_config()
     key, limit = _rate_limit_key(request, user)
     chat_rate_limiter.check(key, limit)
+    owner_scope, guest_cookie = _resolve_owner(request, user)
     try:
         payload = await request.json()
     except Exception:
@@ -408,7 +927,7 @@ async def validate_proposal_endpoint(
     proposal_id = payload.get("proposal_id")
     raw_items = payload.get("items")
     if not isinstance(raw_items, list) or len(raw_items) == 0:
-        response = reject_malformed_request(
+        rejection = reject_malformed_request(
             ["empty_selection"],
             code="unauthorized_operation",
             stage="authorization",
@@ -418,15 +937,15 @@ async def validate_proposal_endpoint(
             "uxo_proposal_rejected proposal_id=%s operation=%s code=%s stage=%s reasons=%s",
             proposal_id if isinstance(proposal_id, str) else None,
             payload.get("operation"),
-            response.code,
-            response.stage,
-            response.reasons[:4],
+            rejection.code,
+            rejection.stage,
+            rejection.reasons[:4],
         )
-        return response
+        return rejection
     try:
         body = ProposalValidationRequest.model_validate(payload)
     except ValidationError as exc:
-        response = reject_malformed_request(
+        rejection = reject_malformed_request(
             [f"schema_invalid:{len(exc.errors())}"],
             code="malformed_proposal",
             stage="request",
@@ -435,14 +954,29 @@ async def validate_proposal_endpoint(
         logger.warning(
             "uxo_proposal_rejected proposal_id=%s code=%s stage=%s errors=%d",
             proposal_id if isinstance(proposal_id, str) else None,
-            response.code,
-            response.stage,
+            rejection.code,
+            rejection.stage,
             len(exc.errors()),
         )
-        return response
-    result = validate_proposal(db, body)
+        return rejection
+
+    def _run_validation() -> ProposalValidationResponse:
+        session = session_factory()
+        try:
+            return validate_proposal(
+                session, body, registry=proposal_registry, owner_key=owner_scope
+            )
+        finally:
+            session.close()
+
+    result = await run_in_threadpool(_run_validation)
+    _set_guest_cookie(response, guest_cookie)
     diagnostics = proposal_diagnostics(body)
     if result.valid:
+        if body.proposal_id:
+            proposal_registry.mark_applied(
+                body.proposal_id, owner_scope, body.draft_revision
+            )
         logger.info(
             "uxo_proposal_valid run_id=%s proposal_id=%s operation=%s slots=%s total=%s",
             diagnostics["run_id"],
@@ -467,4 +1001,4 @@ async def validate_proposal_endpoint(
     return result
 
 
-__all__ = ["router"]
+__all__ = ["configure_process_state", "router"]

@@ -50,6 +50,7 @@ from app.ai.authorization import (
     proposal_violations,
     unchanged_message,
 )
+from app.ai.concurrency import ActiveRunRejectedError, CapacityExceededError
 from app.ai.dependencies import ScopedDeps, UXODeps
 from app.ai.guards import (
     AggregateBudgetExceededError,
@@ -63,6 +64,7 @@ from app.ai.guards import (
 )
 from app.ai.model import default_model_settings
 from app.ai.prompt_loader import compose_instructions
+from app.ai.proposals import proposal_registry
 from app.ai.requirements import parse_requirements
 from app.ai.schemas import (
     AvailabilityResult,
@@ -177,6 +179,7 @@ _ERROR_MESSAGES: dict[str, str] = {
     "duplicate_delegation": "Повторный вызов специалиста отклонён",
     "duplicate_tool_call": "Повторный вызов инструмента с теми же аргументами отклонён",
     "rejected": "Повторный вызов специалиста отклонён",
+    "capacity_exceeded": "Сейчас помощник перегружен. Попробуйте ещё раз чуть позже.",
     "cancelled": "Операция отменена",
     "insufficient_info": "Недостаточно данных для выполнения запроса",
     "unknown": "Операция не выполнена",
@@ -257,6 +260,12 @@ def classify_exception(
             # Deferred: a timeout that caused the cancellation must win.
             cancelled_seen = True
             continue
+        if isinstance(error, CapacityExceededError):
+            kind = "capacity_exceeded"
+            break
+        if isinstance(error, ActiveRunRejectedError):
+            kind = "duplicate_delegation"
+            break
         if isinstance(error, UsageLimitExceeded):
             kind = _limit_category(error)
             break
@@ -835,6 +844,39 @@ def _rejected_note(locale: str, violations: list[str]) -> str:
     return (
         f"Изменение отклонено серверной проверкой прав ({codes}); сборка не изменена."
     )
+
+
+def _register_actionable_proposal(
+    ctx: RunContext[UXODeps],
+    baseline: BuildSnapshot,
+    auth: Authorization,
+    target_slots: dict[str, int | None],
+    *,
+    total_price_rub: Decimal | None,
+    budget_max_rub: Decimal | None,
+) -> str:
+    """Register an actionable proposal in the server-authoritative registry."""
+    previous = ctx.deps.previous_snapshot
+    expected_post = ctx.deps.previous_post_snapshot
+    record = proposal_registry.register(
+        owner_key=ctx.deps.owner_scope,
+        thread_id=ctx.deps.thread_id,
+        draft_id=baseline.draft_id,
+        editing_build_id=baseline.editing_build_id,
+        initial_revision=baseline.draft_revision,
+        baseline_slots=baseline.slots.as_dict(),
+        operation=auth.operation,
+        allowed_slots=auth.allowed_slots,
+        removal_allowed=auth.removal_allowed,
+        target_slots=target_slots,
+        total_price_rub=total_price_rub,
+        budget_max_rub=budget_max_rub,
+        previous_slots=(previous.slots.as_dict() if previous is not None else None),
+        expected_post_slots=(
+            expected_post.slots.as_dict() if expected_post is not None else None
+        ),
+    )
+    return record.proposal_id
 
 
 def _finalize_proposal(
@@ -1509,6 +1551,18 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                             message=_rejected_note(ctx.deps.locale, violations),
                         )
                     )
+            target_slots = baseline.slots.as_dict()
+            for item in proposal.items:
+                target_slots[str(item.slot)] = item.product_id
+            registered_id = _register_actionable_proposal(
+                ctx,
+                baseline,
+                auth,
+                target_slots,
+                total_price_rub=proposal.total_price_rub,
+                budget_max_rub=proposal.budget_max_rub,
+            )
+            proposal = proposal.model_copy(update={"proposal_id": registered_id})
             ctx.deps.store_result("builder", "build_proposal", proposal)
             return ProposalToolResult(build_proposal=proposal)
         except Exception as exc:
@@ -1700,6 +1754,18 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                             message=_rejected_note(ctx.deps.locale, violations),
                         )
                     )
+                target_slots = baseline.slots.as_dict()
+                for change in changeset.changes:
+                    target_slots[str(change.slot)] = change.new_product_id
+                registered_id = _register_actionable_proposal(
+                    ctx,
+                    baseline,
+                    auth,
+                    target_slots,
+                    total_price_rub=changeset.total_after,
+                    budget_max_rub=changeset.budget_max_rub,
+                )
+                changeset = changeset.model_copy(update={"proposal_id": registered_id})
             ctx.deps.store_result("builder", "build_changeset", changeset)
             return ChangesetToolResult(build_changeset=changeset)
         except Exception as exc:
@@ -1886,6 +1952,18 @@ def build_builder_agent(model: Model) -> Agent[UXODeps, BuilderResult]:
                             message=_rejected_note(ctx.deps.locale, violations),
                         )
                     )
+                rollback_targets = current.slots.as_dict()
+                for change in changeset.changes:
+                    rollback_targets[str(change.slot)] = change.new_product_id
+                registered_id = _register_actionable_proposal(
+                    ctx,
+                    current,
+                    auth,
+                    rollback_targets,
+                    total_price_rub=changeset.total_after,
+                    budget_max_rub=None,
+                )
+                changeset = changeset.model_copy(update={"proposal_id": registered_id})
             ctx.deps.store_result("builder", "build_changeset", changeset)
             return ChangesetToolResult(build_changeset=changeset)
         except Exception as exc:

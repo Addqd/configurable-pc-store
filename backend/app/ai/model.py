@@ -21,6 +21,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.providers.deepseek import DeepSeekProvider
 from pydantic_ai.settings import ModelSettings
 
+from app.ai.concurrency import capacity
 from app.ai.guards import ModelRequestGate, current_model_call
 from app.core.security import get_settings
 from app.services.errors import ServiceUnavailableError
@@ -38,11 +39,14 @@ DeepSeekSettings = OpenAIChatModelSettings
 
 
 class CountingModel(WrapperModel):
-    """Counts each attempted provider request and enforces the process cap.
+    """Counts each attempted provider request and enforces process concurrency.
 
-    Budget-aware: before a provider attempt, the whole-request deadline and the
-    aggregate execution budget are checked with the diagnostics context of the
-    currently running agent. Nothing is charged when the attempt is refused.
+    A provider-call permit (Level B of `app.ai.concurrency`) is held only for
+    the lifetime of the actual provider operation and released on completion,
+    failure or cancellation. Budget-aware: after a permit is obtained, the
+    whole-request deadline, aggregate execution budget and temporary live-test
+    budget are checked with the diagnostics context of the running agent.
+    Nothing is charged when the attempt is refused before provider dispatch.
     """
 
     @property
@@ -57,9 +61,14 @@ class CountingModel(WrapperModel):
         if diag is not None:
             diag.request_seq += 1
             if diag.budget is not None:
-                # Deadline/aggregate refusal happens before the provider is called.
-                diag.budget.charge_model_request(reserve_seconds=diag.reserve_seconds)
+                # Non-mutating pre-check: a refusal must not charge the budget.
+                diag.budget.check_model_request_capacity(
+                    reserve_seconds=diag.reserve_seconds
+                )
+        # Temporary live-test cap / diagnostics counter (no production window).
         attempt = ModelRequestGate.consume()
+        if diag is not None and diag.budget is not None:
+            diag.budget.charge_model_request(reserve_seconds=diag.reserve_seconds)
         if diag is not None and diag.budget is not None:
             remaining = round(diag.budget.remaining(), 2)
             elapsed = round(diag.budget.elapsed(), 2)
@@ -91,10 +100,11 @@ class CountingModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        self._prepare_attempt(stream=False)
-        return await self.wrapped.request(
-            messages, model_settings, model_request_parameters
-        )
+        async with capacity.providers.slot():
+            self._prepare_attempt(stream=False)
+            return await self.wrapped.request(
+                messages, model_settings, model_request_parameters
+            )
 
     @asynccontextmanager
     async def request_stream(  # type: ignore[override]
@@ -104,11 +114,12 @@ class CountingModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[Any] | None = None,
     ) -> AsyncGenerator[Any]:
-        self._prepare_attempt(stream=True)
-        async with self.wrapped.request_stream(
-            messages, model_settings, model_request_parameters, run_context
-        ) as stream:
-            yield stream
+        async with capacity.providers.slot():
+            self._prepare_attempt(stream=True)
+            async with self.wrapped.request_stream(
+                messages, model_settings, model_request_parameters, run_context
+            ) as stream:
+                yield stream
 
 
 @lru_cache(maxsize=4)
@@ -121,9 +132,6 @@ def _build_model(api_key: str, model_name: str) -> Model:
 def get_deepseek_model() -> Model:
     """Return the one shared DeepSeek model, or fail closed when unconfigured."""
     settings = get_settings()
-    ModelRequestGate.configure_production(
-        settings.ai_model_requests_per_window, settings.ai_model_window_seconds
-    )
     if (
         settings.deepseek_api_key is None
         or not settings.deepseek_api_key.get_secret_value().strip()

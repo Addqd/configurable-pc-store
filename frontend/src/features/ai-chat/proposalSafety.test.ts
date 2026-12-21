@@ -112,6 +112,7 @@ function responseFor(
       missingSlots: [],
     },
     products,
+    productDetails: products,
     stale: false,
     priceChanged: false,
     ...overrides,
@@ -495,12 +496,11 @@ describe('apply lifecycle', () => {
     const target = targetFromChangeSet(storageChangeset(4, 8, [SAMSUNG, WD]))
     const first = await applyTarget(target, { validate, requireConfirmation: false })
     expect(first.status).toBe('applied')
-    const updatedSlots = currentFixtureSlots()
-    const second = await applyTarget(
-      { ...target, baselineSignature: slotsSignature(updatedSlots) },
-      { validate, requireConfirmation: false },
-    )
+    // Reuse the exact original proposal target received by the customer — no
+    // artificial baselineSignature substitution.
+    const second = await applyTarget(target, { validate, requireConfirmation: false })
     expect(second.status).toBe('unchanged')
+    expect(validate).toHaveBeenCalledTimes(1)
     expect(undoSnapshotCount()).toBe(1)
   })
 
@@ -652,26 +652,28 @@ function followReset(
 }
 
 describe('preliminary text gate', () => {
-  it('retracts preliminary text when a specialist tool call starts', () => {
+  it('buffers preliminary text before a tool call and discards it silently', () => {
     const gate = new PreliminaryTextGate()
     gate.messageStart('m1')
-    gate.noteEmitted('m1')
+    // Preliminary planning text never crosses the presentation boundary.
+    expect(gate.consumeDelta('m1', 'Let me plan the tool call')).toBe('')
     gate.messageEnd('m1')
     expect(gate.hadPreliminaryText).toBe(true)
     expect(gate.toolCallStarted()).toBe(true)
+    expect(gate.flushAtFinish()).toBe('')
     expect(gate.isDiscarded('m1')).toBe(true)
     gate.messageStart('m2')
     expect(gate.isDiscarded('m2')).toBe(false)
-    gate.noteEmitted('m2')
+    // The final answer after a delegation streams live.
+    expect(gate.consumeDelta('m2', 'Готово')).toBe('Готово')
     expect(gate.toolCallStarted()).toBe(false)
-    expect(gate.isDiscarded('m2')).toBe(false)
   })
 
-  it('keeps streamed text when no tool call follows', () => {
+  it('releases buffered text at finish when no tool call follows', () => {
     const gate = new PreliminaryTextGate()
     gate.messageStart('m1')
-    gate.noteEmitted('m1')
-    expect(gate.hadPreliminaryText).toBe(true)
+    expect(gate.consumeDelta('m1', 'Ответ')).toBe('')
+    expect(gate.flushAtFinish()).toBe('Ответ')
     expect(gate.isDiscarded('m1')).toBe(false)
   })
 })

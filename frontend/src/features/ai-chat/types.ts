@@ -54,6 +54,21 @@ export type ValidationErrorCode =
   | 'invalid_category'
   | 'compatibility_failure'
   | 'budget_exceeded'
+  | 'proposal_expired'
+
+/** Structured product characteristic carried from the validated catalog record. */
+export interface ProductCharacteristicModel {
+  code: string
+  name: string
+  dataType: string
+  editor?: string | null
+  unit?: string | null
+  value?: unknown
+  options?: Array<{ optionId: number | null; value: string; quantity: number }>
+  displayValue: string
+  showInShort: boolean
+  showInDetails: boolean
+}
 
 /** One real catalog product, validated from a backend `ProductReference`. */
 export interface ProductCardModel {
@@ -71,6 +86,8 @@ export interface ProductCardModel {
   availability: Availability
   stockQuantity: number | null
   productUrl: string
+  /** Complete verified characteristics for configurator specs/power estimation. */
+  characteristics?: ProductCharacteristicModel[]
 }
 
 export interface CompatibilityDetail {
@@ -176,12 +193,22 @@ export type ChatResult =
 
 export type AgentActivityState = 'pending' | 'running' | 'completed' | 'failed'
 
+export type AgentActivityMode = 'agent' | 'deterministic' | 'preinvoked'
+
 export interface AgentActivity {
   id: string
   agent: AgentId
   state: AgentActivityState
   /** Allowlisted backend failure kind; raw exception text is never present. */
   errorKind?: string | null
+  /**
+   * Truthful execution mode: a real specialist agent invocation, a deterministic
+   * arithmetic Value operation (no agent call), or a real specialist invoked
+   * server-side before the visible stream began.
+   */
+  mode?: AgentActivityMode
+  /** Deterministic Value operation name (never an agent claim). */
+  operation?: string | null
 }
 
 export type ChatMessageStatus = 'pending' | 'complete' | 'failed' | 'cancelled'
@@ -196,6 +223,9 @@ export interface ChatMessage {
   results: ChatResult[]
   status: ChatMessageStatus
   errorKey?: string
+  /** Manual retry metadata for a localized capacity/overload retry action. */
+  retryable?: boolean
+  retryPrompt?: string | null
   activitiesOpen: boolean
   /**
    * Completed elapsed execution time of this answer's run in milliseconds.
@@ -209,7 +239,14 @@ export interface ChatMessage {
 /** Internal UI events the presentation layer reduces into a message. */
 export type AgentUiEvent =
   | { type: 'run_started'; runId: string; agents?: AgentId[] }
-  | { type: 'activity_started'; runId: string; activityId: string; agent: AgentId }
+  | {
+      type: 'activity_started'
+      runId: string
+      activityId: string
+      agent: AgentId
+      mode?: AgentActivityMode
+      operation?: string | null
+    }
   | { type: 'activity_completed'; runId: string; activityId: string }
   | { type: 'activity_failed'; runId: string; activityId: string; errorKind?: string | null }
   | { type: 'activity_removed'; runId: string; activityId: string }

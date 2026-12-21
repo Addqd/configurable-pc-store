@@ -10,6 +10,11 @@ import {
 } from '../../stores/builderStore'
 import { recordAppliedSnapshot } from './undoProposal'
 import {
+  changesetAuthorizedTarget,
+  proposalAuthorizedTarget,
+  type ProposalApplicationView,
+} from './proposalState'
+import {
   BUILDER_SLOTS,
   type AuthorizedOperation,
   type BuildChangeSetModel,
@@ -18,6 +23,7 @@ import {
   type Slot,
   type ValidationErrorCode,
 } from './types'
+import type { ProductCharacteristic } from '../../data/product'
 import type {
   ProposalValidationRequestModel,
   ProposalValidationResponseModel,
@@ -32,6 +38,8 @@ export type ApplyOutcome =
       status: 'needs_confirmation'
       conflicts: ConflictEntry[]
       replaceAll: boolean
+      /** Fresh authoritative total shown when it differs from the original. */
+      updatedTotalRub?: number | null
       /** Exact validated target shown to the user; never recomputed later. */
       target: ApplyTarget
     }
@@ -72,8 +80,19 @@ export interface ApplyTarget {
   removalAllowed?: boolean
   draftId?: string | null
   baseRevision?: number
+  editingBuildId?: number | null
   unauthorized?: boolean
   malformed?: boolean
+  /** Registered authorized slot set and intended target (for restoration). */
+  authorizedSlots?: Slot[]
+  intended?: Partial<Record<Slot, number | null>>
+  kind?: 'proposal' | 'changeset'
+  /** Marks a frozen confirmation whose displayed diff is bound to its revision. */
+  frozenConfirmation?: boolean
+  /** True for a controlled restoration of a verified applied proposal. */
+  restore?: boolean
+  /** Expected total shown before restoration; a changed price needs confirmation. */
+  expectedTotalRub?: number | null
 }
 
 function productCard(product: Product): ProductCardModel {
@@ -204,6 +223,7 @@ export function targetFromProposal(proposal: BuildProposalModel): ApplyTarget {
   const draftMismatch = Boolean(
     proposal.draftId && state.draftId && proposal.draftId !== state.draftId,
   )
+  const authorized = proposalAuthorizedTarget(proposal)
   return {
     proposalId: proposal.proposalId,
     baselineSignature: proposal.baselineSignature,
@@ -219,6 +239,10 @@ export function targetFromProposal(proposal: BuildProposalModel): ApplyTarget {
     removalAllowed,
     draftId: proposal.draftId ?? state.draftId ?? null,
     baseRevision: state.revision ?? 0,
+    editingBuildId: state.editingBuildId,
+    authorizedSlots: authorized.authorizedSlots,
+    intended: authorized.intended,
+    kind: 'proposal',
     unauthorized,
   }
 }
@@ -299,6 +323,7 @@ export function targetFromChangeSet(changeset: BuildChangeSetModel): ApplyTarget
 
   const conflicts = conflictsFor(selections, slots, incoming)
   const populated = BUILDER_CATEGORIES.filter((slot) => selections[slot] !== null).length
+  const authorized = changesetAuthorizedTarget(changeset)
   return {
     proposalId: changeset.proposalId,
     baselineSignature: changeset.baselineSignature,
@@ -314,8 +339,75 @@ export function targetFromChangeSet(changeset: BuildChangeSetModel): ApplyTarget
     removalAllowed,
     draftId: changeset.draftId ?? state.draftId ?? null,
     baseRevision: state.revision ?? 0,
+    editingBuildId: state.editingBuildId,
+    authorizedSlots: authorized.authorizedSlots,
+    intended: authorized.intended,
+    kind: 'changeset',
     unauthorized,
     malformed,
+  }
+}
+
+/**
+ * Controlled restoration target for a verified previously applied proposal:
+ * rebases the baseline on the current draft and restores only the originally
+ * authorized slots (missing components, and conflicting replacements only when
+ * `includeConflicts` is true). Unrelated manual edits are never touched.
+ */
+export function buildRestoreTarget(
+  view: ProposalApplicationView,
+  source: {
+    proposalId: string
+    operation?: AuthorizedOperation
+    allowedSlots?: Slot[]
+    removalAllowed?: boolean
+    applyMode?: BuildProposalModel['applyMode']
+    editingBuildId?: number | null
+  },
+  includeConflicts: boolean,
+): ApplyTarget | null {
+  const state = useBuilderStore.getState()
+  const current = currentSlots(state.selections)
+  const slots: Record<Slot, number | null> = { ...current }
+  let changed = 0
+  for (const slot of view.authorizedSlots) {
+    if (!(slot in view.intended)) continue
+    const targetId = view.intended[slot] ?? null
+    if (targetId === null) continue
+    const isMissing = (current[slot] ?? null) === null
+    const isConflict = (current[slot] ?? null) !== null && current[slot] !== targetId
+    if (isMissing || (isConflict && includeConflicts)) {
+      slots[slot] = targetId
+      changed += 1
+    }
+  }
+  if (changed === 0) return null
+  const conflicts = conflictsFor(state.selections, slots)
+  const signature = selectionSignature(state.selections)
+  const populated = BUILDER_CATEGORIES.filter((slot) => state.selections[slot] !== null).length
+  return {
+    proposalId: source.proposalId,
+    // Rebased baseline: restoration is validated against the current draft.
+    baselineSignature: signature,
+    applyMode: source.applyMode ?? 'review_replacements',
+    // Null disables the server expected-total rejection; the UI compares the
+    // fresh total and asks for confirmation before committing a changed price.
+    totalPriceRub: null,
+    slots,
+    conflicts,
+    replaceAll: populated > 0 && conflicts.length >= populated,
+    budgetMaxRub: null,
+    operation: source.operation ?? 'modify_slots',
+    allowedSlots: view.authorizedSlots,
+    removalAllowed: false,
+    draftId: state.draftId,
+    baseRevision: state.revision ?? 0,
+    editingBuildId: state.editingBuildId ?? source.editingBuildId ?? null,
+    authorizedSlots: view.authorizedSlots,
+    intended: view.intended,
+    kind: 'proposal',
+    restore: true,
+    expectedTotalRub: view.record?.intendedTotalRub ?? null,
   }
 }
 
@@ -342,7 +434,32 @@ export function buildValidationRequest(
   const state = useBuilderStore.getState()
   if (state.draftId) request.draft_id = target.draftId ?? state.draftId
   if (typeof state.revision === 'number') request.draft_revision = state.revision
+  const editingBuildId = target.editingBuildId ?? state.editingBuildId
+  if (typeof editingBuildId === 'number') request.editing_build_id = editingBuildId
   return request
+}
+
+/** Convert validated structured characteristics into configurator rows. */
+function configuratorCharacteristics(
+  reference: ProductCardModel,
+): ProductCharacteristic[] | undefined {
+  if (!reference.characteristics || reference.characteristics.length === 0) return undefined
+  return reference.characteristics.map((row) => ({
+    code: row.code,
+    name: row.name,
+    dataType: row.dataType,
+    editor: row.editor ?? undefined,
+    unit: row.unit ?? null,
+    value: row.value,
+    options: row.options?.map((option) => ({
+      optionId: option.optionId ?? 0,
+      value: option.value,
+      quantity: option.quantity,
+    })),
+    displayValue: row.displayValue,
+    showInShort: row.showInShort,
+    showInDetails: row.showInDetails,
+  }))
 }
 
 /** Convert a validated backend product reference into the configurator `Product`. */
@@ -354,6 +471,7 @@ export function configuratorProduct(
     return null
   }
   const category = reference.categoryName ?? CATALOG_CATEGORY_MAP[slot]
+  const characteristics = configuratorCharacteristics(reference)
   const product: Product = {
     id: reference.productId,
     slug: reference.slug,
@@ -368,6 +486,7 @@ export function configuratorProduct(
     addedAt: '',
     specs: reference.shortSpecs,
     shortSpecs: reference.shortSpecs,
+    characteristics,
     isActive: reference.isActive,
     categorySlug: reference.categorySlug,
   }
@@ -425,8 +544,29 @@ export async function applyTarget(
   const draftId = store.draftId
   const revision = store.revision ?? 0
 
-  if (target.stale) return { status: 'stale' }
   if (target.draftId && draftId && target.draftId !== draftId) return { status: 'stale' }
+  // A frozen confirmation is valid only for the exact revision it was shown for:
+  // even when the customer changes a component and restores the same product id,
+  // the revision changed and the old confirmation becomes invalid.
+  if (
+    target.frozenConfirmation === true &&
+    typeof target.baseRevision === 'number' &&
+    target.baseRevision !== revision
+  ) {
+    return { status: 'stale' }
+  }
+  // When the relevant target already matches the current draft, the proposal is
+  // already applied: no validation call, no duplicate undo snapshot and no
+  // stale error — even though the draft signature no longer equals the original
+  // baseline.
+  if (
+    !target.unauthorized &&
+    !target.malformed &&
+    slotsEqual(currentSlots(selections), target.slots)
+  ) {
+    return { status: 'unchanged' }
+  }
+  if (target.stale) return { status: 'stale' }
   if (signature !== target.baselineSignature) return { status: 'stale' }
   if (target.unauthorized) {
     return { status: 'invalid', code: 'unauthorized_operation', reasons: ['unauthorized_operation'] }
@@ -441,10 +581,12 @@ export async function applyTarget(
       reasons: ['empty_selection'],
     }
   }
-  const conflicts = conflictsFor(selections, target.slots).map((conflict) => ({
+  const conflicts = conflictsFor(selections, target.slots, conflictIncoming(target)).map((conflict) => ({
     ...conflict,
     newProduct:
-      target.conflicts.find((candidate) => candidate.slot === conflict.slot)?.newProduct ?? null,
+      target.conflicts.find((candidate) => candidate.slot === conflict.slot)?.newProduct ??
+      conflict.newProduct ??
+      null,
   }))
   // Additions into empty slots are real changes too; conflicts only describe
   // overwriting or removing populated slots that require confirmation.
@@ -486,18 +628,35 @@ export async function applyTarget(
   }
 
   // 3) Destructive confirmation uses the exact frozen target and difference.
-  if (deps.requireConfirmation && conflicts.length > 0) {
+  //    A controlled restoration whose refreshed price differs from the
+  //    original requires confirmation as well and shows the updated pricing.
+  const priceDiffers =
+    target.restore === true &&
+    (target.expectedTotalRub ?? target.totalPriceRub) !== null &&
+    response.totalPriceRub !== (target.expectedTotalRub ?? target.totalPriceRub)
+  if (deps.requireConfirmation && (conflicts.length > 0 || priceDiffers)) {
     return {
       status: 'needs_confirmation',
       conflicts,
       replaceAll: target.replaceAll,
-      target: { ...target, draftId: target.draftId ?? draftId, baseRevision: revision },
+      updatedTotalRub: priceDiffers ? response.totalPriceRub : null,
+      target: {
+        ...target,
+        draftId: target.draftId ?? draftId,
+        baseRevision: revision,
+        frozenConfirmation: true,
+      },
     }
   }
 
-  // 4) Map authoritative validated products into the configurator shape.
+  // 4) Map authoritative validated products into the configurator shape. Complete
+  //    validated records (structured characteristics) are preferred over the
+  //    compact card list so AI-applied products match manual/saved products.
+  const authoritative = response.productDetails.length
+    ? response.productDetails
+    : response.products
   const nextSelections = emptyBuilderSelections()
-  const byId = new Map(response.products.map((product) => [product.productId, product]))
+  const byId = new Map(authoritative.map((product) => [product.productId, product]))
   for (const slot of BUILDER_SLOTS) {
     const nextId = target.slots[slot]
     if (nextId === null) continue
@@ -542,7 +701,18 @@ export async function applyTarget(
     postRevision: (beforeApply.revision ?? 0) + 1,
     proposalId: target.proposalId,
     operation: target.operation ?? 'general',
+    authorizedSlots: target.authorizedSlots,
+    intendedSlots: target.intended,
+    intendedTotalRub: target.expectedTotalRub ?? target.totalPriceRub,
   })
   useBuilderStore.getState().applyConfiguration(nextSelections)
   return { status: 'applied', replaced: conflicts }
+}
+
+function conflictIncoming(target: ApplyTarget): Map<number, ProductCardModel> {
+  const incoming = new Map<number, ProductCardModel>()
+  for (const conflict of target.conflicts) {
+    if (conflict.newProduct) incoming.set(conflict.newProduct.productId, conflict.newProduct)
+  }
+  return incoming
 }

@@ -37,7 +37,11 @@ candidate, preferring affordable ones; compute total with Decimal; derive
 **Data provenance.** Real `ProductReference` DTOs; no invented ids or prices.
 
 **Security/ownership.** Proposal-only; never writes; baseline signature is passed
-through so the client can detect stale drafts.
+through so the client can detect stale drafts. Actionable proposals/changesets produced by
+the Builder agent are registered server-side in the bounded in-memory proposal registry
+(opaque id, verified owner, draft identity, authorized operation/slots, exact verified
+target product ids, budget and TTL); the validation endpoint derives permitted effects
+exclusively from that registered record.
 
 **Tests.** `test_skills_builder.py` — eight unique slots, existing baseline slots
 preserved, missing slots reported, Decimal total, apply_mode rules.

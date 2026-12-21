@@ -100,6 +100,7 @@ const validResponse = (
     totalPriceRub: products.reduce((sum, item) => sum + item.priceRub, 0),
     compatibility: { overallStatus: 'unknown', items: [], checkedProductIds: [], source: 'backend' },
     products,
+    productDetails: products,
     stale: false,
     priceChanged: false,
   }
@@ -199,9 +200,12 @@ describe('deterministic configuration apply', () => {
       }),
     )
 
-    // Re-applying the same stale target cannot overwrite the newer draft.
+    // Repeating the exact original proposal after a successful application is
+    // recognized as already matching: no validation, no error, no duplicate
+    // undo snapshot.
     const third = await applyTarget(target, { validate, requireConfirmation: false })
-    expect(third.status).toBe('stale')
+    expect(third.status).toBe('unchanged')
+    expect(validate).toHaveBeenCalledTimes(2)
     expect(undoSnapshotCount()).toBe(1)
   })
 

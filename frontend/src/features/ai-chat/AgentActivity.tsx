@@ -92,13 +92,33 @@ function AgentActivityRow({
 }) {
   const { t } = useTranslation()
   const agent = activity.agent satisfies AgentId
-  const name = t(`ai_chat.agents.${agent}.name`)
+  const deterministic = activity.mode === 'deterministic'
+  const preinvoked = activity.mode === 'preinvoked'
+  const name = deterministic
+    ? t('ai_chat.agents.value.deterministicName')
+    : preinvoked
+      ? t('ai_chat.agents.value.preinvokedName')
+      : t(`ai_chat.agents.${agent}.name`)
+  const operationLabel =
+    deterministic && activity.operation
+      ? t(`ai_chat.agents.value.operations.${activity.operation}`, {
+          defaultValue: t('ai_chat.agents.value.deterministicOperationFallback'),
+        })
+      : null
   // A failed row explains the real typed failure category instead of implying
   // that compatibility itself failed for every unrelated error.
   const detail =
     activity.state === 'failed'
       ? t(failureMessageKey(activity.errorKind, agent))
-      : t(`ai_chat.agents.${agent}.${activity.state}`)
+      : operationLabel
+        ? operationLabel
+        : preinvoked
+          ? t(
+              activity.state === 'completed'
+                ? 'ai_chat.agents.value.preinvokedCompleted'
+                : 'ai_chat.agents.value.preinvokedRunning',
+            )
+          : t(`ai_chat.agents.${agent}.${activity.state}`)
 
   return (
     <li className="pc-ai-activity__row" data-state={activity.state}>

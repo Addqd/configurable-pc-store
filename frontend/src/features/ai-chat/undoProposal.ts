@@ -21,7 +21,7 @@ import { BUILDER_SLOTS, type RunDraftSnapshot, type Slot } from './types'
 
 export const UNDO_STORAGE_KEY = 'pc-builder-ai-undo'
 export const MAX_UNDO_SNAPSHOTS = 5
-const STORAGE_VERSION = 2
+const STORAGE_VERSION = 3
 
 interface StoredSnapshot {
   version: typeof STORAGE_VERSION
@@ -32,6 +32,11 @@ interface StoredSnapshot {
   capturedAt: number
   slots: Record<Slot, number | null>
   postSlots: Record<Slot, number | null>
+  /** Slots the registered proposal was authorized to change. */
+  authorizedSlots: Slot[]
+  /** Registered intended target values for those slots (null = authorized removal). */
+  intendedSlots: Partial<Record<Slot, number | null>>
+  intendedTotalRub: number | null
   revision: number
   postRevision: number
   proposalId: string | null
@@ -45,6 +50,22 @@ export interface UndoMeta {
   postRevision?: number
   proposalId?: string | null
   operation?: string | null
+  authorizedSlots?: Slot[]
+  intendedSlots?: Partial<Record<Slot, number | null>>
+  intendedTotalRub?: number | null
+}
+
+/** Verified previously applied proposal of the current owner/draft. */
+export interface AppliedProposalRecord {
+  proposalId: string
+  draftId: string
+  editingBuildId: number | null
+  authorizedSlots: Slot[]
+  intendedSlots: Partial<Record<Slot, number | null>>
+  intendedTotalRub: number | null
+  postSlots: Record<Slot, number | null>
+  operation: string | null
+  postRevision: number
 }
 
 function sameIdentity(entry: StoredSnapshot, identity: SessionIdentity): boolean {
@@ -80,6 +101,29 @@ function sanitizeSlots(raw: unknown): Record<Slot, number | null> | null {
   return slots
 }
 
+function sanitizeAuthorizedSlots(raw: unknown): Slot[] {
+  if (!Array.isArray(raw)) return []
+  return [...new Set(raw.filter((slot): slot is Slot => BUILDER_SLOTS.includes(slot as Slot)))]
+}
+
+function sanitizeIntendedSlots(raw: unknown): Partial<Record<Slot, number | null>> {
+  if (!raw || typeof raw !== 'object') return {}
+  const source = raw as Record<string, unknown>
+  const result: Partial<Record<Slot, number | null>> = {}
+  for (const slot of BUILDER_SLOTS) {
+    if (!(slot in source)) continue
+    const value = source[slot]
+    if (value === null) {
+      result[slot] = null
+      continue
+    }
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+      result[slot] = value
+    }
+  }
+  return result
+}
+
 function sanitize(entry: unknown): StoredSnapshot | null {
   if (!entry || typeof entry !== 'object') return null
   const raw = entry as Record<string, unknown>
@@ -112,6 +156,12 @@ function sanitize(entry: unknown): StoredSnapshot | null {
     capturedAt: typeof raw.capturedAt === 'number' ? raw.capturedAt : 0,
     slots,
     postSlots,
+    authorizedSlots: sanitizeAuthorizedSlots(raw.authorizedSlots),
+    intendedSlots: sanitizeIntendedSlots(raw.intendedSlots),
+    intendedTotalRub:
+      typeof raw.intendedTotalRub === 'number' && Number.isFinite(raw.intendedTotalRub)
+        ? raw.intendedTotalRub
+        : null,
     revision,
     postRevision,
     proposalId: typeof raw.proposalId === 'string' ? raw.proposalId : null,
@@ -166,6 +216,17 @@ export function recordAppliedSnapshot(
     ? slotsFromSelections(meta.postSelections)
     : { ...preSlots }
   const revision = meta.revision ?? storeState.revision ?? 0
+  const authorizedSlots =
+    meta.authorizedSlots ??
+    BUILDER_SLOTS.filter((slot) => preSlots[slot] !== postSlots[slot])
+  const intendedSlots: Partial<Record<Slot, number | null>> = {}
+  if (meta.intendedSlots) {
+    for (const slot of authorizedSlots) {
+      if (slot in meta.intendedSlots) intendedSlots[slot] = meta.intendedSlots[slot] ?? null
+    }
+  } else {
+    for (const slot of authorizedSlots) intendedSlots[slot] = postSlots[slot] ?? null
+  }
   entries.push({
     version: STORAGE_VERSION,
     ownerAccountId: identity.accountId,
@@ -175,12 +236,54 @@ export function recordAppliedSnapshot(
     capturedAt: Date.now(),
     slots: preSlots,
     postSlots,
+    authorizedSlots,
+    intendedSlots,
+    intendedTotalRub:
+      meta.intendedTotalRub !== undefined ? meta.intendedTotalRub : null,
     revision,
     postRevision: meta.postRevision ?? revision + 1,
     proposalId: meta.proposalId ?? null,
     operation: meta.operation ?? null,
   })
   writeStorage(entries.slice(-MAX_UNDO_SNAPSHOTS))
+}
+
+/**
+ * Previously applied proposal of the current owner (session identity checked)
+ * and the current draft. Returns null when it belongs to another owner, another
+ * draft, or was never applied.
+ */
+export function findAppliedProposal(
+  proposalId: string,
+  currentDraftId: string | null | undefined,
+): AppliedProposalRecord | null {
+  if (!proposalId) return null
+  const entries = loadOwned()
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry.proposalId !== proposalId) continue
+    if (entry.draftId && currentDraftId && entry.draftId !== currentDraftId) continue
+    return {
+      proposalId,
+      draftId: entry.draftId,
+      editingBuildId: entry.editingBuildId,
+      authorizedSlots: entry.authorizedSlots,
+      intendedSlots: entry.intendedSlots,
+      intendedTotalRub: entry.intendedTotalRub,
+      postSlots: entry.postSlots,
+      operation: entry.operation,
+      postRevision: entry.postRevision,
+    }
+  }
+  return null
+}
+
+/** True when an applied record exists for this proposal under another draft/owner. */
+export function hasForeignAppliedProposal(proposalId: string, currentDraftId: string | null): boolean {
+  if (!proposalId) return false
+  return loadOwned().some(
+    (entry) => entry.proposalId === proposalId && Boolean(currentDraftId) && entry.draftId !== currentDraftId,
+  )
 }
 
 /** Latest pre-apply snapshot of the current session, as ids for the AG-UI request. */

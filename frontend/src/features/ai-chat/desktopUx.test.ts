@@ -376,15 +376,18 @@ describe('progressive streaming reveal', () => {
     expect(frames).toBeGreaterThan(3)
   })
 
-  it('finishes promptly after the stream completes', () => {
+  it('uses a bounded catch-up after the stream completes instead of an instant flush', () => {
     let shown = advanceReveal(0, 800, 0.016, true)
     let frames = 0
-    while (shown < 800 && frames < 200) {
+    while (shown < 800 && frames < 400) {
       shown = advanceReveal(shown, 800, 0.016, false)
       frames += 1
     }
     expect(shown).toBe(800)
-    expect(frames).toBeLessThan(20)
+    // Network completion is separate from visual completion: a long buffer is
+    // neither flushed in one frame nor left unfinished for many seconds.
+    expect(frames).toBeGreaterThan(20)
+    expect(frames).toBeLessThan(200)
   })
 
   it('adapts speed to the remaining buffer and clamps long frame pauses', () => {
@@ -510,7 +513,7 @@ describe('smooth scroll follower', () => {
     expect(state.top).toBe(2200)
   })
 
-  it('stops immediately when the customer scrolls up and resumes near the bottom', () => {
+  it('stops immediately when the customer scrolls up and resumes only at the very bottom', () => {
     installFrames()
     const follower = new SmoothScrollFollower()
     const { element, state } = makeScroller(1000, 200)
@@ -534,16 +537,16 @@ describe('smooth scroll follower', () => {
     expect(frames.size).toBe(0)
     expect(state.top).toBe(300)
 
-    // Returning near the bottom resumes following.
+    // Crossing a proximity threshold does not resume automatic following.
+    state.top = 2750
+    follower.handleScroll()
+    expect(follower.isPinned).toBe(false)
+    // Reaching the very bottom intentionally resumes following; because the
+    // revealed content already fits, no unnecessary animation frame is created.
     state.top = 2800
     follower.handleScroll()
     expect(follower.isPinned).toBe(true)
-    expect(frames.size).toBe(1)
-    let guard = 0
-    while (frames.size > 0 && guard < 200) {
-      runFrame()
-      guard += 1
-    }
+    expect(frames.size).toBe(0)
     expect(state.top).toBe(2800)
   })
 

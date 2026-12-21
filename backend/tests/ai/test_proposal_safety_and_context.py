@@ -718,54 +718,109 @@ def test_structured_validation_errors_are_distinguishable(monkeypatch) -> None:
             overall_status="unknown", checked=True, complete=False
         ),
     )
-    current_sig = slots_signature(SEVEN_COMPONENTS)
-    storage_only_current = slots_signature({"storage": SAMSUNG_ID})
+    from app.ai.proposals import proposal_registry
 
+    current_sig = slots_signature(SEVEN_COMPONENTS)
+    empty_sig = slots_signature({})
+
+    def register(
+        *,
+        baseline: dict[str, int | None],
+        target: dict[str, int | None],
+        operation: str = "modify_slots",
+        allowed: list[str] | None = None,
+        removal_allowed: bool = False,
+    ) -> str:
+        proposal_registry.reset()
+        return proposal_registry.register(
+            owner_key="guest",
+            thread_id="t-safety",
+            draft_id=None,
+            editing_build_id=None,
+            initial_revision=None,
+            baseline_slots=baseline,
+            operation=operation,
+            allowed_slots=allowed or ["storage"],
+            removal_allowed=removal_allowed,
+            target_slots=target,
+        ).proposal_id
+
+    # Stale baseline: the registered proposal was computed for another draft.
+    stale_id = register(
+        baseline={"storage": SAMSUNG_ID},
+        target={"storage": SAMSUNG_ID},
+        allowed=["storage"],
+    )
     stale = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="storage", product_id=SAMSUNG_ID)],
-            baseline_signature=storage_only_current,
+            proposal_id=stale_id,
+            baseline_signature=slots_signature({"storage": SAMSUNG_ID}),
             current_signature=slots_signature({"storage": WD_ID}),
-            operation="modify_slots",
-            allowed_slots=["storage"],
         ),
     )
     assert stale.code == "changed_draft" and stale.stale
 
+    # Removing a component without registered removal authorization is rejected.
+    unauthorized_id = register(
+        baseline=SEVEN_COMPONENTS,
+        target={**SEVEN_COMPONENTS, "storage": None},
+        allowed=["storage"],
+        removal_allowed=False,
+    )
     unauthorized = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
-            items=[BuildItemRef(slot="storage", product_id=SAMSUNG_ID)],
+            items=[BuildItemRef(slot="cpu", product_id=1)],
+            proposal_id=unauthorized_id,
             baseline_signature=current_sig,
             current_signature=current_sig,
-            operation="general",
-            removal_allowed=False,
         ),
     )
     assert unauthorized.code == "unauthorized_operation"
-    assert any("unauthorized_removal" in reason for reason in unauthorized.reasons)
+    assert any(
+        "unauthorized_removal:storage" in reason for reason in unauthorized.reasons
+    )
 
+    unavailable_id = register(
+        baseline={}, target={"storage": 999}, operation="new_build"
+    )
     unavailable = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="storage", product_id=999)],
+            proposal_id=unavailable_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
         ),
     )
     assert unavailable.code == "unavailable_product"
 
+    category_id = register(
+        baseline={}, target={"gpu": SAMSUNG_ID}, operation="new_build"
+    )
     category = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="gpu", product_id=SAMSUNG_ID)],
+            proposal_id=category_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
         ),
     )
     assert category.code == "invalid_category"
 
+    price_id = register(
+        baseline={}, target={"storage": SAMSUNG_ID}, operation="new_build"
+    )
     price = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="storage", product_id=SAMSUNG_ID)],
+            proposal_id=price_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
             expected_total_rub=Decimal(1),
         ),
     )
@@ -778,14 +833,23 @@ def test_structured_validation_errors_are_distinguishable(monkeypatch) -> None:
             overall_status="incompatible", checked=True, complete=False
         ),
     )
+    incompatible_id = register(
+        baseline={}, target={"storage": SAMSUNG_ID}, operation="new_build"
+    )
     incompatible = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="storage", product_id=SAMSUNG_ID)],
+            proposal_id=incompatible_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
         ),
     )
     assert incompatible.code == "compatibility_failure"
 
+    malformed_id = register(
+        baseline={}, target={"storage": SAMSUNG_ID}, operation="new_build"
+    )
     malformed = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
@@ -793,6 +857,9 @@ def test_structured_validation_errors_are_distinguishable(monkeypatch) -> None:
                 BuildItemRef(slot="storage", product_id=SAMSUNG_ID),
                 BuildItemRef(slot="storage", product_id=SAMSUNG_ID),
             ],
+            proposal_id=malformed_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
         ),
     )
     assert malformed.code == "malformed_proposal"

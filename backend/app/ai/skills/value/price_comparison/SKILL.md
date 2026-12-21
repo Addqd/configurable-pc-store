@@ -32,5 +32,13 @@ never performed here.
 
 **Security/ownership.** Pure read-only arithmetic.
 
+**Mandatory execution path.** For pure price comparisons over verified identities the
+server executes this handler directly (no extra provider call), stores the verified
+comparison in request-scoped results and reports the truthful deterministic activity
+(`uxo_value_deterministic`, never an agent invocation). Qualitative financial judgement
+(premium justification, workload trade-offs, budget optimization) still invokes the real
+Value agent and must return quantitative evidence covering the requested products;
+a price snapshot or notes alone never satisfy the mandatory requirement.
+
 **Tests.** `test_skills_value.py` — exact Decimal results, dedup, empty input,
 zero-price guard, unavailable note.

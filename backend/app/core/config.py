@@ -74,10 +74,20 @@ class AppSettings(BaseSettings):
     ai_aggregate_request_limit: int = Field(default=60, ge=1, le=200)
     ai_aggregate_tool_call_limit: int = Field(default=90, ge=1, le=300)
     ai_max_delegations_per_run: int = Field(default=4, ge=1, le=6)
-    # Production sliding-window limit for real provider requests. It recovers
-    # automatically with time; it is never a permanent process-lifetime lockout.
-    ai_model_requests_per_window: int = Field(default=120, ge=1, le=10000)
-    ai_model_window_seconds: float = Field(default=60.0, ge=1.0, le=3600.0)
+    # Process-local concurrency admission (replaces the removed global
+    # 120-requests-per-minute provider window). Level A bounds active user runs
+    # and waiting requests; Level B bounds real concurrent provider calls.
+    # max_active_runs < max_provider_calls reserves progress capacity for
+    # accepted runs and their final responses.
+    ai_max_active_runs: int = Field(default=16, ge=1, le=200)
+    ai_max_waiting_runs: int = Field(default=32, ge=0, le=500)
+    ai_admission_wait_seconds: float = Field(default=2.0, ge=0.0, le=30.0)
+    ai_max_provider_calls: int = Field(default=24, ge=1, le=400)
+    ai_provider_wait_seconds: float = Field(default=15.0, ge=0.0, le=120.0)
+    # Process-local proposal registry limits: bounded TTL and size, automatic
+    # expiration cleanup. No database, Redis or migration is involved.
+    ai_proposal_ttl_seconds: float = Field(default=1800.0, ge=60.0, le=86400.0)
+    ai_proposal_max_entries: int = Field(default=256, ge=1, le=10000)
     ai_guest_requests_per_minute: int = Field(default=6, ge=1, le=120)
     ai_user_requests_per_minute: int = Field(default=20, ge=1, le=240)
 

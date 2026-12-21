@@ -10,6 +10,7 @@ import type { AgentId } from './types'
  */
 export type FailureCategory =
   | 'executionLimit'
+  | 'capacity'
   | 'timeout'
   | 'providerUnavailable'
   | 'catalogUnavailable'
@@ -30,6 +31,8 @@ const EXECUTION_LIMIT = new Set([
   'duplicate_delegation',
   'duplicate_tool_call',
 ])
+
+const CAPACITY = new Set(['capacity_exceeded', 'ai_capacity_exceeded'])
 
 const TIMEOUT = new Set([
   'timeout',
@@ -55,6 +58,7 @@ export function failureCategory(kind: string | null | undefined, agent: AgentId)
   const value = (kind ?? '').trim()
   if (!value) return agent === 'builder' ? 'compatibilityUnverified' : 'unexpected'
   if (value === 'cancelled') return 'cancelled'
+  if (CAPACITY.has(value)) return 'capacity'
   if (EXECUTION_LIMIT.has(value)) return 'executionLimit'
   if (TIMEOUT.has(value)) return 'timeout'
   if (AUTH.has(value)) return 'authRequired'
@@ -80,6 +84,15 @@ export function failureMessageKey(kind: string | null | undefined, agent: AgentI
 /** Run-level error key derived from an AG-UI RUN_ERROR message (allowlisted). */
 export function runErrorKeyFromMessage(message: string | null | undefined): string {
   const text = (message ?? '').toLowerCase()
+  if (text.includes('capacity') || text.includes('ai_capacity_exceeded')) {
+    return 'ai_chat.errors.capacity'
+  }
+  if (text.includes('provider_unavailable') || text.includes('ai_provider_unavailable')) {
+    return 'ai_chat.errors.providerUnavailable'
+  }
+  if (text.includes('provider_rate_limited') || text.includes('ai_provider_rate_limited')) {
+    return 'ai_chat.errors.providerRateLimited'
+  }
   if (text.includes('request_limit') || text.includes('tool_calls_limit')) {
     return 'ai_chat.failure.executionLimit'
   }

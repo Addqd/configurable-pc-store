@@ -39,6 +39,27 @@ const authorizedOperationSchema = z
   .enum(['general', 'review', 'new_build', 'modify_slots', 'rollback'])
   .catch('general')
 
+const rawCharacteristicSchema = z.object({
+  code: z.string().min(1),
+  name: z.string().min(1),
+  data_type: z.string().default('string'),
+  editor: z.string().nullish(),
+  unit: z.string().nullish(),
+  value: z.unknown().optional(),
+  options: z
+    .array(
+      z.object({
+        option_id: z.union([z.number(), z.string()]).nullish(),
+        value: z.string().default(''),
+        quantity: z.number().nullish(),
+      }),
+    )
+    .nullish(),
+  display_value: z.string().nullish(),
+  show_in_short: z.boolean().nullish(),
+  show_in_details: z.boolean().nullish(),
+})
+
 const rawProductSchema = z.object({
   product_id: z.number().int().positive(),
   slug: z.string().min(1),
@@ -54,9 +75,31 @@ const rawProductSchema = z.object({
   availability: availabilitySchema.catch('unknown'),
   stock_quantity: z.number().int().nullish(),
   product_url: z.string(),
+  characteristics: z.array(rawCharacteristicSchema).nullish(),
 })
 
 function toProduct(raw: z.infer<typeof rawProductSchema>): ProductCardModel {
+  const characteristics = (raw.characteristics ?? []).map((row) => ({
+    code: row.code,
+    name: row.name,
+    dataType: row.data_type,
+    editor: row.editor ?? null,
+    unit: row.unit ?? null,
+    value: row.value ?? null,
+    options: (row.options ?? []).map((option) => ({
+      optionId:
+        typeof option.option_id === 'number'
+          ? option.option_id
+          : option.option_id != null && Number.isFinite(Number(option.option_id))
+            ? Number(option.option_id)
+            : null,
+      value: option.value,
+      quantity: option.quantity ?? 1,
+    })),
+    displayValue: row.display_value ?? '',
+    showInShort: row.show_in_short ?? false,
+    showInDetails: row.show_in_details ?? false,
+  }))
   return {
     productId: raw.product_id,
     slug: raw.slug,
@@ -72,6 +115,7 @@ function toProduct(raw: z.infer<typeof rawProductSchema>): ProductCardModel {
     availability: raw.availability as Availability,
     stockQuantity: raw.stock_quantity ?? null,
     productUrl: raw.product_url,
+    characteristics,
   }
 }
 
@@ -163,6 +207,7 @@ const errorCodeSchema = z
     'invalid_category',
     'compatibility_failure',
     'budget_exceeded',
+    'proposal_expired',
   ])
   .catch('malformed_proposal')
 
@@ -427,6 +472,7 @@ export interface ProposalValidationRequestModel {
   run_id?: string
   draft_id?: string
   draft_revision?: number
+  editing_build_id?: number | null
   operation?: string
   allowed_slots?: Slot[]
   removal_allowed?: boolean
@@ -454,6 +500,7 @@ const rawValidationResponseSchema = z.object({
   total_price_rub: moneySchema,
   compatibility: rawCompatSchema,
   products: z.array(rawProductSchema).default([]),
+  product_details: z.array(rawProductSchema).default([]),
   stale: z.boolean().default(false),
   price_changed: z.boolean().default(false),
 })
@@ -469,6 +516,8 @@ export interface ProposalValidationResponseModel {
   totalPriceRub: number
   compatibility: CompatibilityReportModel
   products: ProductCardModel[]
+  /** Complete validated records (with structured characteristics). */
+  productDetails: ProductCardModel[]
   stale: boolean
   priceChanged: boolean
 }
@@ -504,6 +553,10 @@ export const proposalValidationResponseSchema = rawValidationResponseSchema.tran
         missingSlots: [],
       },
       products: value.products.map(toProduct),
+      productDetails: (value.product_details.length
+        ? value.product_details
+        : value.products
+      ).map(toProduct),
       stale: value.stale,
       priceChanged: value.price_changed,
     }
@@ -534,6 +587,30 @@ const productCardModelSchema = z.object({
   availability: availabilitySchema,
   stockQuantity: z.number().int().nullable(),
   productUrl: z.string(),
+  characteristics: z
+    .array(
+      z.object({
+        code: z.string(),
+        name: z.string(),
+        dataType: z.string(),
+        editor: z.string().nullable().optional(),
+        unit: z.string().nullable().optional(),
+        value: z.unknown().optional(),
+        options: z
+          .array(
+            z.object({
+              optionId: z.number().nullable(),
+              value: z.string(),
+              quantity: z.number(),
+            }),
+          )
+          .optional(),
+        displayValue: z.string(),
+        showInShort: z.boolean(),
+        showInDetails: z.boolean(),
+      }),
+    )
+    .optional(),
 })
 
 const compatibilityDetailModelSchema = z.object({

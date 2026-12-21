@@ -22,6 +22,7 @@ from app.ai.schemas import (
     ConversationContext,
     ProductReference,
     ResolvedReference,
+    StructuredOperation,
 )
 from app.schemas.build import VALID_SLOTS, Slot
 
@@ -148,6 +149,77 @@ AFFIRMATION_MARKERS = (
     "ok",
     "take",
     "choose",
+)
+
+QUESTION_MARKERS = (
+    "?",
+    " стоит ли",
+    "стоит ли ",
+    "что значит",
+    "что означает",
+    "объясни",
+    "объясните",
+    "как понять",
+    "что такое",
+    "what does",
+    "what is ",
+    "explain",
+    "is it worth",
+    "should i",
+    "how to understand",
+)
+NEGATION_MARKERS = (
+    "не удаляй",
+    "не меняй",
+    "не трогай",
+    "ничего не меняй",
+    "ничего не удаляй",
+    "ничего не заменяй",
+    "не заменяй",
+    "не устанавливай",
+    "не надо менять",
+    "без изменений",
+    "don't remove",
+    "don't change",
+    "do not remove",
+    "do not change",
+    "without changing",
+    "leave it as is",
+)
+HYPOTHETICAL_MARKERS = (
+    "если бы",
+    "что если",
+    "если заменить",
+    "если поставить",
+    "что будет если",
+    "what if",
+    "if i replace",
+    "if i install",
+    "hypothetically",
+)
+_QUOTED_RE = re.compile(r"«[^»]*»|\"[^\"]*\"|“[^”]*”|'[^']*'")
+_REPLACE_RE = re.compile(
+    r"(?:замени|заменить|поменяй|поменять|смени|сменить|replace|swap)\s+(.+?)\s+(?:на|with)\s+(.+)"
+)
+_INSTEAD_RE = re.compile(
+    r"вместо\s+(.+?)\s+(?:поставь|поставьте|установи|установите|постав|put|install|use|поставить)\s*(.*)"
+)
+_MUTATION_VERBS = (
+    "замени",
+    "поменяй",
+    "смени",
+    "поставь",
+    "установи",
+    "добавь",
+    "удали",
+    "убери",
+    "replace",
+    "swap",
+    "install",
+    "put",
+    "add",
+    "remove",
+    "delete",
 )
 
 ORDINALS: tuple[tuple[re.Pattern[str], int], ...] = (
@@ -439,6 +511,221 @@ def resolve_reference(
     return ResolvedReference(status="none")
 
 
+def strip_quoted(text: str) -> tuple[str, bool]:
+    """Remove quoted examples; returns (text_without_quotes, had_quotes)."""
+    cleaned = _QUOTED_RE.sub(" ", text)
+    return cleaned, cleaned != text
+
+
+def _is_question(text: str) -> bool:
+    return _has_marker(text, QUESTION_MARKERS)
+
+
+def _is_negated(text: str) -> bool:
+    return _has_marker(text, NEGATION_MARKERS)
+
+
+def _is_hypothetical(text: str) -> bool:
+    return _has_marker(text, HYPOTHETICAL_MARKERS)
+
+
+def _match_product_in_text(
+    value: str, pool: list[ProductReference]
+) -> tuple[ProductReference | None, list[int]]:
+    """Match one side of an operation against verified products (never guesses)."""
+    if not pool or not value.strip():
+        return None, []
+    tokens = _tokens(value)
+
+    def side_score(item: ProductReference) -> int:
+        score = _product_match_score(item, value)
+        haystack = set(
+            _tokens(f"{item.name} {item.manufacturer_name or ''} {item.slug}")
+        )
+        for token in tokens:
+            if len(token) >= 2 and token in haystack:
+                score += 3
+        return score
+
+    scored = [(item, side_score(item)) for item in pool]
+    best = max((score for _, score in scored), default=0)
+    if best <= 0:
+        return None, []
+    winners = [item for item, score in scored if score == best]
+    if len(winners) == 1:
+        return winners[0], [winners[0].product_id]
+    return None, [item.product_id for item in winners][:6]
+
+
+def interpret_operation(
+    message: str,
+    *,
+    locale: str,
+    conversation: ConversationContext | None,
+    resolved: ResolvedReference,
+    parsed_category_slug: str | None,
+    draft_snapshot: BuildSnapshot | None,
+    candidates: list[ProductReference] | None = None,
+    draft_products: list[ProductReference] | None = None,
+) -> tuple[Authorization, StructuredOperation]:
+    """Structured semantic interpretation of the requested operation.
+
+    Questions, negated commands, quoted examples and hypothetical operations
+    never authorize mutations. Explicit replace patterns distinguish the source
+    product (what is being replaced) from the target product (what replaces it)
+    against verified offered/draft catalog products. Ambiguity produces one
+    concise clarification question instead of a guess.
+    """
+    original = normalize_text(message)
+    unquoted, had_quotes = strip_quoted(original)
+    question = _is_question(unquoted)
+    negated = _is_negated(unquoted)
+    hypothetical = _is_hypothetical(unquoted)
+    pool: list[ProductReference] = []
+    seen_ids: set[int] = set()
+    for product in list(candidates or []) + list(draft_products or []):
+        if product.product_id not in seen_ids:
+            seen_ids.add(product.product_id)
+            pool.append(product)
+    offered = [item.product_id for item in (candidates or [])][:6]
+    parsed_slot = slot_for_category(parsed_category_slug)
+
+    def directive(**updates: object) -> StructuredOperation:
+        base: dict[str, object] = {
+            "offered_candidates": offered,
+            "quoted": had_quotes,
+            "negated": negated,
+            "hypothetical": hypothetical,
+            "question": question,
+        }
+        base.update(updates)
+        return StructuredOperation(**base)  # type: ignore[arg-type]
+
+    # Non-authorizing utterances: questions, negations, hypotheticals, or text
+    # whose only operation wording sits inside quotes.
+    if question or negated or hypothetical:
+        reason = (
+            "clarify"
+            if hypothetical and any(verb in unquoted for verb in _MUTATION_VERBS)
+            else None
+        )
+        return (
+            Authorization(
+                operation="review"
+                if _has_marker(unquoted, REVIEW_MARKERS)
+                else "general",
+                clarification=None,
+            ),
+            directive(
+                intent="review" if _has_marker(unquoted, REVIEW_MARKERS) else "general",
+                action="none",
+                authorization_effect="none" if reason is None else "clarification",
+            ),
+        )
+
+    # Explicit replace patterns: source vs target must be distinguishable.
+    replace_match = _REPLACE_RE.search(unquoted) or _INSTEAD_RE.search(unquoted)
+    if replace_match is not None:
+        source_text = replace_match.group(1).strip()
+        target_text = (replace_match.group(2) or unquoted).strip()
+        source, _ = _match_product_in_text(source_text, pool)
+        target, _ = _match_product_in_text(target_text, pool)
+        slot = None
+        if source is not None:
+            slot = slot_for_product(source)
+        if slot is None and target is not None:
+            slot = slot_for_product(target)
+        if slot is None:
+            slot = parsed_slot
+        ambiguous = source is None or target is None
+        if (
+            source is not None
+            and target is not None
+            and source.product_id == target.product_id
+        ):
+            ambiguous = True
+        if (
+            not ambiguous
+            and slot is not None
+            and target is not None
+            and slot_for_product(target) not in (None, slot)
+        ):
+            ambiguous = True
+        if ambiguous:
+            clarification = _clarification_text(locale)
+            return (
+                Authorization(operation="general", clarification=clarification),
+                directive(
+                    intent="general",
+                    action="replace",
+                    slot=slot,
+                    source_product_id=source.product_id if source else None,
+                    target_product_id=target.product_id if target else None,
+                    ambiguity=True,
+                    clarification_required=clarification,
+                    authorization_effect="clarification",
+                ),
+            )
+        assert source is not None and target is not None and slot is not None
+        return (
+            Authorization(
+                operation="modify_slots",
+                allowed_slots=(slot,),
+                removal_allowed=False,
+            ),
+            directive(
+                intent="modify_slots",
+                action="replace",
+                slot=slot,
+                source_product_id=source.product_id,
+                target_product_id=target.product_id,
+                authorization_effect="authorized",
+            ),
+        )
+
+    auth = authorize_request(
+        message,
+        locale=locale,
+        conversation=conversation,
+        resolved=resolved,
+        parsed_category_slug=parsed_category_slug,
+        draft_snapshot=draft_snapshot,
+    )
+    action = "none"
+    slot = None
+    target_id = None
+    if auth.operation == "rollback":
+        action = "rollback"
+    elif auth.operation == "new_build":
+        action = "build"
+    elif auth.operation == "modify_slots":
+        slot = auth.allowed_slots[0] if auth.allowed_slots else None
+        action = "remove" if auth.removal_allowed else "replace"
+        if resolved.status == "resolved" and resolved.product_id is not None:
+            target_id = resolved.product_id
+    return (
+        auth,
+        directive(
+            intent=auth.operation,
+            action=action,
+            slot=slot
+            or (resolved.slot if resolved.status == "resolved" else parsed_slot),
+            target_product_id=target_id,
+            explicit_removal=auth.removal_allowed,
+            explicit_rollback=auth.explicit_rollback,
+            ambiguity=resolved.status == "ambiguous",
+            clarification_required=auth.clarification,
+            authorization_effect=(
+                "clarification"
+                if auth.clarification
+                else "authorized"
+                if auth.mutations_allowed
+                else "none"
+            ),
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class Authorization:
     """Deterministic authority of one request; the model cannot widen it."""
@@ -481,6 +768,14 @@ def authorize_request(
 ) -> Authorization:
     """Derive the authorized operation from the customer's own words + context."""
     text = normalize_text(message)
+    unquoted, _ = strip_quoted(text)
+    # Questions, negations, hypotheticals and quoted examples never authorize a
+    # mutation (for example: «Объясни, что означает команда верни как было»).
+    if _is_question(unquoted) or _is_negated(unquoted) or _is_hypothetical(unquoted):
+        if _has_marker(unquoted, REVIEW_MARKERS):
+            return Authorization(operation="review")
+        return Authorization(operation="general")
+    text = unquoted
     parsed_slot = slot_for_category(parsed_category_slug)
 
     if _has_marker(text, ROLLBACK_MARKERS):

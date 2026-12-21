@@ -286,6 +286,37 @@ def _patch_validation_catalog(monkeypatch, prices: dict[int, str]) -> None:
     )
 
 
+def _register_guest_proposal(
+    items: list[BuildItemRef],
+    *,
+    budget_max_rub: Decimal | None = None,
+) -> tuple[str, str]:
+    """Register a server-authoritative proposal and return (id, current signature)."""
+    from app.ai.proposals import proposal_registry
+    from app.ai.schemas import slots_signature
+    from app.schemas.build import VALID_SLOTS
+
+    proposal_registry.reset()
+    empty = {slot: None for slot in VALID_SLOTS}
+    target = dict(empty)
+    for item in items:
+        target[str(item.slot)] = item.product_id
+    record = proposal_registry.register(
+        owner_key="guest",
+        thread_id="t-budget",
+        draft_id=None,
+        editing_build_id=None,
+        initial_revision=None,
+        baseline_slots=empty,
+        operation="new_build",
+        allowed_slots=list(VALID_SLOTS),
+        removal_allowed=False,
+        target_slots=target,
+        budget_max_rub=budget_max_rub,
+    )
+    return record.proposal_id, slots_signature(empty)
+
+
 @pytest.mark.parametrize(
     ("proposed", "valid"),
     [
@@ -301,15 +332,21 @@ def test_validation_enforces_hard_customer_maximum(
     # Two components: 100000 + remainder, totalling exactly the proposed amount.
     remainder = (Decimal(proposed) - Decimal(100000)).quantize(Decimal("0.01"))
     _patch_validation_catalog(monkeypatch, {1: "100000.00", 2: str(remainder)})
+    items = [
+        BuildItemRef(slot="cpu", product_id=1),
+        BuildItemRef(slot="gpu", product_id=2),
+    ]
+    proposal_id, empty_sig = _register_guest_proposal(
+        items, budget_max_rub=Decimal(150000)
+    )
     response = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
-            items=[
-                BuildItemRef(slot="cpu", product_id=1),
-                BuildItemRef(slot="gpu", product_id=2),
-            ],
+            items=items,
+            proposal_id=proposal_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
             expected_total_rub=Decimal(proposed),
-            max_total_rub=Decimal(150000),
         ),
     )
     assert response.total_price_rub == Decimal(proposed)
@@ -321,16 +358,22 @@ def test_validation_total_is_decimal_arithmetic_over_unique_products(
     monkeypatch,
 ) -> None:
     _patch_validation_catalog(monkeypatch, {1: "100000.10", 2: "49999.90", 3: "0.01"})
+    items = [
+        BuildItemRef(slot="cpu", product_id=1),
+        BuildItemRef(slot="gpu", product_id=2),
+        BuildItemRef(slot="ram", product_id=3),
+    ]
+    proposal_id, empty_sig = _register_guest_proposal(
+        items, budget_max_rub=Decimal(150000)
+    )
     response = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
-            items=[
-                BuildItemRef(slot="cpu", product_id=1),
-                BuildItemRef(slot="gpu", product_id=2),
-                BuildItemRef(slot="ram", product_id=3),
-            ],
+            items=items,
+            proposal_id=proposal_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
             expected_total_rub=Decimal("150000.01"),
-            max_total_rub=Decimal(150000),
         ),
     )
     assert response.total_price_rub == Decimal("150000.01")

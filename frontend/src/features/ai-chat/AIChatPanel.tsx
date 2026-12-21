@@ -53,6 +53,7 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
   const toggleActivities = useAIChatStore((state) => state.toggleActivities)
   const send = useAIChatStore((state) => state.send)
   const cancelRun = useAIChatStore((state) => state.cancelRun)
+  const retryFailedRun = useAIChatStore((state) => state.retryFailedRun)
 
   const panelRef = useRef<HTMLDivElement>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -183,6 +184,7 @@ export function AIChatPanel({ mode }: AIChatPanelProps) {
         suggestions={suggestions}
         onSuggestion={handleSuggestion}
         onToggleActivities={toggleActivities}
+        onRetryMessage={retryFailedRun}
       />
 
       <ConfirmDialog

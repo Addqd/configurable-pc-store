@@ -629,3 +629,98 @@ Approved startup only: `npm run dev` (frontend port 5173), `uv run poe dev` (bac
 - DeepSeek tool calls: https://api-docs.deepseek.com/guides/tool_calls/
 
 **Documentation is versioned externally.** At implementation time, coding agents must revalidate exact API signatures via the required Context7 MCP tools (`resolve-library-id`, `query-docs`) and read project skills/instructions before modifying source. A failed mandatory MCP/skill preflight blocks the task; never substitute speculative implementations.
+
+## 15. Coordinated implementation contract (TASK 014)
+
+This section records the implemented corrections on top of the original design. It is accurate about
+single-process and temporary in-memory limitations.
+
+### 15.1 Server-authoritative proposal registry (temporary, in-memory)
+
+- `backend/app/ai/proposals.py` keeps a bounded process-local `ProposalRegistry`
+  (default TTL 1800 s, max 256 entries; expired entries are reclaimed on every access and on
+  registration; the oldest entry is evicted when full). There is **no database, Redis, migration or
+  persistent AI storage**; a backend restart or TTL expiration invalidates every proposal.
+- Every actionable proposal/change set created by the Builder tools is registered with an opaque
+  `prp_…` id (never a client-supplied run/thread/account label), the verified owner key
+  (authenticated `user:<id>` or the server-signed HttpOnly guest cookie `pc_ai_guest`), conversation
+  id, draft id/editing build id/initial revision, baseline selections, authorized operation, allowed
+  slots, removal permission, exact verified target product ids, prices/budget and previous/expected
+  post-application states.
+- `POST /api/v1/ai/proposals/validate` retrieves the record by id and verified owner and derives the
+  permitted effects exclusively from it. Client-supplied `operation`, `allowed_slots`,
+  `removal_allowed`, `max_total_rub` and `baseline_signature` claims are untrusted and ignored.
+  Unknown/expired/foreign proposals return `proposal_expired`; different drafts return
+  `changed_draft`; removal/any product substitution outside the registered target returns
+  `unauthorized_operation` with explicit reasons.
+- A proposal id is **not consumed on first application**: revalidating the exact registered target
+  is idempotent and supports controlled restoration. Successful validation records the application
+  revision in the registry lifecycle (`applied` → `restored`).
+- The registry stores only ids/metadata required for authorization; it never stores complete private
+  conversation histories.
+- Complete validated catalog records (with native structured characteristic values) are returned in
+  the validation response `product_details` field and applied atomically to the configurator, so
+  AI-applied products expose the same structured specifications/power evidence as manual or saved
+  products without eight additional HTTP requests and without sending full specs into LLM context.
+
+### 15.2 Structured operation interpretation and mandatory responsibilities
+
+- `authorization.interpret_operation` produces a structured operation (`action`, `slot`,
+  `source_product_id`, `target_product_id`, offered candidates, explicit removal/rollback flags,
+  quoted/negated/hypothetical/question flags, ambiguity and clarification). Questions, negated
+  commands, quoted examples and hypothetical operations never authorize mutations; explicit replace
+  patterns resolve source (what is replaced) and target (what replaces it) against verified offered
+  and current-draft products, and ambiguity asks one concise clarification.
+- `app.ai.routing.plan_required_execution` defines mandatory specialist responsibilities: product
+  discovery/single price/technical comparison → Catalog; price comparison/difference → deterministic
+  Value arithmetic over verified identities and prices (`compare_verified_prices`, no extra model
+  call); premium justification/budget optimization/upgrade savings → the real Value agent; build →
+  Builder; compatibility check → Builder.
+- Mandatory Value work runs **before** the user-visible orchestrator stream starts (deterministic
+  execution or a real pre-invoked Value agent), is verified for quantitative coverage of the
+  requested products, and is reported truthfully: deterministic arithmetic is emitted as
+  `uxo_value_deterministic` (never claimed as an agent invocation), a pre-invoked specialist as
+  `uxo_specialist_preinvoked`.
+
+### 15.3 Concurrency, admission and process model (single backend process)
+
+- The historical production-wide 120 requests/minute provider window is removed. `ModelRequestGate`
+  now keeps only the explicit temporary live-test spending cap and a diagnostic attempt counter.
+- `app.ai.concurrency` implements process-local admission in one backend process:
+  - **Level A — active user runs**: `ai_max_active_runs` (default 16) with `ai_max_waiting_runs`
+    (default 32) and a brief `ai_admission_wait_seconds` (default 2.0); sustained overload returns
+    HTTP 503 `ai_capacity_exceeded` with a localized manual Retry UX. No persistent queue exists.
+  - **Level B — active provider calls**: bounded provider-call semaphore (default 24, wait 15 s) held
+    in `CountingModel.request` / `request_stream` only for the real provider operation and released
+    on completion, failure or cancellation. `max_active_runs < max_provider_calls` reserves progress
+    capacity for accepted runs (nested specialist calls are sequential per run and never hold an
+    outer provider permit across tool execution).
+  - Only one active generation is allowed per verified owner + conversation (HTTP 409
+    `ai_run_in_progress`); identical client-supplied run/thread ids from different owners never
+    merge. Expired active-run records and rate-limit buckets are reclaimed automatically.
+  - Run capacity is released only when the AG-UI response stream finishes or is closed, including
+    client disconnect, cancellation, timeout, provider/tool/iterator failure and shutdown.
+  - Blocking SQLAlchemy pre-stream work (draft snapshot, candidate resolution) runs in a worker
+    thread with a short-lived session; no database connection is held while waiting for model
+    capacity or model completion.
+- These limits are process-local defaults with documented safety margins, not measured DeepSeek/VPS
+  production throughput. Synthetic capacity measurements are produced by deterministic fake-work
+  tests (`.agent/tmp/concurrency-report.json`) and are explicitly separated from production claims.
+
+### 15.4 Streaming presentation contract
+
+- The reading anchor is a dedicated element immediately after the progressively revealed assistant
+  text; structured blocks (build tables, changes, compatibility, apply actions, product grids,
+  images) mount below it and never change text-follow geometry.
+- Visual reveal uses one bounded `requestAnimationFrame` loop with grapheme-safe fragments, adaptive
+  pacing, bounded catch-up after network completion (completion no longer flushes the whole answer),
+  and lightweight Motion opacity animations (~130 ms) on newly introduced Markdown blocks with stable
+  identities. Restored history is rendered fully without replay.
+- Preliminary planning text before the first specialist delegation is buffered in the presentation
+  gate and discarded silently when a tool call starts (never visibly retracted); tool-free answers
+  release their buffered text at run completion and the reveal layer animates it. After the first
+  delegation, the final answer streams live.
+- The scroll follower synchronizes its internal position with the actual browser `scrollTop` after
+  every write (including clamped writes), treats non-echo scroll events as manual input, cancels
+  obsolete animation immediately, never moves the viewport backwards, resumes automatic following
+  only at the very bottom, and respects reduced motion.

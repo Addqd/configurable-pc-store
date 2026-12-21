@@ -53,6 +53,7 @@ from app.ai.guards import (
 from app.ai.model import default_model_settings, get_deepseek_model
 from app.ai.prompt_loader import compose_instructions
 from app.ai.requirements import parse_requirements
+from app.ai.routing import plan_required_execution
 from app.ai.schemas import (
     BuildChangeSet,
     BuilderResult,
@@ -186,6 +187,55 @@ def _dynamic_instructions(ctx: RunContext[UXODeps]) -> str:
         extra_lines.append(
             "- ask one concise clarification question before any change: "
             + context_message.clarification_required
+        )
+    directive = context_message.operation_directive
+    if directive is not None:
+        extra_lines.append(
+            "- structured operation interpretation: "
+            f"action={directive.action}, intent={directive.intent}, "
+            f"slot={directive.slot or 'unknown'}, "
+            f"source_product_id={directive.source_product_id}, "
+            f"target_product_id={directive.target_product_id}, "
+            f"question={directive.question}, negated={directive.negated}, "
+            f"quoted={directive.quoted}, hypothetical={directive.hypothetical}, "
+            f"ambiguity={directive.ambiguity}"
+        )
+        if (
+            directive.source_product_id is not None
+            and directive.target_product_id is not None
+        ):
+            extra_lines.append(
+                "- the source product is the one being replaced; the target product "
+                "replaces it — never swap them"
+            )
+    required = plan_required_execution(context_message)
+    if required.financial:
+        extra_lines.append(
+            "- mandatory financial requirement: "
+            f"value_mode={required.value_mode}, operation={required.value_operation}; "
+            "the final answer must present verified quantitative evidence from the "
+            "Value result, not only a price snapshot or notes"
+        )
+        if required.requires_product_resolution:
+            extra_lines.append(
+                "- product identities must be resolved through Catalog before any "
+                "financial comparison"
+            )
+    stored_value = None
+    if deps.results is not None:
+        stored_value = deps.results.get("value", "value_comparison")
+    audit_value = deps.request_audit.get("value_summary")
+    if isinstance(audit_value, str) and audit_value.strip():
+        extra_lines.append(
+            "- verified Value result already computed server-side (do not call "
+            "delegate_to_value again for this task; present its quantitative "
+            f"evidence in the customer language): {audit_value}"
+        )
+    elif stored_value is not None:
+        extra_lines.append(
+            "- verified Value result already available from the shared request "
+            "results; present its quantitative evidence and do not duplicate the "
+            "delegation"
         )
     extra_block = "\n".join(extra_lines)
     return (

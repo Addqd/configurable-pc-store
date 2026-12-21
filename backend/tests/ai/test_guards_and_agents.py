@@ -23,7 +23,6 @@ from app.ai.dependencies import UserIdentity, UXODeps
 from app.ai.guards import (
     DelegationRejected,
     ModelBudgetExceededError,
-    ModelRateLimitExceededError,
     ModelRequestGate,
     RateLimitExceededError,
     RunBudget,
@@ -111,19 +110,18 @@ def test_model_factory_fails_closed_without_key(monkeypatch) -> None:
         model_module.get_deepseek_model()
 
 
-def test_model_request_gate_enforces_window_and_separate_test_budget() -> None:
+def test_model_request_gate_removed_global_window_and_keeps_test_budget() -> None:
     ModelRequestGate.reset()
-    ModelRequestGate.configure_production(2, 60.0)
-    assert ModelRequestGate.consume(now=100.0) == 1
-    assert ModelRequestGate.consume(now=101.0) == 2
-    with pytest.raises(ModelRateLimitExceededError):
-        ModelRequestGate.consume(now=102.0)
-    # Production window recovers with time: never a permanent lifetime lockout.
-    assert ModelRequestGate.consume(now=161.0) == 3
-    assert ModelRequestGate.attempted() == 3
+    # The historical global 120-requests-per-minute window is removed: a
+    # legitimate burst above 120 provider attempts within one minute must not
+    # fail. Only the explicit temporary live-test budget and diagnostics remain.
+    for index in range(200):
+        assert ModelRequestGate.consume(now=100.0 + index * 0.01) == index + 1
+    assert ModelRequestGate.attempted() == 200
+    assert not hasattr(ModelRequestGate, "configure_production")
 
     # Temporary live-test budget is explicit, separate, and does not arm itself.
-    ModelRequestGate.configure_production(100, 60.0)
+    ModelRequestGate.reset()
     ModelRequestGate.arm_temporary_budget(2)
     ModelRequestGate.consume(now=200.0)
     ModelRequestGate.consume(now=201.0)
@@ -131,7 +129,7 @@ def test_model_request_gate_enforces_window_and_separate_test_budget() -> None:
         ModelRequestGate.consume(now=202.0)
     assert ModelRequestGate.temporary_used() == 2
     ModelRequestGate.clear_temporary_budget()
-    assert ModelRequestGate.consume(now=203.0) == 6
+    assert ModelRequestGate.consume(now=203.0) == 3
     ModelRequestGate.reset()
 
 
@@ -429,10 +427,37 @@ def test_proposal_validation_rejects_stale_and_bad_products(monkeypatch) -> None
         ).CompatibilityReport(overall_status="unknown"),
     )
 
+    from app.ai.proposals import proposal_registry
+    from app.schemas.build import VALID_SLOTS
+
+    empty = {slot: None for slot in VALID_SLOTS}
+    empty_sig = slots_signature(empty)
+
+    def register(
+        *, operation: str = "new_build", target: dict, allowed: list[str] | None = None
+    ) -> str:
+        proposal_registry.reset()
+        return proposal_registry.register(
+            owner_key="guest",
+            thread_id="t-guards",
+            draft_id=None,
+            editing_build_id=None,
+            initial_revision=None,
+            baseline_slots=empty,
+            operation=operation,
+            allowed_slots=allowed or list(VALID_SLOTS),
+            removal_allowed=False,
+            target_slots=target,
+        ).proposal_id
+
+    ok_id = register(target={"cpu": 1})
     ok = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="cpu", product_id=1)],
+            proposal_id=ok_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
             expected_total_rub=Decimal(10000),
         ),
     )
@@ -440,37 +465,51 @@ def test_proposal_validation_rejects_stale_and_bad_products(monkeypatch) -> None
     assert ok.total_price_rub == Decimal(10000)
     assert ok.signature == slots_signature({"cpu": 1})
 
+    stale_id = register(target={"cpu": 1}, operation="modify_slots", allowed=["cpu"])
     stale = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="cpu", product_id=1)],
-            baseline_signature="cpu:1|mobo:-",
-            current_signature="cpu:2|mobo:-",
+            proposal_id=stale_id,
+            baseline_signature=empty_sig,
+            current_signature=slots_signature({"cpu": 2}),
         ),
     )
     assert not stale.valid and stale.stale
     assert "stale_baseline" in stale.reasons
 
+    bad_id = register(target={"cpu": 9})
     bad = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="cpu", product_id=9)],
+            proposal_id=bad_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
         ),
     )
     assert not bad.valid and any("unavailable_product" in r for r in bad.reasons)
 
+    wrong_id = register(target={"gpu": 1})
     wrong = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="gpu", product_id=1)],
+            proposal_id=wrong_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
         ),
     )
     assert not wrong.valid and any("slot_mismatch" in r for r in wrong.reasons)
 
+    price_id = register(target={"cpu": 1})
     price = validate_proposal(
         SimpleNamespace(),
         ProposalValidationRequest(
             items=[BuildItemRef(slot="cpu", product_id=1)],
+            proposal_id=price_id,
+            baseline_signature=empty_sig,
+            current_signature=empty_sig,
             expected_total_rub=Decimal(999),
         ),
     )

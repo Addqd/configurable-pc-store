@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -41,6 +41,7 @@ ValidationErrorCode = Literal[
     "invalid_category",
     "compatibility_failure",
     "budget_exceeded",
+    "proposal_expired",
 ]
 IntentKind = Literal[
     "general",
@@ -174,6 +175,7 @@ class ToolError(StrictModel):
         "cancelled",
         "insufficient_info",
         "no_results",
+        "capacity_exceeded",
     ]
     message: str = Field(max_length=300)
 
@@ -527,6 +529,7 @@ class ChatRequestContext(StrictModel):
     # Server-verified conversational context and deterministic authorization.
     conversation: ConversationContext | None = None
     resolved_reference: ResolvedReference | None = None
+    operation_directive: StructuredOperation | None = None
     authorized_operation: AuthorizedOperation = "general"
     authorized_slots: list[Slot] = Field(default_factory=list, max_length=8)
     removal_allowed: bool = False
@@ -594,8 +597,88 @@ class StoreFacts(StrictModel):
     error: ToolError | None = None
 
 
+class ProductCharacteristicValue(StrictModel):
+    """One stored product characteristic with native value and display string.
+
+    Presentation metadata for the configurator is derived from these verified
+    catalog rows, never inferred from product names or model output.
+    """
+
+    code: str
+    name: str
+    data_type: str = "string"
+    editor: str | None = None
+    unit: str | None = None
+    # Native stored value (number, boolean, string, list or dimensions).
+    value: Any = None
+    display_value: str = ""
+    options: list[dict[str, Any]] = Field(default_factory=list)
+    show_in_short: bool = False
+    show_in_details: bool = False
+
+
+class ValidatedProductDetail(StrictModel):
+    """Complete validated catalog record for one approved selection."""
+
+    product_id: int = Field(gt=0)
+    slug: str
+    name: str
+    category_slug: str
+    category_name: str | None = None
+    product_type_name: str | None = None
+    manufacturer_name: str | None = None
+    image_url: str
+    price_rub: Decimal
+    short_specs: list[str] = Field(default_factory=list, max_length=6)
+    is_active: bool
+    availability: Availability
+    stock_quantity: int | None = None
+    product_url: str
+    characteristics: list[ProductCharacteristicValue] = Field(
+        default_factory=list, max_length=60
+    )
+
+
+class StructuredOperation(StrictModel):
+    """Structured interpretation of the customer's requested operation.
+
+    The backend retains final authority over ownership, slots, product ids,
+    baseline and permitted operations; this record documents what the customer
+    asked for and whether it authorizes a mutation.
+    """
+
+    intent: Literal[
+        "general",
+        "review",
+        "new_build",
+        "modify_slots",
+        "rollback",
+    ] = "general"
+    action: Literal["none", "install", "replace", "remove", "rollback", "build"] = (
+        "none"
+    )
+    slot: Slot | None = None
+    source_product_id: int | None = None
+    target_product_id: int | None = None
+    offered_candidates: list[int] = Field(default_factory=list, max_length=6)
+    explicit_removal: bool = False
+    explicit_rollback: bool = False
+    quoted: bool = False
+    negated: bool = False
+    hypothetical: bool = False
+    question: bool = False
+    ambiguity: bool = False
+    clarification_required: str | None = Field(default=None, max_length=300)
+    authorization_effect: Literal["none", "authorized", "clarification"] = "none"
+
+
 class ProposalValidationRequest(StrictModel):
-    """Final proposed selection to validate before applying in the configurator."""
+    """Final proposed selection to validate before applying in the configurator.
+
+    `operation`, `allowed_slots`, `removal_allowed`, `baseline_signature` and
+    `proposal_id` from the client are untrusted claims: the server retrieves the
+    registered proposal by id and derives every permitted effect from it.
+    """
 
     items: list[BuildItemRef] = Field(min_length=1, max_length=8)
     baseline_signature: str | None = Field(default=None, max_length=200)
@@ -607,6 +690,7 @@ class ProposalValidationRequest(StrictModel):
     run_id: str | None = Field(default=None, max_length=128)
     draft_id: str | None = Field(default=None, max_length=64)
     draft_revision: int | None = Field(default=None, ge=0)
+    editing_build_id: int | None = Field(default=None, ge=1)
     operation: AuthorizedOperation = "general"
     allowed_slots: list[Slot] = Field(default_factory=list, max_length=8)
     removal_allowed: bool = False
@@ -623,6 +707,11 @@ class ProposalValidationResponse(StrictModel):
     total_price_rub: Decimal
     compatibility: CompatibilityReport
     products: list[ProductReference] = Field(default_factory=list, max_length=8)
+    # Complete validated catalog records (with structured characteristics) for
+    # the approved selection, applied atomically without extra HTTP requests.
+    product_details: list[ValidatedProductDetail] = Field(
+        default_factory=list, max_length=8
+    )
     stale: bool = False
     price_changed: bool = False
 

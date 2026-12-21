@@ -21,7 +21,12 @@
       "failed": "Could not get a response. Please try again.",
       "unavailable": "The AI service is temporarily unavailable. Please try again later.",
       "rateLimited": "Too many requests. Please try again a little later.",
-      "unauthorized": "Sign in to your account is required."
+      "unauthorized": "Sign in to your account is required.",
+      "capacity": "The assistant is currently busy. Please try again shortly.",
+      "providerUnavailable": "The AI service is temporarily unavailable. Please try again shortly.",
+      "providerRateLimited": "The AI service limited the request rate. Please try again shortly.",
+      "runInProgress": "An answer for this request is already in progress. Please wait for it to finish.",
+      "retry": "Retry"
     },
     "activity": {
       "titleRunning": "Work in progress",
@@ -62,11 +67,20 @@
         "pending": "Waiting for price data.",
         "running": "Calculating cost and price differences.",
         "completed": "Prepared the cost calculation.",
-        "failed": "Could not complete the cost calculation."
+        "failed": "Could not complete the cost calculation.",
+        "deterministicName": "Deterministic cost calculation (Value)",
+        "deterministicOperationFallback": "Exact calculation over verified prices.",
+        "preinvokedName": "Value Agent (mandatory calculation)",
+        "preinvokedCompleted": "Completed the mandatory calculation before the answer was composed.",
+        "preinvokedRunning": "Running the mandatory calculation.",
+        "operations": {
+          "compare_verified_prices": "Comparing verified prices without an extra model call."
+        }
       }
     },
     "failure": {
       "executionLimit": "An internal execution limit was reached — the agent did not finish.",
+      "capacity": "The assistant is currently busy. Please try again shortly.",
       "timeout": "The operation did not finish in time.",
       "providerUnavailable": "The AI service is temporarily unavailable.",
       "catalogUnavailable": "The catalog is temporarily unavailable.",
@@ -155,6 +169,16 @@
       "confirmNote": "Populated slots will be replaced or removed within the confirmed change. Changes apply only to the configurator draft; saving remains a separate action.",
       "cancel": "Cancel",
       "applied": "The configuration was applied to the configurator. Saving remains manual.",
+      "alreadyAppliedConfiguration": "This configuration is already applied in the configurator.",
+      "alreadyAppliedChanges": "These changes are already applied in the configurator.",
+      "restoreOne": "Restore component",
+      "restoreMany": "Restore components",
+      "foreignDraft": "This proposal belongs to another draft or session and cannot be applied here.",
+      "expired": "This proposal has expired or is no longer available. Please generate it again.",
+      "regenerate": "Generate again",
+      "regenerateRequest": "Generate the proposal again for the current build",
+      "priceChangeLabel": "Updated price",
+      "unavailableNamed": "The product “{{name}}” is unavailable in the catalog.",
       "noChanges": "This configuration is already selected in the draft — nothing to apply.",
       "stale": "The draft changed while the answer was being prepared. Ask for a fresh proposal.",
       "invalid": "The proposal is invalid:",
@@ -178,7 +202,8 @@
         "unavailable_product": "The product is unavailable in the catalog.",
         "invalid_category": "The product does not match the selected slot.",
         "compatibility_failure": "The components are incompatible according to the server data.",
-        "budget_exceeded": "The total exceeds the requested budget."
+        "budget_exceeded": "The total exceeds the requested budget.",
+        "proposal_expired": "This proposal has expired or is no longer available. Please generate it again."
       },
       "reasons": {
         "staleBaseline": "The draft changed after the proposal was created.",
@@ -196,6 +221,7 @@
         "slotMismatch": "The product does not match the selected slot.",
         "duplicateSlot": "The slot is specified twice.",
         "duplicateProduct": "The same product is specified in two slots.",
+        "expired": "The proposal has expired or is no longer available.",
         "generic": "The proposal is invalid."
       }
     },

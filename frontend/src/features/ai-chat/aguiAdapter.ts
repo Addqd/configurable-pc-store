@@ -28,17 +28,31 @@ export const TOOL_TO_AGENT: Readonly<Record<string, AgentId>> = {
 
 class StreamHttpError extends Error {
   readonly status: number
-  constructor(status: number) {
+  readonly code: string | null
+  constructor(status: number, code: string | null = null) {
     super(`AI request failed (${status})`)
     this.name = 'StreamHttpError'
     this.status = status
+    this.code = code
   }
 }
 
 function errorKeyFor(error: unknown): string {
   if (error instanceof StreamHttpError) {
     if (error.status === 429) return 'ai_chat.errors.rateLimited'
-    if (error.status === 503) return 'ai_chat.errors.unavailable'
+    if (error.status === 409 || error.code === 'ai_run_in_progress') {
+      return 'ai_chat.errors.runInProgress'
+    }
+    if (error.status === 503) {
+      if (error.code === 'ai_capacity_exceeded') return 'ai_chat.errors.capacity'
+      if (error.code === 'ai_provider_rate_limited') {
+        return 'ai_chat.errors.providerRateLimited'
+      }
+      if (error.code === 'ai_provider_unavailable') {
+        return 'ai_chat.errors.providerUnavailable'
+      }
+      return 'ai_chat.errors.unavailable'
+    }
     if (error.status === 401 || error.status === 403) return 'ai_chat.errors.unauthorized'
   }
   return 'ai_chat.errors.failed'
@@ -47,7 +61,19 @@ function errorKeyFor(error: unknown): string {
 async function streamingFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
   const response = await authorizedFetch(url, init)
-  if (!response.ok) throw new StreamHttpError(response.status)
+  if (!response.ok) {
+    let code: string | null = null
+    try {
+      const body = (await response.clone().json()) as { code?: unknown; detail?: unknown }
+      if (typeof body.code === 'string') code = body.code
+      else if (typeof body.detail === 'string' && body.detail.includes('capacity')) {
+        code = 'ai_capacity_exceeded'
+      }
+    } catch {
+      // Non-JSON error body: keep the status-based mapping.
+    }
+    throw new StreamHttpError(response.status, code)
+  }
   return response
 }
 
@@ -90,9 +116,10 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () => v
  * Real AG-UI adapter backed by the locally installed `@ag-ui/client` HttpAgent.
  *
  * Only official events are consumed: `RUN_STARTED`, `TOOL_CALL_START`,
- * `TOOL_CALL_RESULT`, `TEXT_MESSAGE_CONTENT`, `RUN_FINISHED`, `RUN_ERROR`.
- * Specialist activity is created only for real delegation tool calls; text-only
- * answers never create an agent activity widget or product blocks.
+ * `TOOL_CALL_RESULT`, `TEXT_MESSAGE_CONTENT`, `CUSTOM`, `RUN_FINISHED`,
+ * `RUN_ERROR`. Specialist activity is created only for real delegation tool
+ * calls or truthful server-reported deterministic/preinvoked Value execution;
+ * text-only answers never create an agent activity widget or product blocks.
  */
 export function createAguiAdapter(): AgentAdapter {
   return {
@@ -175,13 +202,11 @@ export function createAguiAdapter(): AgentAdapter {
             const toolCallId = event.toolCallId || `call-${++sequence}`
             const agentId = TOOL_TO_AGENT[event.toolCallName]
             if (!agentId) return
-            // Preliminary planning text emitted before a specialist call is
-            // retracted so the customer only sees the final localized answer.
-            const reset = textGate.toolCallStarted()
-            if (reset) {
-              textAssembler.reset()
-              emitSafe({ type: 'text_reset', runId })
-            }
+            // Preliminary planning text emitted before a specialist call was
+            // buffered inside the presentation gate and is discarded here — it
+            // was never displayed, so nothing visible is retracted.
+            const hadPreliminary = textGate.toolCallStarted()
+            if (hadPreliminary) textAssembler.reset()
             const activityId = `${runId}-${toolCallId}`
             activeCalls.set(toolCallId, {
               toolName: event.toolCallName,
@@ -244,14 +269,66 @@ export function createAguiAdapter(): AgentAdapter {
             const delta = event.delta
             if (typeof delta !== 'string' || delta.length === 0) return
             const messageId = event.messageId ?? activeMessageId
-            if (textGate.isDiscarded(messageId)) return
             const text = textAssembler.accept(messageId, delta)
-            if (text.length > 0) {
-              textGate.noteEmitted(messageId)
-              emitSafe({ type: 'text_delta', runId, delta: text })
+            if (text.length === 0) return
+            // Before the first delegation the text is buffered (never visible);
+            // after it, the final answer streams live.
+            const visible = textGate.consumeDelta(messageId, text)
+            if (visible.length > 0) {
+              emitSafe({ type: 'text_delta', runId, delta: visible })
+            }
+          },
+          onCustomEvent({ event }) {
+            const name = (event as { name?: unknown }).name
+            const value = (event as { value?: unknown }).value as
+              | Record<string, unknown>
+              | undefined
+            if (!value || typeof value !== 'object') return
+            if (name === 'uxo_value_deterministic') {
+              const operation =
+                typeof value.operation === 'string' ? value.operation : 'deterministic'
+              const activityId = `${runId}-deterministic-${operation}-${++sequence}`
+              emitSafe({
+                type: 'activity_started',
+                runId,
+                activityId,
+                agent: 'value',
+                mode: 'deterministic',
+                operation,
+              })
+              emitSafe({ type: 'activity_completed', runId, activityId })
+            } else if (name === 'uxo_specialist_preinvoked') {
+              const agent = value.agent === 'value' ? 'value' : null
+              if (!agent) return
+              const activityId = `${runId}-preinvoked-${agent}`
+              emitSafe({
+                type: 'activity_started',
+                runId,
+                activityId,
+                agent,
+                mode: 'preinvoked',
+                operation: null,
+              })
+              if (value.status === 'completed') {
+                emitSafe({ type: 'activity_completed', runId, activityId })
+              } else {
+                emitSafe({
+                  type: 'activity_failed',
+                  runId,
+                  activityId,
+                  errorKind:
+                    typeof value.error_kind === 'string' ? value.error_kind : null,
+                })
+              }
             }
           },
           onRunFinishedEvent() {
+            // A tool-free answer: the buffered text is the final answer and is
+            // released once (the visual reveal layer animates it naturally).
+            const tail = textGate.flushAtFinish()
+            if (tail.length > 0) {
+              emitSafe({ type: 'text_delta', runId, delta: tail })
+            }
             for (const call of activeCalls.values()) {
               emitSafe({ type: 'activity_completed', runId, activityId: call.activityId })
             }

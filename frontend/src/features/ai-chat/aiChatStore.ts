@@ -61,6 +61,8 @@ const activitySchema = z.object({
   id: z.string().min(1),
   agent: z.enum(['catalog', 'builder', 'value']),
   state: z.enum(['pending', 'running', 'completed', 'failed']),
+  mode: z.enum(['agent', 'deterministic', 'preinvoked']).optional(),
+  operation: z.string().max(80).nullable().optional(),
 })
 
 const attachmentSchema = z.object({
@@ -87,6 +89,8 @@ const messageSchema = z.object({
   // Completed duration is additive: snapshots written before timing existed are
   // still accepted and simply restore without timing data.
   durationMs: z.number().finite().nonnegative().nullable().optional(),
+  retryable: z.boolean().optional(),
+  retryPrompt: z.string().max(AI_CHAT_LIMITS.messageText).nullable().optional(),
 })
 
 const snapshotSchema = z.object({
@@ -205,6 +209,8 @@ export interface AIChatState {
   hydrateFor: (phase: SessionPhase, accountId: string | null) => void
   /** Sends a message and starts one mock run. Returns the run id, or `null`. */
   send: (input: SendInput) => string | null
+  /** Resubmits the original request of a failed capacity run once. */
+  retryFailedRun: (messageId: string) => string | null
   cancelRun: () => void
   clearConversation: () => void
   applyEvent: (event: AgentUiEvent) => void
@@ -455,6 +461,74 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
     persist()
   },
 
+  retryFailedRun: (messageId) => {
+    const state = get()
+    if (!state.ready || state.pendingRunId) return null
+    const index = state.messages.findIndex((message) => message.id === messageId)
+    if (index < 1) return null
+    const failed = state.messages[index]
+    const user = state.messages[index - 1]
+    if (failed.role !== 'assistant' || user.role !== 'user') return null
+    const prompt = (failed.retryPrompt ?? user.text).trim()
+    if (!prompt) return null
+    const runId = nextId('run')
+    const now = Date.now()
+    const assistantMessage: ChatMessage = {
+      id: assistantMessageId(runId),
+      role: 'assistant',
+      createdAt: now,
+      text: '',
+      attachments: [],
+      activities: [],
+      results: [],
+      status: 'pending',
+      activitiesOpen: true,
+      durationMs: null,
+      retryable: false,
+      retryPrompt: null,
+    }
+    // Replace the failed placeholder in place: the visible conversation keeps a
+    // single user turn and no duplicate history is sent to the model.
+    const messages = state.messages.map((message, position) =>
+      position === index ? assistantMessage : message,
+    )
+    const history = messages.slice(0, index - 1)
+    set({ messages, pendingRunId: runId })
+    persist()
+    const controller = new AbortController()
+    activeRun = { runId, controller }
+    runTiming = { runId, startedAt: monotonicNow() }
+    const { draft, draftId, draftRevision, previousSnapshot, previousSnapshotPost } =
+      draftSnapshotForRequest()
+    const request: AgentRunRequest = {
+      runId,
+      threadId: state.threadId,
+      prompt,
+      attachments: user.attachments,
+      language: getLanguage(),
+      history,
+      draft,
+      draftId,
+      draftRevision,
+      previousSnapshot,
+      previousSnapshotPost,
+      conversation: state.conversation,
+    }
+    void adapter
+      .run(request, { signal: controller.signal, emit: (event) => get().applyEvent(event) })
+      .catch((error: unknown) => {
+        if (isAbortError(error) || controller.signal.aborted) {
+          get().applyEvent({ type: 'run_cancelled', runId })
+          return
+        }
+        get().applyEvent({ type: 'run_failed', runId, errorKey: 'ai_chat.errors.failed' })
+      })
+      .finally(() => {
+        if (activeRun?.runId === runId) activeRun = null
+      })
+    return runId
+  },
+
   hydrateFor: (phase, accountId) => {
     // The session is still being resolved: show nothing that could belong to
     // somebody else, and leave storage untouched.
@@ -681,16 +755,21 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
           messages: replaceMessage(state.messages, messageId, (message) =>
             patchActivities(message, (activities) => {
               const known = activities.some((activity) => activity.id === event.activityId)
-              return known
-                ? activities.map((activity) =>
-                    activity.id === event.activityId
-                      ? { ...activity, state: 'running' as const }
-                      : activity,
-                  )
-                : [
-                    ...activities,
-                    { id: event.activityId, agent: event.agent, state: 'running' as const },
-                  ].slice(-AI_CHAT_LIMITS.activities)
+              if (known) {
+                return activities.map((activity) =>
+                  activity.id === event.activityId
+                    ? { ...activity, state: 'running' as const }
+                    : activity,
+                )
+              }
+              const next: AgentActivity = {
+                id: event.activityId,
+                agent: event.agent,
+                state: 'running' as const,
+              }
+              if (event.mode) next.mode = event.mode
+              if (event.operation) next.operation = event.operation
+              return [...activities, next].slice(-AI_CHAT_LIMITS.activities)
             }),
           ),
         })
@@ -770,12 +849,21 @@ export const useAIChatStore = create<AIChatState>()((set, get) => ({
       }
       case 'run_failed': {
         const durationMs = settleRunTiming(event.runId)
+        const index = state.messages.findIndex((item) => item.id === messageId)
+        const userMessage = index > 0 ? state.messages[index - 1] : null
+        const retryable =
+          event.errorKey === 'ai_chat.errors.capacity' ||
+          event.errorKey === 'ai_chat.errors.busy'
         set({
           pendingRunId: null,
           messages: replaceMessage(state.messages, messageId, (message) => ({
             ...message,
             status: 'failed',
             errorKey: event.errorKey,
+            retryable,
+            retryPrompt: retryable
+              ? (userMessage?.role === 'user' ? userMessage.text : null) ?? message.retryPrompt ?? null
+              : null,
             durationMs: message.durationMs ?? durationMs,
             activities: message.activities.map((activity) =>
               activity.state === 'running' ? { ...activity, state: 'failed' as const } : activity,

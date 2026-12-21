@@ -19,7 +19,9 @@ export const SCROLL_PIN_THRESHOLD_PX = 64
 /** Reading margin kept above the lower viewport edge while following. */
 export const READING_MARGIN_PX = 24
 /** Tolerance for comparing fractional browser scroll positions. */
-const PROGRAMMATIC_TOLERANCE_PX = 1.5
+const PROGRAMMATIC_TOLERANCE_PX = 0.6
+/** Distance from the very bottom that counts as "reader reached the bottom". */
+export const BOTTOM_EPSILON_PX = 1
 /** A long frame pause never produces a huge positional jump. */
 const MAX_FRAME_SECONDS = 0.05
 /** How many recent programmatic writes are remembered for event matching. */
@@ -92,6 +94,8 @@ export class SmoothScrollFollower {
   private lastTime: number | null = null
   private lastObservedTop = 0
   private writes: number[] = []
+  /** The exact value of our most recent programmatic write, if any. */
+  private lastWritten: number | null = null
   private anchorResolver: (() => HTMLElement | null) | null = null
   private options: ScrollFollowerOptions
   private reducedMotion = false
@@ -123,6 +127,7 @@ export class SmoothScrollFollower {
     this.lastObservedTop = element.scrollTop
     this.pinned = true
     this.writes = []
+    this.lastWritten = null
     this.initialSnapPending = true
   }
 
@@ -130,6 +135,7 @@ export class SmoothScrollFollower {
     this.cancel()
     this.element = null
     this.writes = []
+    this.lastWritten = null
     this.anchorResolver = null
   }
 
@@ -153,38 +159,42 @@ export class SmoothScrollFollower {
     const element = this.element
     if (!element) return
     const top = element.scrollTop
-    const index = this.findProgrammaticWrite(top)
-    if (index !== -1) {
-      this.writes.splice(0, index + 1)
+    // Only an exact echo of our most recent programmatic write is ignored.
+    if (this.lastWritten !== null && Math.abs(top - this.lastWritten) <= PROGRAMMATIC_TOLERANCE_PX) {
       this.lastObservedTop = top
+      this.position = top
       return
     }
+    // Real manual input (wheel, trackpad, scrollbar, keyboard or touch): take
+    // ownership immediately. Cancel any obsolete programmatic animation BEFORE
+    // it can overwrite the newer manual position with an older interpolation.
     this.writes = []
+    this.lastWritten = null
+    this.cancel()
+    this.position = top
     const movedUp = top < this.lastObservedTop - 0.5
     this.lastObservedTop = top
     if (movedUp) {
       // Respect even a small deliberate upward scroll immediately.
       this.pinned = false
-      this.cancel()
       return
     }
-    const near = isNearBottom({
-      scrollTop: top,
-      scrollHeight: element.scrollHeight,
-      clientHeight: element.clientHeight,
-    })
-    if (near) {
+    const distance = Math.max(
+      0,
+      element.scrollHeight - element.scrollTop - element.clientHeight,
+    )
+    // Resume following only when the reader intentionally reaches the very
+    // bottom — never merely because a proximity threshold was crossed.
+    if (distance <= BOTTOM_EPSILON_PX) {
       if (!this.pinned) {
         this.pinned = true
-        this.position = top
         this.follow()
       }
       return
     }
-    // Manual scrolling away from the bottom: follow only if the reader is
-    // actually at the bottom; never fight wheel, keyboard or scrollbar.
+    // Any manual movement away from the bottom suspends automatic following.
+    // The next animation frame can then never pull the viewport backwards.
     this.pinned = false
-    this.cancel()
   }
 
   /** Requests following the revealed content boundary if still pinned. */
@@ -211,8 +221,15 @@ export class SmoothScrollFollower {
       return
     }
     if (this.frame !== null) return
-    // Scheduling a frame while the revealed content still fits never moves the
-    // viewport: the frame clamps the target to the current position and stops.
+    if (target <= element.scrollTop + 0.25) {
+      // Revealed content still fits or is already visible: stay stationary and
+      // leave no animation loop running. Synchronize the internal position with
+      // the real browser scrollTop (which may clamp our previous write).
+      this.cancel()
+      this.position = element.scrollTop
+      this.lastWritten = element.scrollTop
+      return
+    }
     this.position = element.scrollTop
     this.lastTime = null
     this.frame = requestAnimationFrame(this.step)
@@ -285,19 +302,43 @@ export class SmoothScrollFollower {
       this.lastTime = null
       return
     }
+    // Our last write must still be the actual browser position. If a manual
+    // input moved scrollTop between frames, never overwrite it with an older
+    // interpolated value: synchronize with the real position and stop.
+    if (
+      this.lastWritten !== null &&
+      Math.abs(element.scrollTop - this.lastWritten) > PROGRAMMATIC_TOLERANCE_PX
+    ) {
+      this.cancel()
+      this.lastWritten = null
+      this.position = element.scrollTop
+      this.lastObservedTop = element.scrollTop
+      const distance = Math.max(
+        0,
+        element.scrollHeight - element.scrollTop - element.clientHeight,
+      )
+      if (distance > BOTTOM_EPSILON_PX) this.pinned = false
+      return
+    }
     const target = Math.max(element.scrollTop, this.currentTarget(element))
     if (this.isReducedMotion()) {
-      this.apply(element, target)
+      if (target > element.scrollTop + 0.25) {
+        this.apply(element, target)
+        this.lastObservedTop = element.scrollTop
+      }
       this.lastTime = null
-      this.lastObservedTop = element.scrollTop
       return
     }
     const last = this.lastTime
     this.lastTime = now
     const dt = last === null ? 1 / 60 : (now - last) / 1000
-    const next = easeScrollPosition(this.position, target, dt)
-    this.apply(element, next)
-    this.lastObservedTop = element.scrollTop
+    const eased = easeScrollPosition(this.position, target, dt)
+    // Never move the viewport upward/backwards against newer manual position.
+    const next = Math.max(element.scrollTop, eased)
+    if (next > element.scrollTop + 0.01) {
+      this.apply(element, next)
+      this.lastObservedTop = element.scrollTop
+    }
     if (Math.abs(next - target) > 0.5) {
       this.frame = requestAnimationFrame(this.step)
     } else {
@@ -307,16 +348,15 @@ export class SmoothScrollFollower {
 
   private apply(element: HTMLElement, value: number): void {
     const clamped = Math.max(0, value)
-    this.position = clamped
     this.writes.push(clamped)
     if (this.writes.length > WRITE_HISTORY_LIMIT) this.writes.shift()
     element.scrollTop = clamped
-  }
-
-  private findProgrammaticWrite(top: number): number {
-    return this.writes.findIndex(
-      (written) => Math.abs(written - top) <= PROGRAMMATIC_TOLERANCE_PX,
-    )
+    // The browser may clamp or round the value: remember the ACTUAL scrollTop
+    // so a later frame or scroll event never mistakes clamping for manual input
+    // and never re-writes an older interpolated position.
+    const actual = element.scrollTop
+    this.position = actual
+    this.lastWritten = actual
   }
 
   private isReducedMotion(): boolean {

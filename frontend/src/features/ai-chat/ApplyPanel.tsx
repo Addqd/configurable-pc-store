@@ -3,39 +3,104 @@ import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router'
 import { ConfirmDialog } from './AIChatDialogs'
 import { useAIChatStore } from './aiChatStore'
-import { applyTarget, targetHasChanges, type ApplyOutcome, type ApplyTarget } from './applyProposal'
+import {
+  applyTarget,
+  buildRestoreTarget,
+  targetHasChanges,
+  targetFromChangeSet,
+  targetFromProposal,
+  type ApplyOutcome,
+  type ApplyTarget,
+} from './applyProposal'
+import {
+  changesetAuthorizedTarget,
+  proposalAuthorizedTarget,
+  useProposalApplicationState,
+} from './proposalState'
 import { useValidateProposal } from './useValidateProposal'
-import type { Slot } from './types'
+import type { BuildChangeSetModel, BuildProposalModel, Slot } from './types'
+import { useFormatPrice } from '../../utils/useFormatPrice'
 
 /** Configurator route shown after a successful application. */
 export const BUILDER_ROUTE = '/builder'
 
-interface ApplyPanelProps {
-  /** Built lazily from the current draft, so conflicts are checked at click time. */
-  makeTarget: () => ApplyTarget
-  /** Localization key of the primary button: «Применить конфигурацию» / «Применить изменения». */
-  labelKey: string
-}
+type ApplyPanelProps =
+  | {
+      kind: 'proposal'
+      proposal: BuildProposalModel
+      labelKey: string
+    }
+  | {
+      kind: 'changeset'
+      changeset: BuildChangeSetModel
+      labelKey: string
+    }
 
-export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
+export function ApplyPanel(props: ApplyPanelProps) {
   const { t } = useTranslation()
+  const formatPrice = useFormatPrice()
   const validate = useValidateProposal()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const closeChat = useAIChatStore((state) => state.close)
   const markProposalApplied = useAIChatStore((state) => state.markProposalApplied)
+  const setDraft = useAIChatStore((state) => state.setDraft)
+  const openChat = useAIChatStore((state) => state.open)
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<ApplyOutcome | null>(null)
   const [pending, setPending] = useState<ApplyTarget | null>(null)
+  const [pendingUpdatedTotal, setPendingUpdatedTotal] = useState<number | null>(null)
+  const [expiredLocal, setExpiredLocal] = useState(false)
   /** Synchronous guard: rapid repeated clicks can never start two applications. */
   const busyRef = useRef(false)
 
+  const isProposal = props.kind === 'proposal'
+  const proposal = isProposal ? props.proposal : null
+  const changeset = !isProposal ? props.changeset : null
+  const proposalId = proposal?.proposalId ?? changeset?.proposalId ?? ''
+  const authorized = proposal
+    ? proposalAuthorizedTarget(proposal)
+    : changeset
+      ? changesetAuthorizedTarget(changeset)
+      : { authorizedSlots: [], intended: {}, operation: 'review' as const }
+  const view = useProposalApplicationState(
+    proposalId,
+    authorized.authorizedSlots,
+    authorized.intended,
+    expiredLocal,
+  )
+  const labelKey = props.labelKey
+
+  const finishApplied = () => {
+    markProposalApplied(proposalId)
+    closeChat()
+    if (pathname !== BUILDER_ROUTE) navigate(BUILDER_ROUTE)
+  }
+
+  const applyResult = (result: ApplyOutcome) => {
+    if (result.status === 'needs_confirmation') {
+      // Freeze the exact validated target and difference shown to the user.
+      setPending(result.target)
+      setPendingUpdatedTotal(result.updatedTotalRub ?? null)
+      setOutcome(result)
+      return
+    }
+    setPending(null)
+    setPendingUpdatedTotal(null)
+    if (result.status === 'invalid' && result.code === 'proposal_expired') {
+      setExpiredLocal(true)
+    }
+    setOutcome(result)
+    if (result.status === 'applied') finishApplied()
+  }
+
   const run = async (requireConfirmation: boolean, frozen?: ApplyTarget | null) => {
     if (busyRef.current) return
-    const target = frozen ?? makeTarget()
+    const target = frozen ?? (proposal ? targetFromProposal(proposal) : targetFromChangeSet(changeset!))
     // A proposal/changeset that changes nothing is never applied and never navigates.
     if (
       !frozen &&
+      !target.restore &&
       !target.stale &&
       !target.unauthorized &&
       !target.malformed &&
@@ -53,22 +118,59 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
         validate: (request) => validate.mutateAsync(request),
         requireConfirmation,
       })
-      if (result.status === 'needs_confirmation') {
-        // Freeze the exact validated target and difference shown to the user.
-        setPending(result.target)
-        setOutcome(result)
-        return
-      }
+      applyResult(result)
+    } catch {
       setPending(null)
-      setOutcome(result)
-      if (result.status === 'applied') {
-        // Only a real, backend-validated application closes the chat and reveals
-        // the updated configuration in the configurator. Already being on the
-        // configurator needs no navigation (and no duplicate history entry).
-        markProposalApplied(target.proposalId)
-        closeChat()
-        if (pathname !== BUILDER_ROUTE) navigate(BUILDER_ROUTE)
-      }
+      setOutcome({
+        status: 'failed',
+        errorKind: 'validation_service',
+        errorKey: 'ai_chat.apply.errors.validationService',
+      })
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  /** Controlled restoration of a verified previously applied proposal. */
+  const runRestore = async () => {
+    if (busyRef.current) return
+    const source = proposal
+      ? {
+          proposalId: proposal.proposalId,
+          operation: proposal.operation,
+          allowedSlots: proposal.allowedSlots,
+          removalAllowed: proposal.removalAllowed,
+          applyMode: proposal.applyMode,
+          editingBuildId: proposal.editingBuildId,
+        }
+      : {
+          proposalId: changeset!.proposalId,
+          operation: changeset!.operation,
+          allowedSlots: changeset!.allowedSlots,
+          removalAllowed: changeset!.removalAllowed,
+          applyMode: changeset!.applyMode,
+          editingBuildId: null,
+        }
+    // Conflicting replacements require explicit confirmation; missing components
+    // are restored within the originally authorized slots only.
+    const target = buildRestoreTarget(view, source, true)
+    if (!target && view.conflictSlots.length === 0) {
+      setOutcome({ status: 'unchanged' })
+      return
+    }
+    if (!target) {
+      setOutcome({ status: 'unchanged' })
+      return
+    }
+    busyRef.current = true
+    setBusy(true)
+    try {
+      const result = await applyTarget(target, {
+        validate: (request) => validate.mutateAsync(request),
+        requireConfirmation: true,
+      })
+      applyResult(result)
     } catch {
       setPending(null)
       setOutcome({
@@ -84,16 +186,97 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
 
   const slotLabel = (slot: Slot) => t(`ai_chat.slots.${slot}`, { defaultValue: slot })
 
+  const productName = (productId: number): string | null => {
+    if (proposal) {
+      for (const item of proposal.items) {
+        if (item.product?.productId === productId) return item.product.name
+      }
+    }
+    if (changeset) {
+      for (const change of changeset.changes) {
+        if (change.newProduct?.productId === productId) return change.newProduct.name
+        if (change.oldProduct?.productId === productId) return change.oldProduct.name
+      }
+    }
+    return null
+  }
+
+  const unavailableReasons =
+    outcome?.status === 'invalid' && outcome.code === 'unavailable_product'
+      ? outcome.reasons
+          .map((reason) => {
+            const match = /^unavailable_product:(\d+)/.exec(reason)
+            if (!match) return null
+            const id = Number(match[1])
+            const name = productName(id)
+            return name
+              ? t('ai_chat.apply.unavailableNamed', { name })
+              : t('ai_chat.apply.codes.unavailable_product')
+          })
+          .filter((value): value is string => Boolean(value))
+      : []
+
+  const restoreLabel =
+    view.restorableSlots.length === 1
+      ? t('ai_chat.apply.restoreOne')
+      : t('ai_chat.apply.restoreMany')
+
+  const isRestoring =
+    view.status === 'applied_missing' || view.status === 'applied_conflicts'
+
+  // Confirmation dialog description for a price change is shown as extra rows.
+  const expectedBefore = pending?.expectedTotalRub ?? pending?.totalPriceRub ?? null
+  const priceChangedInDialog =
+    pendingUpdatedTotal !== null &&
+    expectedBefore !== null &&
+    pendingUpdatedTotal !== expectedBefore
+
   return (
-    <div className="pc-ai-apply">
-      <button
-        type="button"
-        className="pc-ai-button"
-        onClick={() => void run(true)}
-        disabled={busy}
-      >
-        {busy ? t('ai_chat.apply.applying') : t(labelKey)}
-      </button>
+    <div className="pc-ai-apply" data-state={view.status}>
+      {view.status === 'applied' && (
+        <p className="pc-ai-apply__note" data-tone="success" role="status">
+          {isProposal
+            ? t('ai_chat.apply.alreadyAppliedConfiguration')
+            : t('ai_chat.apply.alreadyAppliedChanges')}
+        </p>
+      )}
+
+      {view.status === 'foreign' && (
+        <p className="pc-ai-apply__note" data-tone="error" role="status">
+          {t('ai_chat.apply.foreignDraft')}
+        </p>
+      )}
+
+      {view.status === 'expired' && (
+        <div className="pc-ai-apply__note" data-tone="error" role="status">
+          <p>{t('ai_chat.apply.expired')}</p>
+          <button
+            type="button"
+            className="pc-ai-button pc-ai-button--secondary"
+            onClick={() => {
+              setDraft(t('ai_chat.apply.regenerateRequest'))
+              openChat()
+            }}
+          >
+            {t('ai_chat.apply.regenerate')}
+          </button>
+        </div>
+      )}
+
+      {(view.status === 'available' || isRestoring) && (
+        <button
+          type="button"
+          className="pc-ai-button"
+          onClick={() => void (isRestoring ? runRestore() : run(true))}
+          disabled={busy}
+        >
+          {busy
+            ? t('ai_chat.apply.applying')
+            : isRestoring
+              ? restoreLabel
+              : t(labelKey)}
+        </button>
+      )}
 
       <ConfirmDialog
         open={Boolean(pending && outcome?.status === 'needs_confirmation')}
@@ -106,6 +289,7 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
         wide
         onCancel={() => {
           setPending(null)
+          setPendingUpdatedTotal(null)
           setOutcome(null)
         }}
         onConfirm={() => void run(false, pending)}
@@ -126,6 +310,20 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
                 </span>
               </li>
             ))}
+            {priceChangedInDialog && (
+              <li className="pc-ai-apply__conflict" data-kind="price">
+                <span className="pc-ai-apply__conflict-slot">
+                  {t('ai_chat.apply.priceChangeLabel')}
+                </span>
+                <span className="pc-ai-apply__conflict-old">
+                  {formatPrice(expectedBefore as number)}
+                </span>
+                <span aria-hidden="true">→</span>
+                <span className="pc-ai-apply__conflict-new">
+                  {formatPrice(pendingUpdatedTotal as number)}
+                </span>
+              </li>
+            )}
           </ul>
         )}
       </ConfirmDialog>
@@ -147,7 +345,18 @@ export function ApplyPanel({ makeTarget, labelKey }: ApplyPanelProps) {
       )}
       {outcome?.status === 'invalid' && (
         <div className="pc-ai-apply__note" data-tone="error" role="status">
-          <p>{t(`ai_chat.apply.codes.${outcome.code}`, { defaultValue: t('ai_chat.apply.invalid') })}</p>
+          <p>
+            {t(`ai_chat.apply.codes.${outcome.code}`, {
+              defaultValue: t('ai_chat.apply.invalid'),
+            })}
+          </p>
+          {unavailableReasons.length > 0 && (
+            <ul className="pc-ai-apply__reasons">
+              {unavailableReasons.map((line, index) => (
+                <li key={`${line}-${index}`}>{line}</li>
+              ))}
+            </ul>
+          )}
           {outcome.reasons.length > 0 && (
             <ul className="pc-ai-apply__reasons">
               {outcome.reasons.map((reason) => (
@@ -201,11 +410,14 @@ function reasonKey(reason: string): string {
       return 'duplicateProduct'
     case 'unauthorized_operation':
     case 'unauthorized_removal':
+    case 'unauthorized_target':
       return 'unauthorized'
     case 'unexpected_slot':
       return 'unexpectedSlot'
     case 'empty_selection':
       return 'emptySelection'
+    case 'proposal_unknown_or_expired':
+      return 'expired'
     default:
       return 'generic'
   }
