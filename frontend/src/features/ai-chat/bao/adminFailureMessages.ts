@@ -11,6 +11,8 @@ export type AdminFailureCategory =
   | 'unauthorized'
   | 'forbidden'
   | 'capacity'
+  | 'serviceBusy'
+  | 'attachmentQuota'
   | 'duplicateRun'
   | 'invalidRequest'
   | 'provider'
@@ -29,6 +31,8 @@ const KEY_BY_CATEGORY: Record<AdminFailureCategory, string> = {
   unauthorized: 'admin.ai.errorUnauthorized',
   forbidden: 'admin.ai.errorForbidden',
   capacity: 'admin.ai.errorBusy',
+  serviceBusy: 'admin.ai.errorServiceBusy',
+  attachmentQuota: 'admin.ai.errorAttachmentQuota',
   duplicateRun: 'admin.ai.errorDuplicateRun',
   invalidRequest: 'admin.ai.errorInvalidRequest',
   provider: 'admin.ai.errorProvider',
@@ -64,9 +68,23 @@ export function adminHttpFailureKey(status: number, code?: string | null): strin
       ? adminErrorKey('conflict')
       : adminErrorKey('duplicateRun')
   }
-  if (status === 429) return adminErrorKey('limit')
+  if (status === 429) {
+    // Owner-specific attachment quota: the administrator can resolve it by
+    // applying or discarding the previous changes.
+    return machine.includes('quota') || machine.includes('attachment')
+      ? adminErrorKey('attachmentQuota')
+      : adminErrorKey('limit')
+  }
   if (status === 504) return adminErrorKey('timeout')
   if (status === 503 || status === 502) {
+    // Process-wide capacity: nothing the administrator can free right now.
+    if (
+      machine.includes('attachment') ||
+      machine.includes('proposal') ||
+      machine.includes('storage')
+    ) {
+      return adminErrorKey('serviceBusy')
+    }
     return machine.includes('capacity')
       ? adminErrorKey('capacity')
       : adminErrorKey('provider')

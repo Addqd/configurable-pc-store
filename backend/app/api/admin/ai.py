@@ -67,7 +67,12 @@ from app.ai.bao.stream_events import (
     bao_result_value,
     blocks_from_tool_result,
 )
-from app.ai.shared.concurrency import CapacityExceededError, RunPermit, capacity
+from app.ai.shared.concurrency import (
+    BAO_DOMAIN,
+    CapacityExceededError,
+    RunPermit,
+    capacity,
+)
 from app.ai.shared.image_input import (
     MAX_IMAGE_BYTES,
     ImageValidationError,
@@ -267,8 +272,18 @@ async def admin_chat(
     admin: AdminUserDep,
     session_factory: Annotated[SessionFactory, Depends(get_bao_session_factory)],
 ) -> Response:
-    """Stream the BAO orchestrator over AG-UI for the verified administrator."""
+    """Stream the BAO orchestrator over AG-UI for the verified administrator.
+
+    Lifecycle: every resource this request can acquire (conversation
+    registration, run permit, validated image buffers, request-owned attachment
+    references, `BAODeps`, streaming ownership) is tracked separately and is
+    released by one idempotent cleanup path. Before streaming ownership is
+    transferred the outer `finally` owns it; afterwards the streaming wrapper and
+    its background fallback own the same path. Cancellation is never swallowed
+    and never turned into a successful response.
+    """
     identity = _identity(admin)
+    owner_scope = identity.owner_scope
     try:
         body, raw_files = await _read_body(request)
     except PayloadTooLargeError as error:
@@ -281,6 +296,35 @@ async def admin_chat(
         ) from error
 
     validated: list[tuple[dict[str, Any], RequestImage]] = []
+    attachment_refs: list[str] = []
+    deps: BAODeps | None = None
+    permit: RunPermit | None = None
+    thread_id = ""
+    conversation_registered = False
+    stream_owns_lifecycle = False
+    closed = {"done": False}
+
+    def _close() -> None:
+        """Release exactly what this request acquired; safe to call repeatedly."""
+        if closed["done"]:
+            return
+        closed["done"] = True
+        if permit is not None:
+            permit.release()
+        if conversation_registered:
+            capacity.active_runs.release(owner_scope, thread_id)
+        if deps is not None:
+            deps.release_attachments()
+        # Only request-owned files: a publication attachment transferred to a
+        # valid proposal keeps its bytes, and recovery material needed by Undo
+        # is never released here either.
+        for attachment_id in attachment_refs:
+            attachment_store.release_unowned(attachment_id, owner_scope)
+        # Buffers that never reached the store are dropped immediately.
+        for _, image in validated:
+            image.clear()
+        validated.clear()
+
     try:
         for item in raw_files:
             try:
@@ -308,19 +352,19 @@ async def admin_chat(
                 raise InvalidInputError("Image search accepts exactly one photograph")
             if purpose == "publish" and len(validated) > MAX_FILES:
                 raise InvalidInputError("At most two photographs can be attached")
-        redacted_text, lookup_refs = _register_user_lookups(
-            identity.owner_scope, current_text
-        )
-        attachment_refs: list[str] = []
-        for item, image in validated:
+        redacted_text, lookup_refs = _register_user_lookups(owner_scope, current_text)
+        # All-or-nothing batch registration: a rejected upload leaves every
+        # existing attachment untouched and this batch is released by `_close`.
+        while validated:
+            item, image = validated[0]
             stored = attachment_store.put(
-                owner=identity.owner_scope,
+                owner=owner_scope,
                 purpose=purpose,
                 image=image,
                 filename=item["filename"],
             )
             attachment_refs.append(stored.attachment_id)
-        validated.clear()
+            validated.pop(0)
 
         thread_id = (
             clean_text(run_input.thread_id, 128)
@@ -330,10 +374,7 @@ async def admin_chat(
         context.refs = [*lookup_refs, *attachment_refs][:40]
         context.selected_product_ids = context.selected_product_ids[:50]
 
-        owner_scope = identity.owner_scope
         if not capacity.active_runs.acquire(owner_scope, thread_id):
-            for attachment_id in attachment_refs:
-                attachment_store.release_unowned(attachment_id, owner_scope)
             return JSONResponse(
                 status_code=409,
                 content={
@@ -341,13 +382,13 @@ async def admin_chat(
                     "detail": "AI run already in progress",
                 },
             )
-        permit: RunPermit | None = None
+        conversation_registered = True
+
         try:
-            permit = await capacity.runs.acquire_lease()
+            # Administrative admission uses the trusted server-side domain: the
+            # reserved slot is never queued behind the storefront population.
+            permit = await capacity.runs.acquire_lease(BAO_DOMAIN)
         except CapacityExceededError:
-            capacity.active_runs.release(owner_scope, thread_id)
-            for attachment_id in attachment_refs:
-                attachment_store.release_unowned(attachment_id, owner_scope)
             return JSONResponse(
                 status_code=503,
                 content={
@@ -402,10 +443,6 @@ async def admin_chat(
         try:
             suite = get_bao_agent_suite()
         except ServiceUnavailableError as error:
-            if permit is not None:
-                permit.release()
-            capacity.active_runs.release(owner_scope, thread_id)
-            deps.release_attachments()
             raise ServiceUnavailableError("AI service is not configured") from error
 
         started = time.monotonic()
@@ -425,10 +462,6 @@ async def admin_chat(
                 type(error).__name__,
                 time.monotonic() - started,
             )
-            if permit is not None:
-                permit.release()
-            capacity.active_runs.release(owner_scope, thread_id)
-            deps.release_attachments()
             raise ServiceUnavailableError(
                 "AI service is temporarily unavailable"
             ) from error
@@ -440,21 +473,13 @@ async def admin_chat(
             time.monotonic() - started,
         )
 
-        closed = {"done": False}
-
-        def _close() -> None:
-            if closed["done"]:
-                return
-            closed["done"] = True
-            if permit is not None:
-                permit.release()
-            capacity.active_runs.release(owner_scope, thread_id)
-            deps.release_attachments()
-
-        return _with_stream_lifecycle(response, deps, run_id, on_close=_close)
+        # Transfer ownership of every acquired resource to the stream lifecycle.
+        response = _with_stream_lifecycle(response, deps, run_id, on_close=_close)
+        stream_owns_lifecycle = True
+        return response
     finally:
-        for _, image in validated:
-            image.clear()
+        if not stream_owns_lifecycle:
+            _close()
 
 
 def _bao_blocks(deps: BAODeps) -> list[dict[str, Any]]:
@@ -515,6 +540,7 @@ def _with_stream_lifecycle(
     diagnostics = ModelCallDiagnostics(
         run_id=run_id,
         agent="orchestrator",
+        domain=BAO_DOMAIN,
         stage="chat",
         budget=deps.budget,
     )
@@ -545,11 +571,16 @@ def _with_stream_lifecycle(
                 )
                 yield _encoder.encode(event).encode("utf-8")
         finally:
-            reset_model_call_context(token)
-            on_close()
-            logger.info(
-                "bao_chat_finished run_id=%s budget=%s", run_id, deps.budget.snapshot()
-            )
+            try:
+                reset_model_call_context(token)
+            finally:
+                # Finalization of the run never depends on the context reset.
+                on_close()
+                logger.info(
+                    "bao_chat_finished run_id=%s budget=%s",
+                    run_id,
+                    deps.budget.snapshot(),
+                )
 
     response.body_iterator = streaming()
     response.background = BackgroundTask(on_close)

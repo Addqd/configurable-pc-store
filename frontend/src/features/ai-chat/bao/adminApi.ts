@@ -123,8 +123,15 @@ export async function streamAdminChat(
     signal,
   })
   if (!response.ok || !response.body) {
-    const code = response.status === 401 ? 'unauthorized' : response.status === 403 ? 'forbidden' : response.status === 503 ? 'busy' : 'failed'
-    throw new AdminChatError(code, response.status)
+    const fallback =
+      response.status === 401
+        ? 'unauthorized'
+        : response.status === 403
+          ? 'forbidden'
+          : response.status === 503
+            ? 'busy'
+            : 'failed'
+    throw new AdminChatError(await failureCode(response, fallback), response.status)
   }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -173,9 +180,32 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): P
     signal,
   })
   if (!response.ok) {
-    throw new AdminChatError(response.status === 404 ? 'proposal_unavailable' : response.status === 409 ? 'conflict' : 'failed', response.status)
+    const fallback =
+      response.status === 404 ? 'proposal_unavailable' : response.status === 409 ? 'conflict' : 'failed'
+    throw new AdminChatError(await failureCode(response, fallback), response.status)
   }
   return (await response.json()) as T
+}
+
+/**
+ * Stable machine code of a failed request. The server answers with a bounded
+ * JSON `{ code, detail }` pair; only the allowlisted machine code is kept — the
+ * human-readable detail and any provider text are never surfaced.
+ */
+async function failureCode(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = await response.text()
+    if (body.length > 0 && body.length <= 512) {
+      const parsed: unknown = JSON.parse(body)
+      if (parsed && typeof parsed === 'object') {
+        const code = (parsed as { code?: unknown }).code
+        if (typeof code === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(code)) return code.toLowerCase()
+      }
+    }
+  } catch {
+    // A non-JSON or oversized error body keeps the status-derived fallback.
+  }
+  return fallback
 }
 
 export async function fetchProposalState(proposalIds: string[]): Promise<BaoProposalView[]> {

@@ -14,12 +14,16 @@ from typing import Any
 
 from pydantic_ai import RunContext
 
-from app.ai.bao.attachments import attachment_store
+from app.ai.bao.attachments import (
+    AttachmentCapacityError,
+    attachment_store,
+)
 from app.ai.bao.authorization import require_capability
 from app.ai.bao.dependencies import BAODeps
 from app.ai.bao.proposal_state import view_of
 from app.ai.bao.proposals import (
     ProposalAttachmentUnavailableError,
+    ProposalCapacityExceededError,
     register_proposal_with_attachments,
 )
 from app.ai.bao.references import product_ids_of, reference_registry
@@ -93,7 +97,9 @@ def _backup_removed_photos(
                 image=RequestImage(data=data, media_type=media_type, width=0, height=0),
                 filename=Path(filename).name,
             )
-        except MemoryError:
+        except AttachmentCapacityError:
+            # Bounded capacity refusal: no inverse copy, so the removal is not
+            # promised as reversible and the result stays a structured refusal.
             failed.append(str(image.id))
             continue
         attachment_ids.append(stored.attachment_id)
@@ -249,6 +255,14 @@ def prepare_gallery_change(
             status="needs_input",
             missing_fields=["add_photo_refs"],
             warnings=["photo_attachment_unavailable: reattach the files"],
+        )
+    except ProposalCapacityExceededError:
+        # Capacity refusal inside an already started stream: report a structured
+        # unavailable result instead of changing an HTTP status that is already sent.
+        return ToolResult[EditResult](
+            status="unavailable",
+            warnings=["service_overloaded"],
+            applied_filters={"product_id": product_id},
         )
     view = view_of(proposal, "ready")
     ref = reference_registry.register(

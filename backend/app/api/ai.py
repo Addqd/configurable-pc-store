@@ -47,6 +47,7 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response
 
 from app.ai.shared.concurrency import (
+    UXO_DOMAIN,
     CapacityExceededError,
     CapacitySettings,
     RunPermit,
@@ -502,6 +503,7 @@ def _diagnostics_for(
     diagnostics = ModelCallDiagnostics(
         run_id=deps.run_id,
         agent=agent,
+        domain=UXO_DOMAIN,
         stage=stage,
         tool_calls=0,
         request_limit=limits.request_limit,
@@ -852,7 +854,7 @@ async def chat(
     try:
         # Bounded admission wait; no database connection or run budget exists yet.
         try:
-            run_permit = await capacity.runs.acquire_lease()
+            run_permit = await capacity.runs.acquire_lease(UXO_DOMAIN)
         except CapacityExceededError:
             return JSONResponse(
                 status_code=503,
@@ -1077,6 +1079,7 @@ def _with_run_diagnostics(
     diagnostics = ModelCallDiagnostics(
         run_id=deps.run_id,
         agent="orchestrator",
+        domain=UXO_DOMAIN,
         stage="chat",
         request_limit=limits.request_limit,
         tool_calls_limit=limits.tool_calls_limit,

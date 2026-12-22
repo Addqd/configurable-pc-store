@@ -343,7 +343,7 @@ def test_discard_releases_proposal_owned_attachment(monkeypatch, gallery_admin) 
     assert attachment_store.get(attachment_id, deps_value.owner_scope) is None
 
 
-def test_expiration_and_eviction_release_proposal_owned_attachments(
+def test_expiration_releases_proposal_owned_attachments(
     monkeypatch, gallery_admin
 ) -> None:
     deps_value = deps()
@@ -356,6 +356,11 @@ def test_expiration_and_eviction_release_proposal_owned_attachments(
     assert bao_proposal_registry.expired_reclaimed == 1
     assert attachment_store.get(attachment_id, deps_value.owner_scope) is None
 
+
+def test_full_proposal_registry_rejects_instead_of_evicting_valid_proposals(
+    monkeypatch, gallery_admin
+) -> None:
+    """A newer upload must never destroy another valid proposal's material."""
     registry = BAOProposalRegistry(max_entries=1)
     monkeypatch.setattr("app.ai.bao.proposals.bao_proposal_registry", registry)
     first_deps = deps(identity=admin())
@@ -373,9 +378,17 @@ def test_expiration_and_eviction_release_proposal_owned_attachments(
     second = prepare_gallery_change(
         ctx(first_deps), _product_ref(first_deps), add_photo_refs=[second_id]
     )
-    assert second.status == "ok"
-    assert registry.evicted == 1
-    assert attachment_store.get(first_id, first_deps.owner_scope) is None
+    # The registration is refused with a typed capacity result: the existing
+    # proposal stays valid, applicable and keeps its attachment bytes.
+    assert second.status == "unavailable"
+    assert second.warnings == ["service_overloaded"]
+    assert registry.rejected == 1
+    assert registry.size() == 1
+    assert (
+        registry.get(first.data.proposal.proposal_id, first_deps.owner_scope)
+        is not None
+    )
+    assert attachment_store.get(first_id, first_deps.owner_scope) is not None
     assert attachment_store.get(second_id, first_deps.owner_scope) is not None
 
 

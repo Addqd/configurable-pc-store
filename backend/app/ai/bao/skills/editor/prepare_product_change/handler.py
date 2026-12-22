@@ -19,6 +19,7 @@ from app.ai.bao.dependencies import BAODeps
 from app.ai.bao.proposal_state import build_changes, unflatten_fields
 from app.ai.bao.proposals import (
     ProposalAttachmentUnavailableError,
+    ProposalCapacityExceededError,
     product_field_values,
     product_update_model,
     register_proposal_with_attachments,
@@ -147,6 +148,12 @@ def _proposal_result(
             status="needs_input",
             missing_fields=["add_photo_refs"],
             warnings=["photo_attachment_unavailable: reattach the files"],
+        )
+    except ProposalCapacityExceededError:
+        # Capacity refusal inside an already started stream: a structured
+        # unavailable result, never a new HTTP status.
+        return ToolResult[EditResult](
+            status="unavailable", warnings=["service_overloaded"]
         )
     from app.ai.bao.proposal_state import view_of
 

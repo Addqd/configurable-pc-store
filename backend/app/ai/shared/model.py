@@ -23,7 +23,11 @@ from pydantic_ai.providers.deepseek import DeepSeekProvider
 from pydantic_ai.settings import ModelSettings
 
 from app.ai.shared.concurrency import capacity
-from app.ai.shared.run_context import ModelRequestGate, current_model_call
+from app.ai.shared.run_context import (
+    ModelRequestGate,
+    current_execution_domain,
+    current_model_call,
+)
 from app.core.security import get_settings
 from app.services.errors import ServiceUnavailableError
 
@@ -108,7 +112,10 @@ class CountingModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        async with capacity.providers.slot():
+        # The domain of this provider call comes from the trusted execution
+        # context of the running request, so a saturated storefront population
+        # can never consume the reserved administrative provider capacity.
+        async with capacity.providers.slot(current_execution_domain()):
             self._prepare_attempt(stream=False)
             return await self.wrapped.request(
                 messages, model_settings, model_request_parameters
@@ -122,7 +129,7 @@ class CountingModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[Any] | None = None,
     ) -> AsyncGenerator[Any]:
-        async with capacity.providers.slot():
+        async with capacity.providers.slot(current_execution_domain()):
             self._prepare_attempt(stream=True)
             async with self.wrapped.request_stream(
                 messages, model_settings, model_request_parameters, run_context

@@ -239,7 +239,13 @@ def _transition(
         with _session(session_factory) as db:
             actor = _load_actor(db, admin)
             try:
-                outcome = _execute(db, record, actor, action)
+                # Material used by this operation is pinned for its whole
+                # duration, so expiration cleanup can never invalidate the
+                # bytes of an apply or restore that already started.
+                with attachment_store.pin(
+                    [*record.attachments, *record.recovery_attachments], record.owner
+                ):
+                    outcome = _execute(db, record, actor, action)
             except ConflictError as error:
                 db.rollback()
                 outcome = _Outcome(

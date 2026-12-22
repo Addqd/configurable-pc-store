@@ -7,7 +7,9 @@ in `app.ai.bao.execution` and is reached exclusively from the protected
 administrative HTTP endpoints after a real click.
 
 Records expire 30 minutes after the last successful change, are bounded in
-number, and are visible only to the administrator that created them.
+number, and are visible only to the administrator that created them. A full
+registry refuses new registrations instead of silently destroying a valid
+existing proposal and the attachment material it still owns.
 """
 
 from __future__ import annotations
@@ -32,9 +34,25 @@ from app.schemas.admin_products import (
     AdminProductUpdate,
     CharacteristicDefinitionsOut,
 )
+from app.services.errors import ServiceError
 
 DEFAULT_TTL_SECONDS = 1800.0
 DEFAULT_MAX_ENTRIES = 256
+
+
+class ProposalCapacityExceededError(ServiceError):
+    """Process-wide proposal registry is full (HTTP 503).
+
+    Expected business-capacity refusal, never an out-of-memory condition: new
+    registration is rejected so valid proposals stay applicable.
+    """
+
+    status_code = 503
+    code = "ai_proposal_capacity_exhausted"
+
+    def __init__(self, message: str = "Proposal registry capacity exhausted") -> None:
+        super().__init__(message)
+
 
 TransitionAction = Literal["apply", "undo", "discard"]
 
@@ -146,7 +164,7 @@ class BAOProposalRegistry:
         self._entries: OrderedDict[str, ProposalRecord] = OrderedDict()
         self._lock = threading.Lock()
         self.expired_reclaimed = 0
-        self.evicted = 0
+        self.rejected = 0
 
     # -- storage ---------------------------------------------------------
 
@@ -176,11 +194,12 @@ class BAOProposalRegistry:
     ) -> ProposalRecord:
         now = time.monotonic()
         with self._lock:
+            # Expired records are reclaimed first; a valid proposal and the
+            # attachment material it owns are never silently destroyed.
             self._cleanup_locked(now)
-            while len(self._entries) >= self._max_entries:
-                _, dropped = self._entries.popitem(last=False)
-                _release_record_attachments(dropped)
-                self.evicted += 1
+            if len(self._entries) >= self._max_entries:
+                self.rejected += 1
+                raise ProposalCapacityExceededError()
             proposal_id = f"bao_{secrets.token_urlsafe(18)}"
             while proposal_id in self._entries:
                 proposal_id = f"bao_{secrets.token_urlsafe(18)}"
@@ -267,7 +286,7 @@ class BAOProposalRegistry:
                 _release_record_attachments(record)
             self._entries.clear()
             self.expired_reclaimed = 0
-            self.evicted = 0
+            self.rejected = 0
 
 
 def _release_record_attachments(record: ProposalRecord) -> None:
@@ -303,7 +322,8 @@ def register_proposal_with_attachments(
     Ownership moves only after the proposal is registered. If any required
     attachment cannot be claimed (missing, expired, foreign, wrong purpose or
     already bound to another proposal), the registration is discarded so normal
-    request cleanup still releases the files.
+    request cleanup still releases the files. A full registry raises
+    `ProposalCapacityExceededError` and claims nothing at all.
     """
     record = bao_proposal_registry.create(
         attachments=attachments,
@@ -318,6 +338,8 @@ def register_proposal_with_attachments(
             proposal_expires_at=record.expires_at,
         )
         if rejected:
+            # All-or-nothing claim: nothing changed owner, the record goes away
+            # and the request keeps its files for normal cleanup.
             bao_proposal_registry.discard(record.proposal_id, record.owner)
             raise ProposalAttachmentUnavailableError(rejected)
     return record
@@ -554,6 +576,7 @@ __all__ = [
     "REVIEW_FIELDS",
     "BAOProposalRegistry",
     "ProposalAttachmentUnavailableError",
+    "ProposalCapacityExceededError",
     "ProposalRecord",
     "TransitionRecord",
     "bao_proposal_registry",

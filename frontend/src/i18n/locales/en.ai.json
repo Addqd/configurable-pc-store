@@ -357,6 +357,8 @@
       "errorProposalExpired": "The proposal is no longer available. Prepare it again.",
       "errorConflict": "The data changed. Refresh the proposal and try again.",
       "errorAttachment": "The attachment was rejected. Check the file.",
+      "errorAttachmentQuota": "Not enough space for new photos. Apply or discard the previous changes.",
+      "errorServiceBusy": "The service is temporarily overloaded. Please try again a little later.",
       "errorNetwork": "No connection to the server. Repeat the request.",
       "errorSpecialist": "One of the specialists failed.",
       "retry": "Retry"

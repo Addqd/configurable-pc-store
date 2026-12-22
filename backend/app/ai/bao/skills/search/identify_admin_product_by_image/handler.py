@@ -14,12 +14,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import Agent, BinaryContent, RunContext
+from starlette.concurrency import run_in_threadpool
 
 from app.ai.bao.attachments import attachment_store
 from app.ai.bao.authorization import require_capability
 from app.ai.bao.dependencies import BAODeps
 from app.ai.bao.references import reference_registry
 from app.ai.bao.schemas import (
+    AdminProductCard,
     Evidence,
     ImageMatches,
     ProductFilters,
@@ -60,6 +62,49 @@ def _tokens(value: str | None) -> list[str]:
     return [
         token for token in re.split(r"[^0-9a-zA-Zа-яА-Я]+", value.casefold()) if token
     ]
+
+
+def _lookup_catalog_candidates(
+    deps: BAODeps,
+    query: str,
+    product_kind: str | None,
+    filters: ProductFilters,
+) -> list[AdminProductCard]:
+    """Blocking catalog lookup executed in a worker thread.
+
+    The session is created, used and closed entirely inside this worker: it is
+    never opened on the event-loop thread and never shared with another request
+    or concurrent task. Only detached, already materialized cards are returned,
+    so the caller keeps no ORM state after the session is closed — on success and
+    on failure alike.
+    """
+    term = query.strip()[:120]
+    if not term:
+        return []
+    candidates: list[AdminProductCard] = []
+    with deps.db_session() as db:
+        listing = product_admin_service.list_products(
+            db,
+            page=1,
+            page_size=MAX_CANDIDATES,
+            q=term,
+            category=filters.category,
+            product_type=filters.product_type,
+            manufacturer=filters.manufacturer,
+            status=filters.status,
+        )
+        candidates = [card_from_summary(item) for item in listing.items]
+        if not candidates and product_kind:
+            fallback = product_admin_service.list_products(
+                db,
+                page=1,
+                page_size=MAX_CANDIDATES,
+                q=product_kind[:120],
+                category=filters.category,
+                status=filters.status,
+            )
+            candidates = [card_from_summary(item) for item in fallback.items]
+    return candidates
 
 
 async def identify_admin_product_by_image(
@@ -132,30 +177,18 @@ async def identify_admin_product_by_image(
     query = " ".join(part for part in (recognized.brand, recognized.model) if part) or (
         recognized.product_kind or ""
     )
-    candidates = []
+    candidates: list[AdminProductCard] = []
     if query.strip():
-        with deps.db_session() as db:
-            listing = product_admin_service.list_products(
-                db,
-                page=1,
-                page_size=MAX_CANDIDATES,
-                q=query.strip()[:120],
-                category=filters.category,
-                product_type=filters.product_type,
-                manufacturer=filters.manufacturer,
-                status=filters.status,
-            )
-            candidates = [card_from_summary(item) for item in listing.items]
-            if not candidates and recognized.product_kind:
-                fallback = product_admin_service.list_products(
-                    db,
-                    page=1,
-                    page_size=MAX_CANDIDATES,
-                    q=recognized.product_kind[:120],
-                    category=filters.category,
-                    status=filters.status,
-                )
-                candidates = [card_from_summary(item) for item in fallback.items]
+        # Blocking SQLAlchemy work never runs on the event loop: the lookup is
+        # executed in a worker thread with its own short-lived session while the
+        # vision request itself stays asynchronous.
+        candidates = await run_in_threadpool(
+            _lookup_catalog_candidates,
+            deps,
+            query,
+            recognized.product_kind,
+            filters,
+        )
 
     model_tokens = _tokens(recognized.model)
     brand_tokens = _tokens(recognized.brand)

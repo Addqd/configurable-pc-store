@@ -20,6 +20,8 @@ from typing import Any, ClassVar, Protocol
 
 from pydantic_ai.exceptions import ModelAPIError
 
+from app.ai.shared.concurrency import UXO_DOMAIN, ExecutionDomain
+
 
 class ModelBudgetExceededError(ModelAPIError):
     """Raised before any provider dispatch when an explicit budget is reached."""
@@ -108,6 +110,10 @@ class ModelCallDiagnostics:
 
     run_id: str
     agent: str
+    #: Trusted server-derived domain of the request this call belongs to. It
+    #: decides whether the reserved administrative provider capacity may be used
+    #: and is never derived from client input.
+    domain: ExecutionDomain = UXO_DOMAIN
     stage: str = "model_request"
     # Provider attempts of THIS specialist/stage context.
     request_seq: int = 0
@@ -222,6 +228,12 @@ def current_model_call() -> ModelCallDiagnostics | None:
     return _MODEL_CALL.get()
 
 
+def current_execution_domain() -> ExecutionDomain:
+    """Domain of the model call in progress; storefront by default."""
+    diagnostics = _MODEL_CALL.get()
+    return diagnostics.domain if diagnostics is not None else UXO_DOMAIN
+
+
 def reset_model_call_context(
     token: contextvars.Token[ModelCallDiagnostics | None],
 ) -> None:
@@ -234,6 +246,7 @@ __all__ = [
     "ModelCallDiagnostics",
     "ModelRequestGate",
     "RunContextInfo",
+    "current_execution_domain",
     "current_model_call",
     "reset_model_call_context",
     "set_model_call_context",

@@ -16,7 +16,11 @@ from pydantic_ai import RunContext
 from app.ai.bao.authorization import require_capability
 from app.ai.bao.dependencies import BAODeps
 from app.ai.bao.proposal_state import build_changes, view_of
-from app.ai.bao.proposals import bao_proposal_registry, review_field_values
+from app.ai.bao.proposals import (
+    ProposalCapacityExceededError,
+    bao_proposal_registry,
+    review_field_values,
+)
 from app.ai.bao.references import product_ids_of, reference_registry
 from app.ai.bao.schemas import (
     EditResult,
@@ -128,18 +132,27 @@ def _prepare_create(
         "displayed_at": validated.displayed_at,
     }
     changes = build_changes("review.create", {}, after)
-    record = bao_proposal_registry.create(
-        owner=deps.owner_scope,
-        operation="review.create",
-        target=ProposalTarget(kind="review", title=product.name, product_id=product.id),
-        changes=changes,
-        payload={
-            "product_id": product.id,
-            "review": validated.model_dump(mode="json", exclude_none=True),
-        },
-        before={},
-        after={"new_review": after},
-    )
+    try:
+        record = bao_proposal_registry.create(
+            owner=deps.owner_scope,
+            operation="review.create",
+            target=ProposalTarget(
+                kind="review", title=product.name, product_id=product.id
+            ),
+            changes=changes,
+            payload={
+                "product_id": product.id,
+                "review": validated.model_dump(mode="json", exclude_none=True),
+            },
+            before={},
+            after={"new_review": after},
+        )
+    except ProposalCapacityExceededError:
+        # Capacity refusal inside an already started stream: a structured
+        # unavailable result instead of a new HTTP status.
+        return ToolResult[EditResult](
+            status="unavailable", warnings=["service_overloaded"]
+        )
     view = view_of(record, "ready")
     ref = reference_registry.register(
         kind="proposal",
@@ -259,22 +272,27 @@ def _prepare_update(
     requires_confirmation = (
         "store_reply" in changed and before.get("store_reply") is not None
     )
-    proposal = bao_proposal_registry.create(
-        owner=deps.owner_scope,
-        operation="review.update",
-        target=ProposalTarget(
-            kind="review",
-            title=f"{product.name}: review #{review_row.id}",
-            product_id=product.id,
-            review_id=review_row.id,
-        ),
-        changes=changes,
-        payload={"product_id": product.id, "review_id": review_row.id},
-        before={f"review:{review_row.id}": before},
-        after={f"review:{review_row.id}": after},
-        versions={f"review:{review_row.id}": review_row.updated_at},
-        note="replaces_an_existing_shop_reply" if requires_confirmation else None,
-    )
+    try:
+        proposal = bao_proposal_registry.create(
+            owner=deps.owner_scope,
+            operation="review.update",
+            target=ProposalTarget(
+                kind="review",
+                title=f"{product.name}: review #{review_row.id}",
+                product_id=product.id,
+                review_id=review_row.id,
+            ),
+            changes=changes,
+            payload={"product_id": product.id, "review_id": review_row.id},
+            before={f"review:{review_row.id}": before},
+            after={f"review:{review_row.id}": after},
+            versions={f"review:{review_row.id}": review_row.updated_at},
+            note="replaces_an_existing_shop_reply" if requires_confirmation else None,
+        )
+    except ProposalCapacityExceededError:
+        return ToolResult[EditResult](
+            status="unavailable", warnings=["service_overloaded"]
+        )
     view = view_of(proposal, "ready")
     ref = reference_registry.register(
         kind="proposal",

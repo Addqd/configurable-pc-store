@@ -194,4 +194,88 @@ describe('BAO admin chat request serialization', () => {
       ),
     ).rejects.toEqual(new AdminChatError('forbidden', 403))
   })
+
+  it('keeps the machine code of an attachment capacity refusal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              code: 'ai_attachment_quota_exceeded',
+              detail: 'Attachment quota exceeded',
+            }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    )
+    await expect(
+      streamAdminChat(
+        {
+          text: 'Добавь это фото к товару',
+          runId: 'run-quota',
+          threadId: 'thread-quota',
+          history: [],
+          context: {},
+          locale: 'ru',
+          purpose: 'publish',
+          attachments: [],
+        },
+        new AbortController().signal,
+        () => {},
+      ),
+    ).rejects.toEqual(new AdminChatError('ai_attachment_quota_exceeded', 429))
+  })
+
+  it('presents owner quota and process capacity refusals with dedicated messages', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ code: 'ai_attachment_quota_exceeded', detail: 'quota' }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    )
+    useAdminChatStore.getState().send({ text: 'Добавь это фото к товару' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    expect(useAdminChatStore.getState().messages[1].errorKey).toBe(
+      'admin.ai.errorAttachmentQuota',
+    )
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              code: 'ai_attachment_capacity_exhausted',
+              detail: 'capacity',
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    )
+    useAdminChatStore.getState().send({ text: 'Покажи продажи' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    const messages = useAdminChatStore.getState().messages
+    expect(messages[messages.length - 1].errorKey).toBe('admin.ai.errorServiceBusy')
+
+    // The existing run-capacity refusal keeps its own message.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ code: 'ai_capacity_exceeded', detail: 'busy' }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          ),
+      ),
+    )
+    useAdminChatStore.getState().send({ text: 'Покажи продажи' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    const finalMessages = useAdminChatStore.getState().messages
+    expect(finalMessages[finalMessages.length - 1].errorKey).toBe('admin.ai.errorBusy')
+  })
 })

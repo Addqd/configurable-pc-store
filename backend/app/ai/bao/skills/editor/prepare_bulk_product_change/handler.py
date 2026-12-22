@@ -11,7 +11,11 @@ from pydantic_ai import RunContext
 from app.ai.bao.authorization import require_capability
 from app.ai.bao.dependencies import BAODeps
 from app.ai.bao.proposal_state import build_changes
-from app.ai.bao.proposals import bao_proposal_registry, product_field_values
+from app.ai.bao.proposals import (
+    ProposalCapacityExceededError,
+    bao_proposal_registry,
+    product_field_values,
+)
 from app.ai.bao.references import product_ids_of, reference_registry
 from app.ai.bao.schemas import (
     BulkOperation,
@@ -162,20 +166,27 @@ def prepare_bulk_product_change(
         f"product:{item['product_id']}": datetime.fromisoformat(item["version"])
         for item in items
     }
-    proposal = bao_proposal_registry.create(
-        owner=deps.owner_scope,
-        operation="product.bulk",
-        target=ProposalTarget(
-            kind="bulk",
-            title=f"bulk {operation.op} {operation.field}",
-            product_ids=[item["product_id"] for item in items],
-        ),
-        changes=changes,
-        payload={"items": items, "operation": operation.model_dump(mode="json")},
-        before=before_map,
-        after=after_map,
-        versions=versions,
-    )
+    try:
+        proposal = bao_proposal_registry.create(
+            owner=deps.owner_scope,
+            operation="product.bulk",
+            target=ProposalTarget(
+                kind="bulk",
+                title=f"bulk {operation.op} {operation.field}",
+                product_ids=[item["product_id"] for item in items],
+            ),
+            changes=changes,
+            payload={"items": items, "operation": operation.model_dump(mode="json")},
+            before=before_map,
+            after=after_map,
+            versions=versions,
+        )
+    except ProposalCapacityExceededError:
+        # Capacity refusal inside an already started stream stays a structured
+        # unavailable result; the HTTP status is never changed mid-stream.
+        return ToolResult[EditResult](
+            status="unavailable", warnings=["service_overloaded"]
+        )
     from app.ai.bao.proposal_state import view_of
 
     view = view_of(proposal, "ready")
