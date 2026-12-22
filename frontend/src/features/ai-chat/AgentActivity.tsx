@@ -2,10 +2,13 @@ import { useTranslation } from 'react-i18next'
 import { LuChevronDown, LuCircleCheck, LuList, LuX } from 'react-icons/lu'
 import { describeDuration } from './duration'
 import { failureMessageKey } from './failureMessages'
-import type { AgentActivity as AgentActivityRecord, AgentId } from './types'
+import type { AgentActivity as AgentActivityRecord, ChatAgentId } from './types'
+
+/** One activity row of either domain, rendered by the same presentation. */
+type ActivityRecord = Omit<AgentActivityRecord, 'agent'> & { agent: ChatAgentId }
 
 interface AgentActivityProps {
-  activities: readonly AgentActivityRecord[]
+  activities: readonly ActivityRecord[]
   /** Whether the section is open. */
   open: boolean
   /** The run is still producing an answer. */
@@ -87,11 +90,11 @@ function AgentActivityRow({
   activity,
   runFinished,
 }: {
-  activity: AgentActivityRecord
+  activity: ActivityRecord
   runFinished: boolean
 }) {
   const { t } = useTranslation()
-  const agent = activity.agent satisfies AgentId
+  const agent = activity.agent satisfies ChatAgentId
   const deterministic = activity.mode === 'deterministic'
   const preinvoked = activity.mode === 'preinvoked'
   const name = deterministic
@@ -142,7 +145,7 @@ function AgentActivityRow({
   )
 }
 
-function ActivityStateIcon({ state }: { state: AgentActivityRecord['state'] }) {
+function ActivityStateIcon({ state }: { state: ActivityRecord['state'] }) {
   if (state === 'completed') {
     return <LuCircleCheck className="pc-ai-activity__icon" data-state="completed" aria-hidden="true" />
   }

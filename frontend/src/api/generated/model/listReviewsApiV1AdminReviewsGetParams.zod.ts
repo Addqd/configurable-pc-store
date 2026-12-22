@@ -6,6 +6,8 @@
  */
 import * as zod from 'zod';
 
+export const listReviewsApiV1AdminReviewsGetParamsReviewIdOneExclusiveMin = 0;
+
 export const listReviewsApiV1AdminReviewsGetParamsProductIdOneExclusiveMin = 0;
 
 export const listReviewsApiV1AdminReviewsGetParamsPageDefault = 1;
@@ -23,6 +25,7 @@ export const listReviewsApiV1AdminReviewsGetParamsMaxRatingOneMax = 5;
 
 export const listReviewsApiV1AdminReviewsGetParamsSortDefault = `displayed_desc`;
 export const ListReviewsApiV1AdminReviewsGetParams = zod.object({
+  "review_id": zod.union([zod.int().gt(listReviewsApiV1AdminReviewsGetParamsReviewIdOneExclusiveMin),zod.null()]).optional(),
   "product_id": zod.union([zod.int().gt(listReviewsApiV1AdminReviewsGetParamsProductIdOneExclusiveMin),zod.null()]).optional(),
   "page": zod.int().min(1).default(listReviewsApiV1AdminReviewsGetParamsPageDefault),
   "page_size": zod.int().min(1).max(listReviewsApiV1AdminReviewsGetParamsPageSizeMax).default(listReviewsApiV1AdminReviewsGetParamsPageSizeDefault),
@@ -31,6 +34,9 @@ export const ListReviewsApiV1AdminReviewsGetParams = zod.object({
   "source": zod.enum(['all', 'user', 'admin']).default(listReviewsApiV1AdminReviewsGetParamsSourceDefault),
   "min_rating": zod.union([zod.int().min(1).max(listReviewsApiV1AdminReviewsGetParamsMinRatingOneMax),zod.null()]).optional(),
   "max_rating": zod.union([zod.int().min(1).max(listReviewsApiV1AdminReviewsGetParamsMaxRatingOneMax),zod.null()]).optional(),
+  "date_from": zod.union([zod.iso.date(),zod.null()]).optional(),
+  "date_to": zod.union([zod.iso.date(),zod.null()]).optional(),
+  "has_reply": zod.union([zod.boolean(),zod.null()]).optional(),
   "sort": zod.enum(['displayed_desc', 'displayed_asc', 'created_desc', 'created_asc', 'rating_desc', 'rating_asc', 'id_desc', 'id_asc']).default(listReviewsApiV1AdminReviewsGetParamsSortDefault)
 })
 

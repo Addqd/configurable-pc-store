@@ -18,6 +18,7 @@ vi.mock('./adminApi', async () => {
   }
 })
 
+import { AdminChatError } from './adminApi'
 import { useAdminChatStore } from './adminChatStore'
 
 const proposal = {
@@ -103,7 +104,7 @@ describe('BAO administrative chat store', () => {
     expect(updated.kind === 'proposal' && updated.state).toBe('applied')
   })
 
-  it('marks the card as a conflict when the server refuses the transition', async () => {
+  it('marks the card as a conflict only when the server reports a real conflict', async () => {
     streamMock.mockImplementation(async (_body, _signal, onEvent) => {
       onEvent({ type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'delegate_to_editor' })
       onEvent({
@@ -115,11 +116,160 @@ describe('BAO administrative chat store', () => {
     })
     useAdminChatStore.getState().send({ text: 'Снизь цену' })
     await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
-    applyMock.mockRejectedValue(new Error('conflict'))
+    applyMock.mockRejectedValue(new AdminChatError('conflict', 409))
     await useAdminChatStore.getState().applyBlock('bao_1')
     const updated = useAdminChatStore.getState().messages[1].blocks[0]
     expect(updated.kind === 'proposal' && updated.state).toBe('conflict')
     expect(useAdminChatStore.getState().pendingProposalId).toBeNull()
+  })
+
+  it('does not turn an unrelated transition failure into a conflict', async () => {
+    streamMock.mockImplementation(async (_body, _signal, onEvent) => {
+      onEvent({ type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'delegate_to_editor' })
+      onEvent({
+        type: 'TOOL_CALL_RESULT',
+        toolCallId: 'c1',
+        content: JSON.stringify({ status: 'ok', data: { summary: 'Prepared', proposal } }),
+      })
+      onEvent({ type: 'RUN_FINISHED' })
+    })
+    useAdminChatStore.getState().send({ text: 'Снизь цену' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    applyMock.mockRejectedValue(new AdminChatError('failed', 500))
+    await useAdminChatStore.getState().applyBlock('bao_1')
+    const message = useAdminChatStore.getState().messages[1]
+    expect(message.blocks[0].kind === 'proposal' && message.blocks[0].state).toBe('ready')
+    expect(message.errorKey).toBe('admin.ai.error')
+    expect(useAdminChatStore.getState().pendingProposalId).toBeNull()
+  })
+
+  it('reuses the transition id when the same unresolved network operation is retried', async () => {
+    streamMock.mockImplementation(async (_body, _signal, onEvent) => {
+      onEvent({ type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'delegate_to_editor' })
+      onEvent({
+        type: 'TOOL_CALL_RESULT',
+        toolCallId: 'c1',
+        content: JSON.stringify({ status: 'ok', data: { summary: 'Prepared', proposal } }),
+      })
+      onEvent({ type: 'RUN_FINISHED' })
+    })
+    useAdminChatStore.getState().send({ text: 'Снизь цену' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+
+    // The response is lost: the write may have happened, so the retry must reuse
+    // the original transition key instead of creating a second change.
+    applyMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await useAdminChatStore.getState().applyBlock('bao_1')
+    applyMock.mockResolvedValueOnce({
+      proposal: { ...proposal, state: 'applied', revision: 2, allowed_actions: ['undo'] },
+      duplicate: false,
+      invalidated: ['admin_products'],
+    })
+    await useAdminChatStore.getState().applyBlock('bao_1')
+
+    const first = applyMock.mock.calls[0][1]
+    const second = applyMock.mock.calls[1][1]
+    expect(second).toBe(first)
+
+    // A fresh action after a confirmed result gets a new key.
+    applyMock.mockResolvedValueOnce({
+      proposal: { ...proposal, state: 'undone', revision: 3, allowed_actions: ['apply'] },
+      duplicate: false,
+      invalidated: [],
+    })
+    undoMock.mockResolvedValueOnce({
+      proposal: { ...proposal, state: 'undone', revision: 3, allowed_actions: ['apply'] },
+      duplicate: false,
+      invalidated: [],
+    })
+    await useAdminChatStore.getState().undoBlock('bao_1')
+    expect(undoMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers navigation tool results that produce no specialist activity row', async () => {
+    streamMock.mockImplementation(async (_body, _signal, onEvent) => {
+      onEvent({
+        type: 'TOOL_CALL_START',
+        toolCallId: 'nav1',
+        toolCallName: 'prepare_admin_navigation',
+      })
+      onEvent({
+        type: 'TOOL_CALL_RESULT',
+        toolCallId: 'nav1',
+        content: JSON.stringify({
+          status: 'ok',
+          data: {
+            destination: 'reviews',
+            label_key: 'admin.ai.open_reviews',
+            params: { has_reply: 'false', page: 1 },
+            state: 'ready',
+          },
+        }),
+      })
+      onEvent({ type: 'RUN_FINISHED' })
+    })
+    useAdminChatStore.getState().send({ text: 'Покажи отзывы без ответа' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    const assistant = useAdminChatStore.getState().messages[1]
+    expect(assistant.activities).toHaveLength(0)
+    expect(assistant.blocks[0]).toMatchObject({
+      kind: 'navigation',
+      destination: 'reviews',
+      state: 'ready',
+    })
+  })
+
+  it('marks a specialist failure as failed instead of completed', async () => {
+    streamMock.mockImplementation(async (_body, _signal, onEvent) => {
+      onEvent({ type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'delegate_to_analysis' })
+      onEvent({
+        type: 'TOOL_CALL_RESULT',
+        toolCallId: 'c1',
+        content: JSON.stringify({ status: 'unavailable', warnings: ['specialist_failed'] }),
+      })
+      onEvent({ type: 'RUN_FINISHED' })
+    })
+    useAdminChatStore.getState().send({ text: 'Покажи продажи' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    const assistant = useAdminChatStore.getState().messages[1]
+    expect(assistant.activities[0]).toMatchObject({ agent: 'analysis', state: 'failed' })
+    expect(assistant.errorKey).toBe('admin.ai.errorSpecialist')
+  })
+
+  it('reports a stream that closes without a terminal event', async () => {
+    streamMock.mockImplementation(async (_body, _signal, onEvent) => {
+      onEvent({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Начала отвечать' })
+    })
+    useAdminChatStore.getState().send({ text: 'ты кто' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    const assistant = useAdminChatStore.getState().messages[1]
+    expect(assistant.status).toBe('failed')
+    expect(assistant.errorKey).toBe('admin.ai.errorStream')
+    expect(assistant.retryable).toBe(true)
+  })
+
+  it('classifies capacity and permission failures of the chat request', async () => {
+    streamMock.mockRejectedValueOnce(new AdminChatError('busy', 429))
+    useAdminChatStore.getState().send({ text: 'Покажи продажи' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    expect(useAdminChatStore.getState().messages[1].errorKey).toBe('admin.ai.errorLimit')
+
+    streamMock.mockRejectedValueOnce(new AdminChatError('forbidden', 403))
+    useAdminChatStore.getState().send({ text: 'Покажи продажи' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    const messages = useAdminChatStore.getState().messages
+    expect(messages[messages.length - 1].errorKey).toBe('admin.ai.errorForbidden')
+  })
+
+  it('states the attachment purpose explicitly instead of deriving it from the page', async () => {
+    streamMock.mockImplementation(async (_body, _signal, onEvent) => {
+      onEvent({ type: 'RUN_FINISHED' })
+    })
+    useAdminChatStore.getState().send({ text: 'Что за товар на фото' })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    const searchBody = streamMock.mock.calls[0][0] as { purpose: string; attachments: unknown[] }
+    expect(searchBody.purpose).toBe('search')
+    expect(searchBody.attachments).toEqual([])
   })
 
   it('keeps its conversation, thread and proposals separate from the UXO store', async () => {

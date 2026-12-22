@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
@@ -7,6 +7,7 @@ import {
 } from 'react-icons/fi'
 import {
   useDeleteUserApiV1AdminUsersUserIdDelete,
+  useGetUserApiV1AdminUsersUserIdGet,
   useListUsersApiV1AdminUsersGet,
   useUpdateUserApiV1AdminUsersUserIdPatch,
 } from '../../api/generated/client'
@@ -53,6 +54,7 @@ export function AdminUsersPage() {
   const role = readEnum(searchParams, 'role', ROLES, 'all')
   const status = readEnum(searchParams, 'status', STATUSES, 'all')
   const sort = readEnum<AdminUserSort>(searchParams, 'sort', USER_SORTS, 'created_desc')
+  const focusUserId = readPositiveInt(searchParams, 'focus_user_id', 0)
 
   const users = useListUsersApiV1AdminUsersGet({
     page,
@@ -99,6 +101,12 @@ export function AdminUsersPage() {
 
   /** Open state of the discard confirmation (#10). */
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+
+  // A linked user is resolved by id, independently of the current page.
+  const focusedUser = useGetUserApiV1AdminUsersUserIdGet(focusUserId, {
+    query: { enabled: focusUserId > 0, retry: false },
+  })
+  const focusedOpenedRef = useRef<number | null>(null)
   const discardTitleId = useDialogTitleId('admin-user-discard-dialog')
   /** The role control is live only for an owner editing a non-owner account. */
   const roleEditable = session.role === 'owner' && editing !== null && editing.role !== 'owner'
@@ -174,6 +182,34 @@ export function AdminUsersPage() {
 
   const total = users.data?.total ?? 0
   const totalPages = users.data?.total_pages ?? 1
+
+  // A linked user is opened in the existing detail interface, even when the
+  // record is not part of the current page.
+  useEffect(() => {
+    const detail = focusedUser.data
+    if (!focusUserId || !detail) return
+    if (focusedOpenedRef.current === detail.id) return
+    focusedOpenedRef.current = detail.id
+    updateUser.reset()
+    setEditing({
+      id: detail.id,
+      email: detail.email,
+      username: detail.username,
+      display_name: detail.display_name,
+      avatar_url: detail.avatar_url ?? null,
+      role: detail.role,
+      status: detail.status,
+      blocked_at: detail.blocked_at ?? null,
+      blocked_reason: detail.blocked_reason ?? null,
+      created_at: detail.created_at,
+      updated_at: detail.updated_at,
+    })
+    setRoleValue(detail.role === 'admin' || detail.role === 'owner' ? 'admin' : 'user')
+    setStatusValue(detail.status === 'blocked' ? 'blocked' : 'active')
+    setReason(detail.blocked_reason ?? '')
+    setReasonError(null)
+    setFormError(null)
+  }, [focusUserId, focusedUser.data, updateUser])
   useEffect(() => {
     if (users.data && page > totalPages) {
       setSearchParams((current) => withParams(current, { page: totalPages }), { replace: true })

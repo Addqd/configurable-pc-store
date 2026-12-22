@@ -13,6 +13,7 @@ from app.ai.bao.schemas import (
     Period,
     PeriodComparison,
     ProductDetail,
+    ReviewSet,
     ToolResult,
 )
 from tests.ai.bao.fakes import ctx, deps
@@ -80,6 +81,45 @@ def test_product_navigation_uses_sku_and_exact_id_and_never_the_storefront() -> 
     assert action.params["product_id"] == 42
     assert action.params["status"] == "all"
     assert "/products/" not in str(action.params)
+
+
+def test_unanswered_reviews_open_the_general_review_list_with_the_filter() -> None:
+    deps_value = deps()
+    review_set = ReviewSet(items=[], total=40, page=1, page_size=10, total_pages=4)
+    record = reference_registry.register(
+        kind="review_set",
+        owner=deps_value.owner_scope,
+        payload=review_set,
+        filters={"has_reply": False, "status": "all", "page": 1},
+    )
+    result = prepare_admin_navigation(ctx(deps_value), "reviews", record.ref)
+    action = result.data
+    assert action is not None
+    assert action.state == "ready"
+    assert action.destination == "reviews"
+    assert action.params["has_reply"] is False
+    assert action.params["page"] == 1
+    assert "focus_review_id" not in action.params
+
+
+def test_one_concrete_review_navigation_targets_the_product_editor() -> None:
+    from app.ai.bao.schemas import review_row_from_admin
+    from tests.ai.bao.fakes import review_row
+
+    deps_value = deps()
+    row = review_row_from_admin(review_row(17, product_id=42))
+    review_set = ReviewSet(items=[row], total=1, page=1, page_size=1, total_pages=1)
+    record = reference_registry.register(
+        kind="review_set",
+        owner=deps_value.owner_scope,
+        payload=review_set,
+        filters={"status": "all", "page": 1},
+    )
+    action = prepare_admin_navigation(ctx(deps_value), "reviews", record.ref).data
+    assert action is not None
+    assert action.state == "ready"
+    assert action.params["focus_review_id"] == 17
+    assert action.params["product_id"] == 42
 
 
 def test_unsupported_filter_is_unavailable_instead_of_silently_dropped() -> None:

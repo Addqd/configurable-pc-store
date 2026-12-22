@@ -52,14 +52,23 @@ describe('typed administrative navigation', () => {
     expect(buildAdminNavigationPath('products', { q: '990', url: 'https://evil.test' })).toBeNull()
     expect(buildAdminNavigationPath('products', {})).toBeNull()
     expect(buildAdminNavigationPath('user', {})).toBeNull()
-    expect(buildAdminNavigationPath('reviews', { status: 'all' })).toBeNull()
+    expect(buildAdminNavigationPath('reviews', { url: 'https://evil.test' })).toBeNull()
     expect(buildAdminNavigationPath('analytics_chart', { view: 'products' })).toBeNull()
     expect(buildAdminNavigationPath('analytics_report', { view: 'charts' })).toBeNull()
   })
 
+  it('opens the general review list with the applied filters', () => {
+    const path = buildAdminNavigationPath('reviews', { has_reply: false, status: 'all' })
+    expect(path).not.toBeNull()
+    const url = new URL(path as string, 'https://store.test')
+    expect(url.pathname).toBe('/admin/reviews')
+    expect(url.searchParams.get('has_reply')).toBe('false')
+    expect(url.searchParams.get('status')).toBe('all')
+  })
+
   it('opens a concrete review inside the product editor', () => {
     const path = buildAdminNavigationPath('reviews', { product_id: 42, focus_review_id: 17 })
-    expect(path).toBe('/admin/reviews?product_id=42&focus_review_id=17&page=1')
+    expect(path).toBe('/admin/products/42/edit?tab=reviews&focus_review_id=17')
   })
 
   it('opens one user without putting a contact into the address', () => {

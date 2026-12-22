@@ -111,6 +111,7 @@ def _utc(value: datetime) -> datetime:
 def list_reviews(
     db: Session,
     *,
+    review_id: int | None = None,
     product_id: int | None = None,
     page: int = 1,
     page_size: int = 20,
@@ -125,6 +126,9 @@ def list_reviews(
     sort: str = DEFAULT_SORT,
 ) -> AdminPaginatedReviewsOut:
     statement = select(Review.id).outerjoin(User, User.id == Review.user_id)
+    if review_id is not None:
+        # Address one concrete review even when it is outside the first page.
+        statement = statement.where(Review.id == review_id)
     if product_id is not None:
         statement = statement.where(Review.product_id == product_id)
     if status == "published":

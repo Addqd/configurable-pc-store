@@ -22,6 +22,12 @@ export type Slot = (typeof BUILDER_SLOTS)[number]
 /** The three specialised agents of UXO. Only actually invoked ones are shown. */
 export type AgentId = 'catalog' | 'builder' | 'value'
 
+/** Specialist identity of the administrative assistant (BAO). */
+export type BaoAgentId = 'search' | 'analysis' | 'editor'
+
+/** Every specialist identity that the shared activity presentation can label. */
+export type ChatAgentId = AgentId | BaoAgentId
+
 export type ChatRole = 'user' | 'assistant'
 
 /** Closed = only the launcher is visible, compact = floating window, expanded = centred dialog. */

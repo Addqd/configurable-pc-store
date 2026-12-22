@@ -1,4 +1,4 @@
-import type { AgentId } from './types'
+import type { ChatAgentId } from './types'
 
 /**
  * Safe typed failure categories of a specialist run.
@@ -57,7 +57,7 @@ const AUTH = new Set(['authorization_error', 'unauthorized'])
 
 export function failureCategory(
   kind: string | null | undefined,
-  agent: AgentId,
+  agent: ChatAgentId,
   recovered = false,
 ): FailureCategory {
   const value = (kind ?? '').trim()
@@ -88,7 +88,7 @@ export function failureCategory(
 /** Localization key of the accurate failure reason for one activity row. */
 export function failureMessageKey(
   kind: string | null | undefined,
-  agent: AgentId,
+  agent: ChatAgentId,
   recovered = false,
 ): string {
   return `ai_chat.failure.${failureCategory(kind, agent, recovered)}`

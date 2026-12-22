@@ -13,6 +13,8 @@ export const listProductsApiV1AdminProductsGetParamsPageSizeMax = 100;
 
 export const listProductsApiV1AdminProductsGetParamsQOneMax = 120;
 
+export const listProductsApiV1AdminProductsGetParamsProductIdOneExclusiveMin = 0;
+
 export const listProductsApiV1AdminProductsGetParamsCategoryOneMax = 64;
 
 export const listProductsApiV1AdminProductsGetParamsProductTypeOneMax = 80;
@@ -25,6 +27,7 @@ export const ListProductsApiV1AdminProductsGetParams = zod.object({
   "page": zod.int().min(1).default(listProductsApiV1AdminProductsGetParamsPageDefault),
   "page_size": zod.int().min(1).max(listProductsApiV1AdminProductsGetParamsPageSizeMax).default(listProductsApiV1AdminProductsGetParamsPageSizeDefault),
   "q": zod.union([zod.string().max(listProductsApiV1AdminProductsGetParamsQOneMax),zod.null()]).optional(),
+  "product_id": zod.union([zod.int().gt(listProductsApiV1AdminProductsGetParamsProductIdOneExclusiveMin),zod.null()]).optional(),
   "category": zod.union([zod.string().max(listProductsApiV1AdminProductsGetParamsCategoryOneMax),zod.null()]).optional(),
   "product_type": zod.union([zod.string().max(listProductsApiV1AdminProductsGetParamsProductTypeOneMax),zod.null()]).optional(),
   "manufacturer": zod.union([zod.string().max(listProductsApiV1AdminProductsGetParamsManufacturerOneMax),zod.null()]).optional(),

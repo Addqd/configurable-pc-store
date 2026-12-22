@@ -8,8 +8,6 @@ application session factory.
 
 from __future__ import annotations
 
-import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -19,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.bao.authorization import AdminIdentity
 from app.ai.bao.schemas import BaoChatContext
+from app.ai.shared.budget import RunBudgetBase
 from app.ai.shared.run_context import RunContextInfo
 
 SessionFactory = Callable[[], Session]
@@ -45,88 +44,22 @@ class DelegationRejected(RuntimeError):
 
 
 @dataclass
-class BAOBudget:
-    """Bounded execution budget of one administrator request."""
+class BAOBudget(RunBudgetBase):
+    """Bounded execution budget of one administrator request.
+
+    Shares the aggregate accounting contract of `app.ai.shared.budget` so the
+    shared model wrapper (`app.ai.shared.model.CountingModel`) charges every real
+    provider attempt with the same deadline, reserved-time and request-ceiling
+    semantics as the storefront domain.
+    """
 
     timeout_seconds: float = 90.0
     max_total_requests: int = 40
     max_total_tool_calls: int = 80
     max_delegations: int = 3
-    started_at: float = field(default_factory=time.monotonic)
-    requests_used: int = 0
-    tool_calls_used: int = 0
-    delegations: dict[str, str] = field(default_factory=dict)
-    _lock: threading.Lock = field(
-        default_factory=threading.Lock, repr=False, compare=False
-    )
-
-    def elapsed(self) -> float:
-        return time.monotonic() - self.started_at
-
-    def remaining(self) -> float:
-        return max(0.0, self.timeout_seconds - self.elapsed())
-
-    def expired(self) -> bool:
-        return self.remaining() <= 0.0
 
     def reserve_delegation(self, target: str) -> None:
-        with self._lock:
-            if self.remaining() <= 0.0:
-                raise DelegationRejected(
-                    "deadline_exceeded", "Run time budget exceeded"
-                )
-            state = self.delegations.get(target)
-            if state == "failed":
-                raise DelegationRejected(
-                    "already_failed",
-                    f"The {target} specialist already failed in this run",
-                )
-            if state in ("running", "succeeded"):
-                raise DelegationRejected(
-                    "already_attempted", f"The {target} specialist was already invoked"
-                )
-            if len(self.delegations) >= self.max_delegations:
-                raise DelegationRejected(
-                    "budget_exceeded", "Specialist delegation budget exceeded"
-                )
-            self.delegations[target] = "running"
-
-    def complete_delegation(self, target: str, *, success: bool) -> None:
-        with self._lock:
-            if self.delegations.get(target) == "running":
-                self.delegations[target] = "succeeded" if success else "failed"
-
-    def charge_tool_call(self) -> int:
-        with self._lock:
-            if self.tool_calls_used >= self.max_total_tool_calls:
-                raise RuntimeError(
-                    "Aggregate tool call budget for this request reached"
-                )
-            self.tool_calls_used += 1
-            return self.tool_calls_used
-
-    def charge_model_request(self) -> int:
-        with self._lock:
-            if self.remaining() <= 0.0:
-                raise RuntimeError("Run deadline exceeded")
-            if self.requests_used >= self.max_total_requests:
-                raise RuntimeError(
-                    "Aggregate model request budget for this request reached"
-                )
-            self.requests_used += 1
-            return self.requests_used
-
-    def snapshot(self) -> dict[str, Any]:
-        with self._lock:
-            return {
-                "requests_used": self.requests_used,
-                "max_total_requests": self.max_total_requests,
-                "tool_calls_used": self.tool_calls_used,
-                "max_total_tool_calls": self.max_total_tool_calls,
-                "remaining_seconds": round(self.remaining(), 2),
-                "elapsed_seconds": round(self.elapsed(), 2),
-                "delegations": dict(self.delegations),
-            }
+        self._reserve_slot(target, DelegationRejected)
 
 
 @dataclass
@@ -172,6 +105,21 @@ class BAODeps:
 
     def remember(self, agent: str, key: str, value: Any) -> None:
         self.results[(agent, key)] = value
+
+    def remember_navigation(self, result: Any) -> None:
+        """Keep every verified navigation action of this run, in creation order.
+
+        Navigation is an orchestrator tool (not a specialist delegation), so its
+        results must be delivered separately from the specialist activity rows.
+        """
+        existing = self.results.get(("orchestrator", "navigation"))
+        items = list(existing) if isinstance(existing, list) else []
+        items.append(result)
+        self.results[("orchestrator", "navigation")] = items
+
+    def navigation_results(self) -> list[Any]:
+        existing = self.results.get(("orchestrator", "navigation"))
+        return list(existing) if isinstance(existing, list) else []
 
     def recall(self, agent: str, key: str) -> Any | None:
         return self.results.get((agent, key))

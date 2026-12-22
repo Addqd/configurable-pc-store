@@ -49,6 +49,27 @@
       "failed": "Failed"
     },
     "agents": {
+      "search": {
+        "name": "Search Agent",
+        "pending": "Waiting to start.",
+        "running": "Searching products, reviews and users.",
+        "completed": "Returned verified links.",
+        "failed": "The search failed."
+      },
+      "analysis": {
+        "name": "Analysis Agent",
+        "pending": "Waiting to start.",
+        "running": "Calculating store metrics.",
+        "completed": "Prepared a verifiable calculation.",
+        "failed": "The calculation failed."
+      },
+      "editor": {
+        "name": "Editor Agent",
+        "pending": "Waiting to start.",
+        "running": "Preparing the change proposal.",
+        "completed": "Prepared a proposal.",
+        "failed": "The proposal could not be prepared."
+      },
       "catalog": {
         "name": "Catalog Agent",
         "pending": "Waiting to start.",
@@ -324,6 +345,20 @@
       "activityFailed": "failed",
       "error": "Could not get an answer. Please try again.",
       "errorUnauthorized": "The administrator session expired. Sign in again.",
-      "errorBusy": "The assistant is busy. Try again in a few seconds."
+      "errorBusy": "The assistant is busy. Try again in a few seconds.",
+      "errorForbidden": "You do not have permission for this action.",
+      "errorDuplicateRun": "The previous request is still running. Wait for its answer.",
+      "errorInvalidRequest": "The request was rejected. Check the text and attachments.",
+      "errorProvider": "The model service is temporarily unavailable. Please try again.",
+      "errorLimit": "The execution limit of this request was reached.",
+      "errorTimeout": "The request took too long and was stopped.",
+      "errorStream": "The connection was interrupted before the answer finished.",
+      "errorResult": "The answer arrived in an invalid format.",
+      "errorProposalExpired": "The proposal is no longer available. Prepare it again.",
+      "errorConflict": "The data changed. Refresh the proposal and try again.",
+      "errorAttachment": "The attachment was rejected. Check the file.",
+      "errorNetwork": "No connection to the server. Repeat the request.",
+      "errorSpecialist": "One of the specialists failed.",
+      "retry": "Retry"
     }
   }}

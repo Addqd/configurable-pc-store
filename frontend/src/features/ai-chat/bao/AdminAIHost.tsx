@@ -1,16 +1,36 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { LuSparkles } from 'react-icons/lu'
 import { AIChatComposer } from '../AIChatComposer'
 import { AIChatHeader } from '../AIChatHeader'
 import { AIChatLauncher } from '../AIChatLauncher'
-import { MarkdownContent } from '../MarkdownContent'
-import { ThinkingIndicator } from '../ThinkingIndicator'
-import { AIProductCard } from '../AIProductCard'
+import { AIAnswerCard } from '../AIAnswerCard'
+import { AgentActivity } from '../AgentActivity'
+import {
+  ChatAssistantTurn,
+  ChatProductGrid,
+  ChatStatusNote,
+  ChatUserMessage,
+  ChatWelcome,
+} from '../shared/ChatPresentation'
+import { useRevealedText } from '../shared/useRevealedText'
+import { SmoothScrollFollower } from '../scrollFollower'
 import { AdminChangePanel } from './AdminChangePanel'
-import { buildAdminNavigationPath, productCardAdminPath, type AdminNavigationBlock } from './adminNavigation'
-import { useAdminChatStore, type BaoActivity, type BaoBlock, type BaoMessage, type BaoProductCard } from './adminChatStore'
+import {
+  buildAdminNavigationPath,
+  productCardAdminPath,
+  type AdminNavigationBlock,
+} from './adminNavigation'
+import {
+  useAdminChatStore,
+  type BaoBlock,
+  type BaoMessage,
+  type BaoProductCard,
+} from './adminChatStore'
+import type { ChatAttachment, ProductCardModel } from '../types'
 import '../aiChat.css'
 
 const SCRIM_ENTER = { duration: 0.22, ease: 'easeOut' } as const
@@ -18,7 +38,7 @@ const SCRIM_EXIT = { duration: 0.16, ease: 'easeOut' } as const
 const INSTANT = { duration: 0 } as const
 const LAYOUT_TRANSITION = { duration: 0.3, ease: [0.2, 0, 0, 1] } as const
 
-function cardModel(card: BaoProductCard) {
+function cardModel(card: BaoProductCard): ProductCardModel {
   return {
     productId: card.product_id,
     slug: card.slug,
@@ -37,18 +57,6 @@ function cardModel(card: BaoProductCard) {
   }
 }
 
-function ActivityRow({ activity }: { activity: BaoActivity }) {
-  const { t } = useTranslation()
-  return (
-    <li className="pc-ai-activity__row" data-state={activity.state}>
-      <span className="pc-ai-activity__name">{t(`admin.ai.agent_${activity.agent}`)}</span>
-      <span className="pc-ai-activity__status">
-        {t(activity.state === 'completed' ? 'admin.ai.activityDone' : activity.state === 'failed' ? 'admin.ai.activityFailed' : 'admin.ai.activityRunning')}
-      </span>
-    </li>
-  )
-}
-
 function BlockView({
   block,
   pendingProposalId,
@@ -64,27 +72,35 @@ function BlockView({
   const discardBlock = useAdminChatStore((state) => state.discardBlock)
 
   if (block.kind === 'products') {
+    const seen = new Set<number>()
+    const models: ProductCardModel[] = []
+    for (const card of block.products) {
+      if (seen.has(card.product_id)) continue
+      seen.add(card.product_id)
+      models.push(cardModel(card))
+    }
     return (
-      <div className="pc-ai-cards">
-        {block.products.map((card) => (
-          <AIProductCard key={card.product_id} product={cardModel(card)} to={productCardAdminPath(card)} />
-        ))}
-      </div>
+      <ChatProductGrid title={t('ai_chat.products.title')} products={models} />
     )
   }
   if (block.kind === 'navigation') {
     const navigation = block as AdminNavigationBlock
-    const path = navigation.state === 'ready' ? buildAdminNavigationPath(navigation.destination, navigation.params) : null
+    const path =
+      navigation.state === 'ready'
+        ? buildAdminNavigationPath(navigation.destination, navigation.params)
+        : null
     if (!path) return null
     return (
-      <button
-        type="button"
-        className="pc-ai-navigation"
-        data-testid={`admin-navigation-${navigation.destination}`}
-        onClick={() => onNavigate(path)}
-      >
-        {t(navigation.label_key, { defaultValue: t('admin.ai.open_report') })}
-      </button>
+      <div className="pc-ai-admin-actions">
+        <button
+          type="button"
+          className="pc-ai-change__button pc-ai-change__button--primary"
+          data-testid={`admin-navigation-${navigation.destination}`}
+          onClick={() => onNavigate(path)}
+        >
+          {t(navigation.label_key, { defaultValue: t('admin.ai.open_report') })}
+        </button>
+      </div>
     )
   }
   return (
@@ -98,66 +114,130 @@ function BlockView({
   )
 }
 
-function MessageView({
+function BaoAssistantMessage({
   message,
+  anchorActive,
   pendingProposalId,
   onNavigate,
+  onToggleActivities,
+  onRetry,
 }: {
   message: BaoMessage
+  anchorActive: boolean
   pendingProposalId: string | null
   onNavigate: (path: string) => void
+  onToggleActivities: (messageId: string) => void
+  onRetry: (messageId: string) => void
 }) {
   const { t } = useTranslation()
-  if (message.role === 'user') {
-    return (
-      <div className="pc-ai-message pc-ai-message--user" data-role="user">
-        <div className="pc-ai-message__bubble">{message.text}</div>
-      </div>
-    )
-  }
-  return (
-    <div className="pc-ai-message pc-ai-message--assistant" data-role="assistant" data-status={message.status}>
-      {message.activities.length > 0 && (
-        <ul className="pc-ai-activity" aria-live="polite">
-          {message.activities.map((activity) => (
-            <ActivityRow key={activity.id} activity={activity} />
-          ))}
-        </ul>
-      )}
-      {message.status === 'pending' && message.text.length === 0 && (
-        <ThinkingIndicator label={t('admin.ai.thinking')} />
-      )}
-      {message.text.length > 0 && <MarkdownContent content={message.text} />}
-      {message.blocks.map((block, index) => (
-        <BlockView
-          key={`${block.kind}-${index}`}
-          block={block}
-          pendingProposalId={pendingProposalId}
-          onNavigate={onNavigate}
-        />
+  const running = message.status === 'pending'
+  const { displayedText, revealInProgress, shouldReduceMotion } = useRevealedText(
+    message.text,
+    running,
+  )
+  const text = displayedText.trim()
+  const hasVisibleText = text.length > 0
+  const showThinking = running && !hasVisibleText
+  const cardReveal = shouldReduceMotion
+    ? { initial: false as const, transition: { duration: 0 } }
+    : { initial: { opacity: 0 }, transition: { duration: 0.14, ease: 'easeOut' as const } }
+
+  const visibleBlocks = useMemo(
+    () => (running && !hasVisibleText ? [] : message.blocks),
+    [message.blocks, running, hasVisibleText],
+  )
+
+  const activity =
+    message.activities.length > 0 ? (
+      <AgentActivity
+        activities={message.activities}
+        open={message.activitiesOpen}
+        running={running}
+        durationMs={message.durationMs ?? null}
+        onToggle={() => onToggleActivities(message.id)}
+      />
+    ) : null
+
+  const answer = hasVisibleText ? (
+    <AIAnswerCard
+      text={text}
+      running={running}
+      streaming={revealInProgress}
+      showLabel={false}
+    />
+  ) : null
+
+  const blocks = (
+    <>
+      {visibleBlocks.map((block, index) => (
+        <motion.div key={`${block.kind}-${index}`} {...cardReveal} animate={{ opacity: 1 }}>
+          <BlockView
+            block={block}
+            pendingProposalId={pendingProposalId}
+            onNavigate={onNavigate}
+          />
+        </motion.div>
       ))}
-      {message.status === 'failed' && message.errorKey && (
-        <p className="pc-ai-message__error" role="alert">
-          {t(message.errorKey)}
-        </p>
-      )}
-    </div>
+    </>
+  )
+
+  const statusNote =
+    message.status === 'failed' && message.errorKey ? (
+      <ChatStatusNote
+        tone="error"
+        retryLabel={t('admin.ai.retry')}
+        onRetry={message.retryable ? () => onRetry(message.id) : undefined}
+      >
+        {t(message.errorKey)}
+      </ChatStatusNote>
+    ) : message.status === 'cancelled' ? (
+      <ChatStatusNote tone="muted">{t('ai_chat.status.cancelled')}</ChatStatusNote>
+    ) : message.errorKey ? (
+      <ChatStatusNote tone="error">{t(message.errorKey)}</ChatStatusNote>
+    ) : message.status === 'failed' ? (
+      <ChatStatusNote
+        tone="error"
+        retryLabel={t('admin.ai.retry')}
+        onRetry={message.retryable ? () => onRetry(message.id) : undefined}
+      >
+        {t('admin.ai.error')}
+      </ChatStatusNote>
+    ) : null
+
+  return (
+    <ChatAssistantTurn
+      messageId={message.id}
+      anchorActive={anchorActive}
+      showThinking={showThinking}
+      thinkingLabel={t('admin.ai.thinking')}
+      activity={activity}
+      headingLabel={t(running ? 'ai_chat.status.working' : 'ai_chat.name')}
+      answer={answer}
+      blocks={blocks}
+      statusNote={statusNote}
+    />
   )
 }
 
 /**
  * The administrative assistant widget. Mounted once inside the verified admin
  * shell: a guest or a customer never reaches it, and its state is separate from
- * the storefront chat.
+ * the storefront chat. Every visible element comes from the same shared
+ * presentation components the storefront chat uses, so the appearance is
+ * identical apart from the approved administrative differences.
  */
 export function AdminAIHost() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  const queryClient = useQueryClient()
   const shouldReduceMotion = useReducedMotion()
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
-  const [suggestionFocus, setSuggestionFocus] = useState(0)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [suggestionFocus] = useState(0)
+  const [follower] = useState(() => new SmoothScrollFollower())
+  const lastCountRef = useRef(0)
 
   const mode = useAdminChatStore((state) => state.mode)
   const messages = useAdminChatStore((state) => state.messages)
@@ -173,7 +253,16 @@ export function AdminAIHost() {
   const send = useAdminChatStore((state) => state.send)
   const cancel = useAdminChatStore((state) => state.cancel)
   const clear = useAdminChatStore((state) => state.clear)
+  const retry = useAdminChatStore((state) => state.retry)
+  const toggleActivities = useAdminChatStore((state) => state.toggleActivities)
   const refreshProposals = useAdminChatStore((state) => state.refreshProposals)
+  const setQueryClient = useAdminChatStore((state) => state.setQueryClient)
+
+  // Applied proposals must refresh the real administrative queries.
+  useEffect(() => {
+    setQueryClient(queryClient)
+    return () => setQueryClient(null)
+  }, [queryClient, setQueryClient])
 
   const lastPathnameRef = useRef(pathname)
   useEffect(() => {
@@ -189,6 +278,16 @@ export function AdminAIHost() {
     void refreshProposals()
   }, [mode, refreshProposals])
 
+  // Returning to the window reconciles visible proposals with the server state.
+  useEffect(() => {
+    const onFocus = () => {
+      if (useAdminChatStore.getState().mode === 'closed') return
+      void refreshProposals()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refreshProposals])
+
   const handleNavigate = useCallback(
     (path: string) => {
       navigate(path)
@@ -201,10 +300,55 @@ export function AdminAIHost() {
     (text: string) => {
       if (pendingRunId) return
       send({ text, page: pathname })
-      setSuggestionFocus((value) => value + 1)
     },
     [pendingRunId, send, pathname],
   )
+
+  // Shared scroll management: incoming text follows smoothly in reading order,
+  // structured blocks never jump the reader and a manual scroll wins immediately.
+  useEffect(() => {
+    follower.setReducedMotion(shouldReduceMotion ?? false)
+  }, [follower, shouldReduceMotion])
+
+  useEffect(() => {
+    const element = scrollerRef.current
+    if (!element) return
+    follower.setAnchorResolver(
+      () => element.querySelector<HTMLElement>('[data-ai-reveal-anchor="true"]'),
+    )
+    follower.attach(element)
+    return () => follower.detach()
+  }, [follower])
+
+  useEffect(() => {
+    const element = scrollerRef.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => follower.noteContentChanged())
+    observer.observe(element)
+    for (const child of Array.from(element.children)) observer.observe(child)
+    return () => observer.disconnect()
+  }, [follower, messages.length, mode])
+
+  useEffect(() => {
+    const element = scrollerRef.current
+    const grew = messages.length > lastCountRef.current
+    const previous = messages[messages.length - 2]
+    lastCountRef.current = messages.length
+    if (!element) return
+    if (grew && previous?.role === 'user') {
+      const userMessages = element.querySelectorAll<HTMLElement>('.pc-ai-message--user')
+      const turn = userMessages[userMessages.length - 1] ?? null
+      if (turn) {
+        follower.pinTurnStart(turn)
+        return
+      }
+    }
+    follower.follow()
+  }, [follower, messages])
+
+  useEffect(() => {
+    follower.follow()
+  }, [follower, mode])
 
   const suggestions = [
     t('admin.ai.suggestion1'),
@@ -215,6 +359,7 @@ export function AdminAIHost() {
   ]
   const expanded = mode === 'expanded'
   const transition = shouldReduceMotion ? INSTANT : LAYOUT_TRANSITION
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id
 
   return (
     <div className="pc-ai-layer" data-testid="admin-ai-host">
@@ -263,33 +408,44 @@ export function AdminAIHost() {
               subtitleKey="admin.ai.subtitle"
               shield
             />
-            <div className="pc-ai-messages" data-testid="admin-chat-messages">
+            <div
+              ref={scrollerRef}
+              className="pc-ai-messages"
+              data-testid="admin-chat-messages"
+              onScroll={() => follower.handleScroll()}
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions text"
+              aria-label={t('ai_chat.conversation')}
+            >
               {messages.length === 0 ? (
-                <div className="pc-ai-welcome">
-                  <p className="pc-ai-welcome__title">{t('admin.ai.welcome')}</p>
-                  <div className="pc-ai-suggestions">
-                    {suggestions.map((suggestion, index) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        className="pc-ai-suggestion"
-                        data-active={index === suggestionFocus % suggestions.length}
-                        onClick={() => handleSuggestion(suggestion)}
-                      >
-                        {suggestion}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <ChatWelcome
+                  icon={<LuSparkles />}
+                  title={t('admin.ai.welcome')}
+                  suggestions={suggestions}
+                  onSuggestion={handleSuggestion}
+                />
               ) : (
-                messages.map((message) => (
-                  <MessageView
-                    key={message.id}
-                    message={message}
-                    pendingProposalId={pendingProposalId}
-                    onNavigate={handleNavigate}
-                  />
-                ))
+                messages.map((message) =>
+                  message.role === 'user' ? (
+                    <ChatUserMessage
+                      key={message.id}
+                      messageId={message.id}
+                      text={message.text}
+                      attachments={message.attachments}
+                    />
+                  ) : (
+                    <BaoAssistantMessage
+                      key={message.id}
+                      message={message}
+                      anchorActive={message.id === lastAssistantId}
+                      pendingProposalId={pendingProposalId}
+                      onNavigate={handleNavigate}
+                      onToggleActivities={toggleActivities}
+                      onRetry={retry}
+                    />
+                  ),
+                )
               )}
             </div>
             <AIChatComposer
@@ -298,9 +454,9 @@ export function AdminAIHost() {
               onDraftChange={setDraft}
               processing={pendingRunId !== null}
               placeholder={t(expanded ? 'admin.ai.placeholderExpanded' : 'admin.ai.placeholder')}
-              onSend={({ text }) => {
-                if (!text.trim()) return null
-                send({ text, page: pathname })
+              onSend={({ text, attachments }: { text: string; attachments: ChatAttachment[] }) => {
+                if (!text.trim() && attachments.length === 0) return null
+                send({ text, page: pathname, attachments })
                 return null
               }}
               onCancel={cancel}

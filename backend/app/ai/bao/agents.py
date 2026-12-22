@@ -9,6 +9,7 @@ capable function is registered anywhere: the Editor only prepares a proposal.
 from __future__ import annotations
 
 import functools
+import inspect
 from collections.abc import Callable
 from typing import Any
 
@@ -87,21 +88,49 @@ TOOL_NAMES: dict[str, tuple[str, ...]] = {
 }
 
 
-def _recording(role: str, func: Callable[..., Any]) -> Callable[..., Any]:
+def _record(role: str, name: str, ctx: Any, result: Any) -> Any:
     """Remember the last verified tool result of a specialist for the delegation."""
+    if result is not None:
+        ctx.deps.remember(role, "last", result)
+        ctx.deps.remember(role, f"last:{name}", result)
+    return result
 
-    if getattr(func, "__name__", "") == "wrapper":  # pragma: no cover - defensive
+
+def _recording(role: str, func: Callable[..., Any]) -> Callable[..., Any]:
+    """Record the resolved tool result of one specialist handler.
+
+    Handlers may be synchronous (blocking database reads run off the event loop
+    by the framework) or asynchronous. An asynchronous handler is awaited and its
+    resolved value is recorded - a coroutine object is never stored, because the
+    orchestrator reads the recorded result after the specialist run finished.
+    """
+    name = getattr(func, "__name__", "tool")
+    if name == "wrapper":  # pragma: no cover - defensive
         return func
+
+    if inspect.iscoroutinefunction(func):
+
+        @functools.wraps(func)
+        async def async_wrapper(ctx: Any, *args: Any, **kwargs: Any) -> Any:
+            resolved = await func(ctx, *args, **kwargs)
+            return _record(role, name, ctx, resolved)
+
+        return async_wrapper
 
     @functools.wraps(func)
     def wrapper(ctx: Any, *args: Any, **kwargs: Any) -> Any:
         result = func(ctx, *args, **kwargs)
-        if result is not None:
-            ctx.deps.remember(role, "last", result)
-            ctx.deps.remember(role, f"last:{func.__name__}", result)
-        return result
+        if inspect.isawaitable(result):
+            return _await_and_record(role, name, ctx, result)
+        return _record(role, name, ctx, result)
 
     return wrapper
+
+
+async def _await_and_record(role: str, name: str, ctx: Any, awaitable: Any) -> Any:
+    """Await a handler that returned an awaitable and record the resolved value."""
+    resolved = await awaitable
+    return _record(role, name, ctx, resolved)
 
 
 def _base_agent(model: Model, role_prompt: str) -> Agent[BAODeps, str]:

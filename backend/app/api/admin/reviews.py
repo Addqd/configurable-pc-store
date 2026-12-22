@@ -24,6 +24,7 @@ router = APIRouter(tags=["admin: reviews"])
 def list_reviews(
     db: DBSessionDep,
     admin: AdminUserDep,
+    review_id: Annotated[int | None, Query(gt=0)] = None,
     product_id: Annotated[int | None, Query(gt=0)] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -39,6 +40,7 @@ def list_reviews(
 ) -> AdminPaginatedReviewsOut:
     return svc.list_reviews(
         db,
+        review_id=review_id,
         product_id=product_id,
         page=page,
         page_size=page_size,

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FiSearch, FiStar } from 'react-icons/fi'
 import {
@@ -6,9 +6,12 @@ import {
   useGetProductStatsApiV1AdminStatsProductsGet,
 } from '../../api/generated/client'
 import {
-  adminErrorText, formatMoney, formatNumber, formatRating, isoDate, monthsAgoStart, type AdminProductStatsSort,
+  adminErrorText, formatMoney, formatNumber, formatRating, isoDate, monthsAgoStart, MAX_SEARCH_LENGTH,
 } from '../../admin/params'
-import { useDebouncedValue } from '../../utils/useDebouncedValue'
+import {
+  type AnalyticsPatch, type AnalyticsUrlState, type ProductStatsSortValue,
+} from '../../admin/analyticsParams'
+import { useSyncedDraft } from '../../utils/useSyncedDraft'
 import { AdminEmpty, AdminError } from '../../components/admin/AdminFeedback'
 import { AdminInlineValueSkeleton, AdminTableSkeleton } from '../../components/skeletons/AdminSkeletons'
 import { AdminPagination } from '../../components/admin/AdminPagination'
@@ -19,10 +22,7 @@ import {
 import { Select } from '../ui/select'
 
 type Period = 'all' | '6m' | '12m'
-type SortValue = Extract<
-  AdminProductStatsSort,
-  'sold_units_desc' | 'revenue_desc' | 'rating_desc' | 'review_count_desc' | 'name_asc'
->
+type SortValue = ProductStatsSortValue
 
 function rangeFor(period: Period): { date_from?: string; date_to?: string } {
   if (period === 'all') return {}
@@ -30,19 +30,43 @@ function rangeFor(period: Period): { date_from?: string; date_to?: string } {
   return { date_from: monthsAgoStart(months), date_to: isoDate(new Date()) }
 }
 
-export function AnalyticsProducts() {
+/** The preset matching the dates in the address, or a real custom range. */
+function presetFor(state: AnalyticsUrlState): Period | 'custom' {
+  if (!state.dateFrom && !state.dateTo) return 'all'
+  for (const preset of ['6m', '12m'] as const) {
+    const range = rangeFor(preset)
+    if (range.date_from === state.dateFrom && range.date_to === state.dateTo) return preset
+  }
+  return 'custom'
+}
+
+export function AnalyticsProducts({
+  state,
+  onPatch,
+}: {
+  state: AnalyticsUrlState
+  onPatch: (patch: AnalyticsPatch) => void
+}) {
   const { t } = useTranslation()
-  const [period, setPeriod] = useState<Period>('all')
-  const [search, setSearch] = useState('')
-  const query = useDebouncedValue(search, 300)
-  const [category, setCategory] = useState('')
-  const [manufacturer, setManufacturer] = useState('')
-  const [rating, setRating] = useState('')
-  const [sort, setSort] = useState<SortValue>('sold_units_desc')
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(10)
-  const [selected, setSelected] = useState<number | null>(null)
-  const range = useMemo(() => rangeFor(period), [period])
+  const period = presetFor(state)
+  const [searchDraft, setSearchDraft] = useSyncedDraft(state.q, (value) => {
+    onPatch({ q: value, page: 1 })
+  })
+  const query = state.q
+  const category = state.category
+  const manufacturer = state.manufacturer
+  const rating = state.rating
+  const sort: SortValue = state.sort
+  const page = state.page
+  const pageSize = state.pageSize
+  const selected = state.focusProductId > 0 ? state.focusProductId : null
+  const range = useMemo(
+    () =>
+      period === 'custom'
+        ? { date_from: state.dateFrom || undefined, date_to: state.dateTo || undefined }
+        : rangeFor(period),
+    [period, state.dateFrom, state.dateTo],
+  )
 
   const options = useGetProductOptionsApiV1AdminProductOptionsGet()
   const stats = useGetProductStatsApiV1AdminStatsProductsGet({
@@ -61,15 +85,13 @@ export function AnalyticsProducts() {
   const totalPages = stats.data?.total_pages ?? 1
 
   const reset = () => {
-    setSearch('')
-    setCategory('')
-    setManufacturer('')
-    setRating('')
-    setSort('sold_units_desc')
-    setPage(1)
+    onPatch({
+      q: undefined, category: undefined, manufacturer: undefined, min_rating: undefined,
+      sort: undefined, page: 1,
+    })
   }
 
-  const hasFilters = Boolean(search || category || manufacturer || rating) || sort !== 'sold_units_desc'
+  const hasFilters = Boolean(query || category || manufacturer || rating) || sort !== 'sold_units_desc'
 
   return (
     <div>
@@ -82,8 +104,15 @@ export function AnalyticsProducts() {
           <span className="sr-only">{t('admin.analytics.period')}</span>
           <Select
             value={period}
-            onChange={(next) => { setPeriod(next as Period); setPage(1) }}
+            onChange={(next) => {
+              if (next === 'custom') return
+              const nextRange = rangeFor(next as Period)
+              onPatch({ date_from: nextRange.date_from, date_to: nextRange.date_to, page: 1 })
+            }}
             options={[
+              ...(period === 'custom'
+                ? [{ value: 'custom', label: `${state.dateFrom} — ${state.dateTo}` }]
+                : []),
               { value: 'all', label: t('admin.analytics.period_all') },
               { value: '6m', label: t('admin.analytics.period_6m') },
               { value: '12m', label: t('admin.analytics.period_12m') },
@@ -101,8 +130,9 @@ export function AnalyticsProducts() {
         <FiSearch className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" aria-hidden="true" />
         <input
           type="search"
-          value={search}
-          onChange={(event) => { setSearch(event.target.value); setPage(1) }}
+          value={searchDraft}
+          maxLength={MAX_SEARCH_LENGTH}
+          onChange={(event) => setSearchDraft(event.target.value)}
           placeholder={t('admin.analytics.products_search')}
           aria-label={t('admin.analytics.products_search')}
           className={`${adminControl} pl-10`}
@@ -115,7 +145,7 @@ export function AnalyticsProducts() {
           <span className="block">
           <Select
             value={category}
-            onChange={(next) => { setCategory(next); setPage(1) }}
+            onChange={(next) => onPatch({ category: next, page: 1 })}
             options={[
               { value: '', label: t('admin.analytics.all_categories') },
               ...(options.data?.categories ?? []).map(({ category: item }) => ({ value: item.slug, label: item.name })),
@@ -130,7 +160,7 @@ export function AnalyticsProducts() {
           <span className="block">
           <Select
             value={manufacturer}
-            onChange={(next) => { setManufacturer(next); setPage(1) }}
+            onChange={(next) => onPatch({ manufacturer: next, page: 1 })}
             options={[
               { value: '', label: t('admin.analytics.all_manufacturers') },
               ...(options.data?.manufacturers ?? []).map((item) => ({ value: item.slug, label: item.name })),
@@ -145,7 +175,7 @@ export function AnalyticsProducts() {
           <span className="block">
           <Select
             value={rating}
-            onChange={(next) => { setRating(next); setPage(1) }}
+            onChange={(next) => onPatch({ min_rating: next, page: 1 })}
             options={[
               { value: '', label: t('admin.analytics.rating_all') },
               { value: '3', label: t('admin.analytics.rating_30') },
@@ -162,7 +192,7 @@ export function AnalyticsProducts() {
           <span className="block">
           <Select
             value={sort}
-            onChange={(next) => { setSort(next as SortValue); setPage(1) }}
+            onChange={(next) => onPatch({ sort: next, page: 1 })}
             options={[
               { value: 'sold_units_desc', label: t('admin.analytics.sort_sold_desc') },
               { value: 'revenue_desc', label: t('admin.analytics.sort_revenue_desc') },
@@ -229,7 +259,7 @@ export function AnalyticsProducts() {
                       <td className={adminTableCell}>
                         <button
                           type="button"
-                          onClick={() => setSelected(product.id)}
+                          onClick={() => onPatch({ focus_product_id: product.id })}
                           className="text-left text-sm font-semibold text-primary hover:underline"
                           aria-label={t('admin.analytics.open_product', { name: product.name })}
                         >
@@ -257,8 +287,8 @@ export function AnalyticsProducts() {
                 pageSize={pageSize}
                 total={total}
                 totalPages={totalPages}
-                onPageChange={setPage}
-                onPageSizeChange={(size) => { setPageSize(size); setPage(1) }}
+                onPageChange={(next) => onPatch({ page: next })}
+                onPageSizeChange={(size) => onPatch({ page_size: size, page: 1 })}
               />
             </div>
           </>
@@ -269,7 +299,7 @@ export function AnalyticsProducts() {
         productId={selected}
         dateFrom={range.date_from}
         dateTo={range.date_to}
-        onClose={() => setSelected(null)}
+        onClose={() => onPatch({ focus_product_id: undefined })}
       />
     </div>
   )

@@ -301,8 +301,16 @@ def _product_navigation_params(payload: Any, filters: dict[str, Any]) -> dict[st
 def _navigation_params(
     destination: str, record: RefRecord, focus: RefRecord | None
 ) -> dict[str, Any]:
-    payload = record.payload
-    filters = dict(record.filters)
+    return _navigation_params_for(destination, record.payload, record.filters, focus)
+
+
+def _navigation_params_for(
+    destination: str,
+    payload: Any,
+    filters: dict[str, Any],
+    focus: RefRecord | None = None,
+) -> dict[str, Any]:
+    filters = dict(filters)
     if destination == "products":
         return _product_navigation_params(payload, filters)
     if destination == "user":
@@ -502,13 +510,46 @@ def prepare_admin_navigation(
         payload=action,
         filters={"destination": destination},
     ).ref
-    return ToolResult[NavigationAction](
+    result = ToolResult[NavigationAction](
         status="ok" if action.state == "ready" else "unavailable",
         data=action,
         refs=[ref],
         evidence=[Evidence(source="navigation_map", at=datetime.now(UTC))],
         applied_filters={"destination": destination, **action.params},
         warnings=[] if action.state == "ready" else ["unsupported_filter"],
+    )
+    deps.remember_navigation(result)
+    return result
+
+
+def default_reviews_navigation(
+    deps: BAODeps, payload: Any, filters: dict[str, Any]
+) -> ToolResult[NavigationAction] | None:
+    """Typed navigation for a verified review result the model did not turn into a button.
+
+    The destination and the filters come only from the verified server result: the
+    model still chooses the wording of the answer, while an actionable transition to
+    the list it just quoted (or to the concrete review) is always offered.
+    """
+    try:
+        params = _navigation_params_for("reviews", payload, filters, None)
+    except Exception:  # pragma: no cover - defensive: unsupported result shape
+        return None
+    action = build_navigation("reviews", params)
+    if action.state != "ready":
+        return None
+    ref = reference_registry.register(
+        kind="navigation",
+        owner=deps.owner_scope,
+        payload=action,
+        filters={"destination": "reviews"},
+    ).ref
+    return ToolResult[NavigationAction](
+        status="ok",
+        data=action,
+        refs=[ref],
+        evidence=[Evidence(source="navigation_map", at=datetime.now(UTC))],
+        applied_filters={"destination": "reviews", **action.params},
     )
 
 

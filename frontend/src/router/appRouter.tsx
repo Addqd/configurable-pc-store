@@ -17,6 +17,7 @@ import { AdminProductFormPage } from '../pages/admin/AdminProductFormPage'
 import { AdminUsersPage } from '../pages/admin/AdminUsersPage'
 import { AdminAnalyticsPage } from '../pages/admin/AdminAnalyticsPage'
 import { AdminEventsPage } from '../pages/admin/AdminEventsPage'
+import { AdminReviewsPage } from '../pages/admin/AdminReviewsPage'
 
 /**
  * Route table, unchanged in paths and components.
@@ -48,6 +49,7 @@ const routes: RouteObject[] = [
           { path: 'products/new', element: <AdminProductFormPage /> },
           { path: 'products/:productId/edit', element: <AdminProductFormPage /> },
           { path: 'users', element: <AdminUsersPage /> },
+        { path: 'reviews', element: <AdminReviewsPage /> },
           { path: 'analytics', element: <AdminAnalyticsPage /> },
           { path: 'events', element: <AdminEventsPage /> },
         ],

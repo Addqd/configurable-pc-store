@@ -30,7 +30,7 @@ from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.background import BackgroundTask
 from starlette.requests import Request as StarletteRequest
 
-from app.ai.bao.attachments import attachment_store
+from app.ai.bao.attachments import AttachmentPurpose, attachment_store
 from app.ai.bao.authorization import AdminIdentity, BAOForbiddenError
 from app.ai.bao.dependencies import (
     BAOBudget,
@@ -46,7 +46,11 @@ from app.ai.bao.execution import (
     proposal_views,
     undo_transition,
 )
-from app.ai.bao.orchestrator import ORCHESTRATOR_USAGE, get_bao_agent_suite
+from app.ai.bao.orchestrator import (
+    ORCHESTRATOR_USAGE,
+    default_reviews_navigation,
+    get_bao_agent_suite,
+)
 from app.ai.bao.references import reference_registry
 from app.ai.bao.schemas import (
     BaoChatContext,
@@ -55,6 +59,8 @@ from app.ai.bao.schemas import (
     ProposalStateResponse,
     ProposalTransitionRequest,
     ProposalTransitionResponse,
+    ReviewSet,
+    SearchResult,
 )
 from app.ai.bao.stream_events import (
     CUSTOM_RESULT_EVENT,
@@ -223,6 +229,23 @@ def _register_user_lookups(owner: str, text: str) -> tuple[str, list[str]]:
     return redacted, refs
 
 
+def _extract_purpose(run_input: RunAgentInput) -> AttachmentPurpose:
+    """Typed attachment purpose of this request, never derived from the page.
+
+    `context.page` carries the administrative route the administrator currently
+    has open, which says nothing about what an attached photograph is for. The
+    client states the purpose explicitly and an unknown value is refused instead
+    of silently falling back to a different lifetime.
+    """
+    raw = run_input.forwarded_props or {}
+    candidate = raw.get("purpose") if isinstance(raw, dict) else None
+    if candidate is None:
+        return "search"
+    if candidate not in ALLOWED_PURPOSES:
+        raise InvalidInputError("Unsupported attachment purpose")
+    return candidate
+
+
 def _extract_context(run_input: RunAgentInput, locale: str) -> BaoChatContext:
     raw = run_input.forwarded_props or {}
     candidate = raw.get("context") if isinstance(raw, dict) else None
@@ -279,7 +302,7 @@ async def admin_chat(
         current_text, history = _extract_text(run_input)
         locale = "ru"
         context = _extract_context(run_input, locale)
-        purpose = "publish" if context.page == "publish" else "search"
+        purpose = _extract_purpose(run_input)
         if validated:
             if purpose == "search" and len(validated) != 1:
                 raise InvalidInputError("Image search accepts exactly one photograph")
@@ -292,7 +315,7 @@ async def admin_chat(
         for item, image in validated:
             stored = attachment_store.put(
                 owner=identity.owner_scope,
-                purpose=purpose,  # type: ignore[arg-type]
+                purpose=purpose,
                 image=image,
                 filename=item["filename"],
             )
@@ -361,7 +384,8 @@ async def admin_chat(
             {"id": "current", "role": "user", "content": redacted_text},
         ]
         sanitized["forwardedProps"] = {
-            "context": context.model_dump(mode="json", exclude_none=True)
+            "context": context.model_dump(mode="json", exclude_none=True),
+            "purpose": purpose,
         }
         sanitized_body = json.dumps(sanitized).encode("utf-8")
         inner_scope = dict(request.scope)
@@ -433,7 +457,12 @@ async def admin_chat(
 
 
 def _bao_blocks(deps: BAODeps) -> list[dict[str, Any]]:
-    """Verified blocks of the delegations that actually ran in this request."""
+    """Verified blocks of the delegations that actually ran in this request.
+
+    Navigation actions are produced by an orchestrator tool, not by a specialist
+    delegation, so they are emitted from their own recorded results instead of
+    disappearing together with the missing specialist activity row.
+    """
     blocks: list[dict[str, Any]] = []
     for tool_name, agent in (
         ("delegate_to_search", "search"),
@@ -445,7 +474,34 @@ def _bao_blocks(deps: BAODeps) -> list[dict[str, Any]]:
             continue
         for block in blocks_from_tool_result(tool_name, recorded):
             blocks.append({**block, "block_id": f"{tool_name}_{len(blocks)}"})
+    for navigation in deps.navigation_results():
+        for block in blocks_from_tool_result("prepare_admin_navigation", navigation):
+            blocks.append({**block, "block_id": f"navigation_{len(blocks)}"})
+    if not deps.navigation_results():
+        fallback = _reviews_fallback_block(deps)
+        if fallback is not None:
+            blocks.append({**fallback, "block_id": f"navigation_{len(blocks)}"})
     return blocks
+
+
+def _reviews_fallback_block(deps: BAODeps) -> dict[str, Any] | None:
+    """Actionable transition for a verified review result without a model button."""
+    recorded = deps.recall("search", "last")
+    if recorded is None:
+        return None
+    data = getattr(recorded, "data", None)
+    review_set = data.reviews if isinstance(data, SearchResult) else None
+    if not isinstance(review_set, ReviewSet):
+        return None
+    navigation = default_reviews_navigation(
+        deps,
+        review_set,
+        dict(getattr(recorded, "applied_filters", {}) or {}),
+    )
+    if navigation is None:
+        return None
+    blocks = blocks_from_tool_result("prepare_admin_navigation", navigation)
+    return blocks[0] if blocks else None
 
 
 def _with_stream_lifecycle(
@@ -459,14 +515,26 @@ def _with_stream_lifecycle(
         run_id=run_id,
         agent="orchestrator",
         stage="chat",
-        budget=deps.budget,  # type: ignore[arg-type]
+        budget=deps.budget,
     )
 
     async def streaming():
         token = set_model_call_context(diagnostics)
         try:
-            async for chunk in body_iterator:
-                yield chunk
+            try:
+                async for chunk in body_iterator:
+                    yield chunk
+            except Exception as error:
+                # Sanitized diagnostics: run id, agent, stage and the error class
+                # only — never the message, the payload or a provider trace.
+                logger.warning(
+                    "bao_stream_failed run_id=%s agent=orchestrator stage=stream "
+                    "error_class=%s counters=%s",
+                    run_id,
+                    type(error).__name__,
+                    deps.budget.snapshot(),
+                )
+                raise
             blocks = _bao_blocks(deps)
             if blocks:
                 event = CustomEvent(

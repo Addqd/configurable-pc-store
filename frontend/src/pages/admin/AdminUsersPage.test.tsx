@@ -72,6 +72,54 @@ afterEach(() => {
 })
 
 describe('admin users page', () => {
+  it('opens a linked user that is not part of the current page', async () => {
+    const outside = {
+      ...userFixture,
+      id: 777,
+      username: 'deep_user',
+      display_name: 'Пользователь вне страницы',
+      email: 'deep@example.test',
+    }
+    const handler = (url: URL, init: RequestInit) => {
+      const method = init.method ?? 'GET'
+      if (url.pathname === `/api/v1/admin/users/${ownerFixture.id}` && method === 'GET') {
+        return jsonResponse({ ...ownerFixture, counters: { orders: 1, reviews: 2, favorites: 3, saved_builds: 4 } })
+      }
+      if (url.pathname === '/api/v1/admin/users/777' && method === 'GET') {
+        return jsonResponse({ ...outside, counters: { orders: 0, reviews: 0, favorites: 0, saved_builds: 0 } })
+      }
+      if (url.pathname === '/api/v1/admin/users' && method === 'GET') {
+        const size = Number(url.searchParams.get('page_size') ?? 10)
+        if (size === 1) return jsonResponse({ items: [], total: 0, page: 1, page_size: 1, total_pages: 1 })
+        return jsonResponse({ items: [ownerFixture], total: 1, page: 1, page_size: size, total_pages: 1 })
+      }
+      return undefined
+    }
+    const fetchMock = stubAdminFetch({ handler })
+    useAccountStore.setState({ accounts: { [String(ownerFixture.id)]: { account: accountFor(ownerFixture) } }, activeAccountId: String(ownerFixture.id) })
+    render(
+      <MemoryRouter initialEntries={['/admin/users?focus_user_id=777']}>
+        <Routes>
+          <Route path="/admin/users" element={<AdminGate />}>
+            <Route index element={<AdminUsersPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() =>
+      expect(
+        callsTo(fetchMock, '/api/v1/admin/users/777').some(
+          (call) => (call[1] as RequestInit | undefined)?.method === 'GET',
+        ),
+      ).toBe(true),
+    )
+    expect(await screen.findByRole('heading', { name: 'Изменение пользователя' })).toBeTruthy()
+    expect(screen.getByText(/deep@example\.test · ID 777/)).toBeTruthy()
+    // No private contact data is ever placed into the address.
+    expect(screen.queryByText(/focus_user_id/)).toBeNull()
+  })
+
   it('renders the user table, counters and permission boundaries for the owner', async () => {
     setup(ownerFixture)
     expect(await screen.findByText('Иван')).toBeTruthy()

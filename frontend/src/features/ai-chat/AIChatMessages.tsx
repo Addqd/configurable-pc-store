@@ -5,14 +5,18 @@ import { LuSparkles } from 'react-icons/lu'
 import { AIAnswerCard } from './AIAnswerCard'
 import { AIBuildCard } from './AIBuildCard'
 import { AIChangeCard } from './AIChangeCard'
-import { AIProductCard } from './AIProductCard'
 import { AgentActivity } from './AgentActivity'
 import { ApplyPanel } from './ApplyPanel'
 import { CompatibilitySummary } from './CompatibilitySummary'
-import { ThinkingIndicator } from './ThinkingIndicator'
-import { getAttachmentPreviewUrl } from './attachments'
+import {
+  ChatAssistantTurn,
+  ChatProductGrid,
+  ChatStatusNote,
+  ChatUserMessage,
+  ChatWelcome,
+} from './shared/ChatPresentation'
+import { useRevealedText } from './shared/useRevealedText'
 import { SmoothScrollFollower } from './scrollFollower'
-import { useStreamingText } from './streamingText'
 import type { ChatMessage, ChatMode, ProductCardModel } from './types'
 import { useFormatPrice } from '../../utils/useFormatPrice'
 
@@ -140,57 +144,23 @@ function AIChatWelcome({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="pc-ai-welcome">
-      <span className="pc-ai-welcome__icon" aria-hidden="true">
-        <LuSparkles />
-      </span>
-      <p className="pc-ai-welcome__title">{t('ai_chat.welcome.title')}</p>
-      <p className="pc-ai-welcome__text">{t('ai_chat.welcome.text')}</p>
-      <ul className="pc-ai-welcome__suggestions">
-        {suggestions.map((suggestion) => (
-          <li key={suggestion}>
-            <button
-              type="button"
-              className="pc-ai-welcome__suggestion"
-              onClick={() => onSuggestion(suggestion)}
-            >
-              {suggestion}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ChatWelcome
+      icon={<LuSparkles />}
+      title={t('ai_chat.welcome.title')}
+      text={t('ai_chat.welcome.text')}
+      suggestions={suggestions}
+      onSuggestion={onSuggestion}
+    />
   )
 }
 
 function UserMessage({ message }: { message: ChatMessage }) {
-  const { t } = useTranslation()
   return (
-    <div className="pc-ai-message pc-ai-message--user" data-message-id={message.id}>
-      <div className="pc-ai-bubble">
-        {message.attachments.length > 0 && (
-          <ul className="pc-ai-bubble__attachments">
-            {message.attachments.map((attachment) => {
-              const preview = getAttachmentPreviewUrl(attachment.id)
-              return (
-                <li key={attachment.id} className="pc-ai-attachment pc-ai-attachment--sent">
-                  {preview && (
-                    <img className="pc-ai-attachment__preview" src={preview} alt={attachment.name} />
-                  )}
-                  <span className="pc-ai-attachment__name" title={attachment.name}>
-                    {attachment.name}
-                  </span>
-                  {!preview && (
-                    <span className="pc-ai-attachment__note">{t('ai_chat.composer.previewUnavailable')}</span>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        )}
-        {message.text.length > 0 && <p className="pc-ai-bubble__text">{message.text}</p>}
-      </div>
-    </div>
+    <ChatUserMessage
+      messageId={message.id}
+      text={message.text}
+      attachments={message.attachments}
+    />
   )
 }
 
@@ -235,13 +205,12 @@ export function AssistantMessage({
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
   const running = message.status === 'pending'
-  const shouldReduceMotion = useReducedMotion() ?? false
-  // The store keeps the full authoritative text; only the painted prefix is
-  // animated while this answer is streaming in.
-  const displayedText = useStreamingText(message.text, running, shouldReduceMotion)
-  const textRevealInProgress =
-    message.status === 'pending' ||
-    (message.text.length > 0 && displayedText.length < message.text.length)
+  const {
+    displayedText,
+    revealInProgress: textRevealInProgress,
+    settled: textSettled,
+    shouldReduceMotion,
+  } = useRevealedText(message.text, running)
   const cardReveal = shouldReduceMotion
     ? { initial: false as const, transition: { duration: 0 } }
     : { initial: { opacity: 0 }, transition: { duration: 0.14, ease: 'easeOut' as const } }
@@ -264,9 +233,6 @@ export function AssistantMessage({
 
   const text = unchangedText || displayedText.trim()
   const hasVisibleText = text.length > 0
-  const textSettled =
-    message.status !== 'pending' ||
-    (message.text.length > 0 && displayedText.length >= message.text.length)
   // Early structured results are stored but only mounted once the visible
   // explanatory text (or the run completion) coordinates their appearance.
   const structuredReady = textSettled
@@ -307,44 +273,18 @@ export function AssistantMessage({
       changeset.changeset.operation === 'new_build' ||
       changeset.changeset.operation === 'rollback')
 
-  return (
-    <div className="pc-ai-message pc-ai-message--assistant" data-message-id={message.id}>
-      {showThinking && (
-        <ThinkingIndicator label={t('ai_chat.status.thinking')} />
-      )}
+  const answer = hasVisibleText ? (
+    <AIAnswerCard
+      text={text}
+      running={running}
+      streaming={textRevealInProgress}
+      showLabel={false}
+      knownProductNames={products.map((product) => product.name)}
+    />
+  ) : null
 
-      {activity}
-
-      <div className="pc-ai-reveal">
-        <p className="pc-ai-message__label" data-testid="ai-response-heading">
-          <LuSparkles className="pc-ai-message__spark" aria-hidden="true" />
-          <span>{t(running ? 'ai_chat.status.working' : 'ai_chat.name')}</span>
-        </p>
-
-        {hasVisibleText && (
-          <AIAnswerCard
-            text={text}
-            running={running}
-            streaming={textRevealInProgress}
-            showLabel={false}
-            knownProductNames={products.map((product) => product.name)}
-          />
-        )}
-      </div>
-
-      {/**
-       * Dedicated reading anchor immediately after the progressively revealed
-       * assistant text. Structured blocks (build tables, changes, compatibility,
-       * apply actions, product grids, images) mount below it and therefore never
-       * change the text-follow geometry. For a card-only answer the anchor sits
-       * at the beginning of the first relevant card.
-       */}
-      <div
-        className="pc-ai-reveal-anchor"
-        data-ai-reveal-anchor={anchorActive ? 'true' : 'false'}
-        aria-hidden="true"
-      />
-
+  const blocks = (
+    <>
       {proposalVisible && proposal?.kind === 'build_proposal' && (
         <motion.div {...cardReveal} animate={{ opacity: 1 }}>
           <AIBuildCard proposal={proposal.proposal} />
@@ -374,14 +314,9 @@ export function AssistantMessage({
         )}
 
       {products.length > 0 && (
-        <motion.section className="pc-ai-products" {...cardReveal} animate={{ opacity: 1 }}>
-          <h4 className="pc-ai-products__title">{t('ai_chat.products.title')}</h4>
-          <div className="pc-ai-products__grid">
-            {products.map((product) => (
-              <AIProductCard key={product.productId} product={product} />
-            ))}
-          </div>
-        </motion.section>
+        <motion.div {...cardReveal} animate={{ opacity: 1 }}>
+          <ChatProductGrid title={t('ai_chat.products.title')} products={products} />
+        </motion.div>
       )}
 
       {canApplyProposal && proposal?.kind === 'build_proposal' && (
@@ -399,26 +334,37 @@ export function AssistantMessage({
           labelKey="ai_chat.apply.changes"
         />
       )}
+    </>
+  )
 
-      {message.status === 'failed' && (
-        <div className="pc-ai-status-note" data-tone="error" role="status">
-          <p>{t(message.errorKey ?? 'ai_chat.errors.failed')}</p>
-          {message.retryable && onRetryMessage && (
-            <button
-              type="button"
-              className="pc-ai-button pc-ai-button--secondary"
-              onClick={() => onRetryMessage(message.id)}
-            >
-              {t('ai_chat.errors.retry')}
-            </button>
-          )}
-        </div>
-      )}
-      {message.status === 'cancelled' && (
-        <p className="pc-ai-status-note" data-tone="muted" role="status">
-          {t('ai_chat.status.cancelled')}
-        </p>
-      )}
-    </div>
+  const statusNote =
+    message.status === 'failed' ? (
+      <ChatStatusNote
+        tone="error"
+        retryLabel={t('ai_chat.errors.retry')}
+        onRetry={
+          message.retryable && onRetryMessage
+            ? () => onRetryMessage(message.id)
+            : undefined
+        }
+      >
+        {t(message.errorKey ?? 'ai_chat.errors.failed')}
+      </ChatStatusNote>
+    ) : message.status === 'cancelled' ? (
+      <ChatStatusNote tone="muted">{t('ai_chat.status.cancelled')}</ChatStatusNote>
+    ) : null
+
+  return (
+    <ChatAssistantTurn
+      messageId={message.id}
+      showThinking={showThinking}
+      anchorActive={anchorActive}
+      thinkingLabel={t('ai_chat.status.thinking')}
+      activity={activity}
+      headingLabel={t(running ? 'ai_chat.status.working' : 'ai_chat.name')}
+      answer={answer}
+      blocks={blocks}
+      statusNote={statusNote}
+    />
   )
 }

@@ -2227,3 +2227,119 @@
   margin-top: 0.5rem;
   align-self: flex-start;
 }
+/* --------------------------------------------------------------------------
+   Administrative assistant: proposal card and navigation action
+   Reuses the shared chat tokens so the card sits on the same surface as the
+   storefront cards.
+   -------------------------------------------------------------------------- */
+
+.pc-ai-change {
+  display: grid;
+  gap: calc(8px * var(--pc-ai-u));
+  padding: calc(12px * var(--pc-ai-u));
+  border: 1px solid var(--pc-ai-card-border);
+  border-radius: calc(12px * var(--pc-ai-u));
+  background: var(--pc-ai-card-bg);
+}
+
+.pc-ai-change__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(6px * var(--pc-ai-u));
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.pc-ai-change__title {
+  margin: 0;
+  font-size: calc(13px * var(--pc-ai-u));
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.pc-ai-change__state {
+  margin: 0;
+  font-size: calc(11.5px * var(--pc-ai-u));
+  color: var(--color-text-muted);
+}
+
+.pc-ai-change__list {
+  display: grid;
+  gap: calc(6px * var(--pc-ai-u));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-ai-change__row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr);
+  gap: calc(6px * var(--pc-ai-u));
+  align-items: baseline;
+  padding: calc(8px * var(--pc-ai-u));
+  border: 1px solid var(--pc-ai-slot-border);
+  border-radius: calc(9px * var(--pc-ai-u));
+  background: var(--pc-ai-slot-bg);
+  font-size: calc(12px * var(--pc-ai-u));
+  line-height: 1.35;
+}
+
+.pc-ai-change__label {
+  font-size: calc(11.5px * var(--pc-ai-u));
+  color: var(--color-text-muted);
+}
+
+.pc-ai-change__values {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pc-ai-change__before {
+  color: var(--color-text-muted);
+}
+
+.pc-ai-change__after {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.pc-ai-change__note {
+  margin: 0;
+  font-size: calc(11.5px * var(--pc-ai-u));
+  color: var(--color-text-muted);
+}
+
+.pc-ai-change__actions,
+.pc-ai-admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(8px * var(--pc-ai-u));
+}
+
+.pc-ai-change__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--pc-ai-card-border);
+  border-radius: calc(9px * var(--pc-ai-u));
+  background: var(--pc-ai-card-bg);
+  color: var(--color-text-primary);
+  padding: calc(8px * var(--pc-ai-u)) calc(13px * var(--pc-ai-u));
+  font-size: calc(13px * var(--pc-ai-u));
+  font-weight: 600;
+}
+
+.pc-ai-change__button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.pc-ai-change__button--primary {
+  border-color: transparent;
+  background: var(--color-primary);
+  color: #ffffff;
+}
+
+.dark .pc-ai-change__button--primary {
+  color: #08090c;
+}
