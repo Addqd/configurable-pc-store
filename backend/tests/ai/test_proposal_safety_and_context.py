@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from app.ai import agents as agents_module
-from app.ai.authorization import (
+from app.ai.uxo import agents as agents_module
+from app.ai.uxo.authorization import (
     Authorization,
     authorization_violations,
     authorize_request,
@@ -23,10 +23,10 @@ from app.ai.authorization import (
     resolve_reference,
     unchanged_message,
 )
-from app.ai.dependencies import UserIdentity, UXODeps
-from app.ai.guards import RunBudget
-from app.ai.proposal_validation import build_draft_snapshot, validate_proposal
-from app.ai.schemas import (
+from app.ai.uxo.dependencies import UserIdentity, UXODeps
+from app.ai.uxo.guards import RunBudget
+from app.ai.uxo.proposal_validation import build_draft_snapshot, validate_proposal
+from app.ai.uxo.schemas import (
     BuildChange,
     BuildChangeSet,
     BuildDraftInput,
@@ -42,10 +42,10 @@ from app.ai.schemas import (
     ProposedSlot,
     slots_signature,
 )
-from app.ai.skills.builder.build_diff.handler import snapshot_with_slots
-from app.ai.skills.builder.build_upgrade.handler import propose_upgrades
-from app.ai.skills.builder.pc_configuration.handler import construct_build
-from app.ai.skills.orchestrator.intent_routing.handler import classify_intent
+from app.ai.uxo.skills.builder.build_diff.handler import snapshot_with_slots
+from app.ai.uxo.skills.builder.build_upgrade.handler import propose_upgrades
+from app.ai.uxo.skills.builder.pc_configuration.handler import construct_build
+from app.ai.uxo.skills.orchestrator.intent_routing.handler import classify_intent
 from app.schemas.build import VALID_SLOTS
 from tests.ai.fakes import RecordingSessionFactory, product
 
@@ -708,7 +708,7 @@ def _patch_catalog(monkeypatch):
 
 
 def test_structured_validation_errors_are_distinguishable(monkeypatch) -> None:
-    from app.ai import proposal_validation as pv
+    from app.ai.uxo import proposal_validation as pv
 
     _patch_catalog(monkeypatch)
     monkeypatch.setattr(
@@ -718,7 +718,7 @@ def test_structured_validation_errors_are_distinguishable(monkeypatch) -> None:
             overall_status="unknown", checked=True, complete=False
         ),
     )
-    from app.ai.proposals import proposal_registry
+    from app.ai.uxo.proposals import proposal_registry
 
     current_sig = slots_signature(SEVEN_COMPONENTS)
     empty_sig = slots_signature({})
@@ -866,7 +866,7 @@ def test_structured_validation_errors_are_distinguishable(monkeypatch) -> None:
 
 
 def test_validation_rejects_missing_core_fields_with_structured_schema() -> None:
-    from app.ai.proposal_validation import reject_malformed_request
+    from app.ai.uxo.proposal_validation import reject_malformed_request
 
     response = reject_malformed_request(
         ["empty_selection"], code="unauthorized_operation", stage="authorization"

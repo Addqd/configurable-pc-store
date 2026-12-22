@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from app.ai.schemas import BuildChange, BuildChangeSet, ValueEvidence, ValueEvidenceItem
-from app.ai.skills.value.budget_optimization.handler import optimize_within_budget
-from app.ai.skills.value.price_comparison.handler import compare_verified_prices
-from app.ai.skills.value.price_performance.handler import assess_value
-from app.ai.skills.value.tradeoff_explanation.handler import summarize_tradeoffs
-from app.ai.skills.value.upgrade_evaluation.handler import (
+from app.ai.uxo.schemas import (
+    BuildChange,
+    BuildChangeSet,
+    ValueEvidence,
+    ValueEvidenceItem,
+)
+from app.ai.uxo.skills.value.budget_optimization.handler import optimize_within_budget
+from app.ai.uxo.skills.value.price_comparison.handler import compare_verified_prices
+from app.ai.uxo.skills.value.price_performance.handler import assess_value
+from app.ai.uxo.skills.value.tradeoff_explanation.handler import summarize_tradeoffs
+from app.ai.uxo.skills.value.upgrade_evaluation.handler import (
     evaluate_upgrade,
     money_delta,
 )

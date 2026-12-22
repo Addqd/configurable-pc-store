@@ -1,6 +1,6 @@
 """UXO AI HTTP endpoints: AG-UI streaming chat and deterministic proposal validation.
 
-Concurrency policy (process-local, see `app.ai.concurrency`):
+Concurrency policy (process-local, see `app.ai.shared.concurrency`):
 
 * Level A admits at most `ai_max_active_runs` concurrent customer runs with a
   brief bounded admission wait and a bounded waiting list; sustained overload is
@@ -46,20 +46,27 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response
 
-from app.ai.authorization import interpret_operation, resolve_reference
-from app.ai.concurrency import (
+from app.ai.shared.concurrency import (
     CapacityExceededError,
     CapacitySettings,
     RunPermit,
     capacity,
 )
-from app.ai.dependencies import (
+from app.ai.shared.image_input import (
+    MAX_IMAGE_BYTES,
+    ImageValidationError,
+    RequestImage,
+    run_image_processing,
+    validate_image_bytes,
+)
+from app.ai.uxo.authorization import interpret_operation, resolve_reference
+from app.ai.uxo.dependencies import (
     SessionFactory,
     UserIdentity,
     UXODeps,
     get_ai_session_factory,
 )
-from app.ai.guards import (
+from app.ai.uxo.guards import (
     ModelCallDiagnostics,
     RunBudget,
     chat_rate_limiter,
@@ -67,30 +74,23 @@ from app.ai.guards import (
     reset_model_call_context,
     set_model_call_context,
 )
-from app.ai.image_input import (
-    MAX_IMAGE_BYTES,
-    ImageValidationError,
-    RequestImage,
-    run_image_processing,
-    validate_image_bytes,
-)
-from app.ai.orchestrator import (
+from app.ai.uxo.orchestrator import (
     get_agent_suite,
     orchestrator_limits,
     specialist_limits,
     visual_execution_timeout,
 )
-from app.ai.proposal_validation import (
+from app.ai.uxo.proposal_validation import (
     build_draft_snapshot,
     proposal_diagnostics,
     reject_malformed_request,
     slots_from_signature,
     validate_proposal,
 )
-from app.ai.proposals import proposal_registry
-from app.ai.requirements import parse_requirements
-from app.ai.routing import plan_required_execution, wants_visual_product_search
-from app.ai.schemas import (
+from app.ai.uxo.proposals import proposal_registry
+from app.ai.uxo.requirements import parse_requirements
+from app.ai.uxo.routing import plan_required_execution, wants_visual_product_search
+from app.ai.uxo.schemas import (
     ChatRequestContext,
     ForwardedProps,
     ProposalAppliedRequest,
@@ -99,12 +99,14 @@ from app.ai.schemas import (
     ProposalValidationResponse,
     ValueResult,
 )
-from app.ai.skills.catalog.product_search.handler import to_product_reference
-from app.ai.skills.catalog.visual_product_search.handler import (
+from app.ai.uxo.skills.catalog.product_search.handler import to_product_reference
+from app.ai.uxo.skills.catalog.visual_product_search.handler import (
     search_products_by_image as visual_search_handler,
 )
-from app.ai.skills.orchestrator.conversation_management.handler import prepare_context
-from app.ai.value_execution import (
+from app.ai.uxo.skills.orchestrator.conversation_management.handler import (
+    prepare_context,
+)
+from app.ai.uxo.value_execution import (
     build_value_task,
     deterministic_price_execution,
     select_comparison_subjects,

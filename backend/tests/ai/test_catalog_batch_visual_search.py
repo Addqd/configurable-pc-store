@@ -28,23 +28,23 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from starlette.requests import Request as StarletteRequest
 
-from app.ai import agents as agents_module
-from app.ai import image_input
-from app.ai.catalog_references import (
+from app.ai.shared import image_input
+from app.ai.shared.image_input import validate_image_bytes
+from app.ai.uxo import agents as agents_module
+from app.ai.uxo.catalog_references import (
     dedupe_ids,
     load_reference_products,
     resolve_task_reference_ids,
 )
-from app.ai.dependencies import UserIdentity, UXODeps, get_ai_session_factory
-from app.ai.guards import (
+from app.ai.uxo.dependencies import UserIdentity, UXODeps, get_ai_session_factory
+from app.ai.uxo.guards import (
     RateLimitExceededError,
     RunBudget,
     StoredCatalogSet,
     chat_rate_limiter,
 )
-from app.ai.image_input import validate_image_bytes
-from app.ai.orchestrator import _recovered_catalog, build_orchestrator
-from app.ai.schemas import (
+from app.ai.uxo.orchestrator import _recovered_catalog, build_orchestrator
+from app.ai.uxo.schemas import (
     CatalogResult,
     CatalogTask,
     ChatRequestContext,
@@ -55,8 +55,8 @@ from app.ai.schemas import (
     VisualComparisonResult,
     VisualRecognition,
 )
-from app.ai.skills.catalog.visual_product_search import handler as visual
-from app.ai.skills.catalog.visual_product_search.handler import (
+from app.ai.uxo.skills.catalog.visual_product_search import handler as visual
+from app.ai.uxo.skills.catalog.visual_product_search.handler import (
     _COMPARISON_INSTRUCTIONS,
     _RECOGNITION_INSTRUCTIONS,
     search_products_by_image,

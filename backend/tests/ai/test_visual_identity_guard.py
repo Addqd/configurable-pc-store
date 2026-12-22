@@ -16,10 +16,10 @@ from typing import Any
 
 from PIL import Image
 
-from app.ai.dependencies import UXODeps
-from app.ai.guards import RunBudget
-from app.ai.image_input import validate_image_bytes
-from app.ai.schemas import (
+from app.ai.shared.image_input import validate_image_bytes
+from app.ai.uxo.dependencies import UXODeps
+from app.ai.uxo.guards import RunBudget
+from app.ai.uxo.schemas import (
     ChatRequestContext,
     ProductPage,
     ProductReference,
@@ -27,8 +27,8 @@ from app.ai.schemas import (
     VisualComparisonResult,
     VisualRecognition,
 )
-from app.ai.skills.catalog.visual_product_search import handler as visual
-from app.ai.skills.catalog.visual_product_search.handler import _identity_confirmed
+from app.ai.uxo.skills.catalog.visual_product_search import handler as visual
+from app.ai.uxo.skills.catalog.visual_product_search.handler import _identity_confirmed
 from tests.ai.fakes import RecordingSessionFactory
 
 

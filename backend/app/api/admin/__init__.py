@@ -7,7 +7,7 @@ privileges. Role and account status are resolved from the database per request.
 
 from fastapi import APIRouter, Depends
 
-from app.api.admin import events, products, reviews, stats, users
+from app.api.admin import ai, events, products, reviews, stats, users
 from app.api.deps import get_current_admin
 
 router = APIRouter(
@@ -24,3 +24,4 @@ router.include_router(products.router)
 router.include_router(reviews.router)
 router.include_router(events.router)
 router.include_router(stats.router)
+router.include_router(ai.router)

@@ -9,16 +9,16 @@ import zlib
 import pytest
 from PIL import Image, PngImagePlugin
 
-from app.ai import image_input
-from app.ai.dependencies import UserIdentity, UXODeps
-from app.ai.guards import RunBudget
-from app.ai.image_input import (
+from app.ai.shared import image_input
+from app.ai.shared.image_input import (
     ImageValidationError,
     RequestImage,
     normalize_catalog_image,
     validate_image_bytes,
 )
-from app.ai.schemas import ChatRequestContext
+from app.ai.uxo.dependencies import UserIdentity, UXODeps
+from app.ai.uxo.guards import RunBudget
+from app.ai.uxo.schemas import ChatRequestContext
 from tests.ai.fakes import RecordingSessionFactory
 
 

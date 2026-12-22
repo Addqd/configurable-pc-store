@@ -7,21 +7,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.ai.schemas import (
+from app.ai.uxo.schemas import (
     BuildSlots,
     BuildSnapshot,
     CompatibilityReport,
     ComponentRequirements,
 )
-from app.ai.skills.builder.build_diff.handler import diff_builds
-from app.ai.skills.builder.build_review.handler import review_build
-from app.ai.skills.builder.build_rollback.handler import reverse_change_set
-from app.ai.skills.builder.build_upgrade.handler import propose_upgrades
-from app.ai.skills.builder.compatibility_analysis.handler import (
+from app.ai.uxo.skills.builder.build_diff.handler import diff_builds
+from app.ai.uxo.skills.builder.build_review.handler import review_build
+from app.ai.uxo.skills.builder.build_rollback.handler import reverse_change_set
+from app.ai.uxo.skills.builder.build_upgrade.handler import propose_upgrades
+from app.ai.uxo.skills.builder.compatibility_analysis.handler import (
     check_build_selection,
     map_compatibility_result,
 )
-from app.ai.skills.builder.pc_configuration.handler import construct_build
+from app.ai.uxo.skills.builder.pc_configuration.handler import construct_build
 from app.services import compatibility as compatibility_service
 from tests.ai.fakes import deps, product, snapshot, user
 
@@ -152,7 +152,7 @@ def test_construct_build_respects_budget_and_stock() -> None:
 def test_construct_build_apply_mode_replace_all() -> None:
     baseline = snapshot({"cpu": 1, "gpu": 2})
     # Explicit selection through build_proposal_from_selection replaces both.
-    from app.ai.skills.builder.pc_configuration.handler import (
+    from app.ai.uxo.skills.builder.pc_configuration.handler import (
         build_proposal_from_selection,
     )
 

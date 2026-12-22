@@ -20,10 +20,7 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from app.ai import agents as agents_module
-from app.ai import proposal_validation as pv
-from app.ai.agents import assemble_builder_result, build_builder_agent
-from app.ai.concurrency import (
+from app.ai.shared.concurrency import (
     ActiveRunRegistry,
     CapacityExceededError,
     CapacitySettings,
@@ -31,13 +28,16 @@ from app.ai.concurrency import (
     RunAdmission,
     capacity,
 )
-from app.ai.dependencies import UserIdentity, UXODeps, get_ai_session_factory
-from app.ai.guards import RunBudget, chat_rate_limiter
-from app.ai.orchestrator import _recovered_builder, build_orchestrator
-from app.ai.prompt_loader import compose_instructions, load_prompt
-from app.ai.proposals import ProposalRegistry, proposal_registry
-from app.ai.routing import plan_required_execution
-from app.ai.schemas import (
+from app.ai.uxo import agents as agents_module
+from app.ai.uxo import proposal_validation as pv
+from app.ai.uxo.agents import assemble_builder_result, build_builder_agent
+from app.ai.uxo.dependencies import UserIdentity, UXODeps, get_ai_session_factory
+from app.ai.uxo.guards import RunBudget, chat_rate_limiter
+from app.ai.uxo.orchestrator import _recovered_builder, build_orchestrator
+from app.ai.uxo.prompt_loader import compose_instructions, load_prompt
+from app.ai.uxo.proposals import ProposalRegistry, proposal_registry
+from app.ai.uxo.routing import plan_required_execution
+from app.ai.uxo.schemas import (
     BuildDraftInput,
     BuilderResult,
     ChatRequestContext,
@@ -47,8 +47,8 @@ from app.ai.schemas import (
     ToolError,
     slots_signature,
 )
-from app.ai.skills.orchestrator.store_consultation.handler import get_store_info
-from app.ai.value_execution import (
+from app.ai.uxo.skills.orchestrator.store_consultation.handler import get_store_info
+from app.ai.uxo.value_execution import (
     deterministic_price_execution,
     select_comparison_subjects,
 )
@@ -960,7 +960,7 @@ def test_applied_endpoint_requires_token_and_detects_moved_prices(monkeypatch) -
 
 
 def test_unauthorized_target_substitution_is_rejected(monkeypatch) -> None:
-    from app.ai.schemas import BuildItemRef, ProposalValidationRequest
+    from app.ai.uxo.schemas import BuildItemRef, ProposalValidationRequest
 
     proposal_registry.reset()
     signature = slots_signature({})

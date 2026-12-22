@@ -13,18 +13,18 @@ from __future__ import annotations
 from decimal import Decimal
 from types import SimpleNamespace
 
-from app.ai.catalog_references import (
+from app.ai.uxo.catalog_references import (
     load_reference_products,
     resolve_task_reference_ids,
 )
-from app.ai.dependencies import UXODeps
-from app.ai.orchestrator import (
+from app.ai.uxo.dependencies import UXODeps
+from app.ai.uxo.orchestrator import (
     _inferred_reference_source,
     _wants_known_components,
     _wants_previous_configuration,
 )
-from app.ai.proposals import proposal_registry
-from app.ai.schemas import (
+from app.ai.uxo.proposals import proposal_registry
+from app.ai.uxo.schemas import (
     BuildDraftInput,
     CatalogTask,
     ChatRequestContext,

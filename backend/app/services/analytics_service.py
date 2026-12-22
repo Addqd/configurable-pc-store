@@ -19,13 +19,18 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     Category,
+    Characteristic,
     Manufacturer,
     Product,
+    ProductCharacteristic,
+    ProductImage,
     ProductType,
     Review,
     SaleLineFact,
 )
 from app.schemas.admin_stats import (
+    AdminAssortmentReportOut,
+    AdminAssortmentRowOut,
     AdminComparisonTimelineOut,
     AdminOverviewOut,
     AdminPaginatedProductStatsOut,
@@ -778,3 +783,373 @@ def comparison_timeline(
             for product_id in selected
         ],
     )
+
+
+# ── Assortment audit (shared by BAO chat and the administrative report) ──────
+
+ASSORTMENT_KINDS: tuple[str, ...] = (
+    "low_stock",
+    "low_sales",
+    "missing_images",
+    "missing_description",
+    "missing_characteristics",
+)
+
+
+def assortment_audit(
+    db: Session,
+    *,
+    kind: str,
+    threshold: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    q: str | None = None,
+    category: str | None = None,
+    manufacturer: str | None = None,
+    active: str = "all",
+    page: int = 1,
+    page_size: int = 20,
+) -> AdminAssortmentReportOut:
+    """One bounded server-side selection for low stock, weak sales or card gaps.
+
+    The sales aggregate is filtered by the interval *before* it is joined to the
+    catalog, so products with zero sales inside the interval are never dropped.
+    Filters are applied before pagination; `threshold` is mandatory for the two
+    numeric audits and is never guessed here.
+    """
+    if kind not in ASSORTMENT_KINDS:
+        raise InvalidInputError("Unknown assortment audit kind")
+    if kind in ("low_stock", "low_sales") and (threshold is None or threshold < 0):
+        raise InvalidInputError("threshold is required for this audit")
+    if date_from and date_to and date_to < date_from:
+        raise InvalidInputError("date_to must not be earlier than date_from")
+
+    sub = _product_stats_query(
+        date_from=date_from,
+        date_to=date_to,
+        q=q,
+        category=category,
+        manufacturer=manufacturer,
+    )
+    statement = select(
+        sub.c.id,
+        sub.c.slug,
+        sub.c.sku,
+        sub.c.name,
+        sub.c.category,
+        sub.c.manufacturer,
+        sub.c.is_active,
+        Product.price,
+        Product.stock_quantity,
+        sub.c.sold_units,
+        sub.c.revenue,
+    ).join(Product, Product.id == sub.c.id)
+
+    if active == "active":
+        statement = statement.where(sub.c.is_active.is_(True))
+    elif active == "inactive":
+        statement = statement.where(sub.c.is_active.is_(False))
+
+    if kind == "low_stock":
+        statement = statement.where(Product.stock_quantity <= int(threshold or 0))
+    elif kind == "low_sales":
+        statement = statement.where(sub.c.sold_units <= int(threshold or 0))
+    elif kind == "missing_images":
+        statement = statement.where(
+            ~select(ProductImage.id)
+            .where(ProductImage.product_id == Product.id)
+            .exists()
+        )
+    elif kind == "missing_description":
+        statement = statement.where(
+            func.trim(func.coalesce(Product.description, "")) == ""
+        )
+    else:
+        statement = statement.where(
+            select(Characteristic.id)
+            .join(ProductType, ProductType.category_id == Characteristic.category_id)
+            .where(
+                ProductType.id == Product.product_type_id,
+                Characteristic.is_required.is_(True),
+                ~select(ProductCharacteristic.product_id)
+                .where(
+                    ProductCharacteristic.product_id == Product.id,
+                    ProductCharacteristic.characteristic_id == Characteristic.id,
+                )
+                .exists(),
+            )
+            .exists()
+        )
+
+    total = int(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
+    order_column = (
+        Product.stock_quantity.asc()
+        if kind == "low_stock"
+        else sub.c.sold_units.asc()
+        if kind == "low_sales"
+        else sub.c.id.asc()
+    )
+    rows = db.execute(
+        statement.order_by(order_column, sub.c.id.asc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    ).all()
+    missing_names = (
+        _missing_characteristic_names(db, [int(row.id) for row in rows])
+        if kind == "missing_characteristics"
+        else {}
+    )
+    items: list[AdminAssortmentRowOut] = []
+    for row in rows:
+        detail = ""
+        if kind == "low_stock":
+            detail = f"stock={int(row.stock_quantity)}"
+        elif kind == "low_sales":
+            detail = f"sold_units={int(row.sold_units or 0)}"
+        elif kind == "missing_images":
+            detail = "no_images"
+        elif kind == "missing_description":
+            detail = "no_description"
+        elif kind == "missing_characteristics":
+            detail = ", ".join(missing_names.get(int(row.id), []))
+        items.append(
+            AdminAssortmentRowOut(
+                id=int(row.id),
+                slug=row.slug,
+                sku=row.sku,
+                name=row.name,
+                category=row.category,
+                manufacturer=row.manufacturer,
+                is_active=bool(row.is_active),
+                price=money(row.price),
+                stock_quantity=int(row.stock_quantity or 0),
+                sold_units=int(row.sold_units or 0),
+                revenue=money(row.revenue),
+                detail=detail,
+            )
+        )
+    return AdminAssortmentReportOut(
+        kind=kind,
+        threshold=threshold,
+        date_from=date_from,
+        date_to=date_to,
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=max(1, (total + page_size - 1) // page_size),
+    )
+
+
+def _missing_characteristic_names(
+    db: Session, product_ids: list[int]
+) -> dict[int, list[str]]:
+    """Names of the required characteristic definitions absent for each product."""
+    if not product_ids:
+        return {}
+    products = db.execute(
+        select(Product.id, ProductType.category_id)
+        .join(ProductType, ProductType.id == Product.product_type_id)
+        .where(Product.id.in_(product_ids))
+    ).all()
+    category_by_product = {int(pid): int(cid) for pid, cid in products}
+    categories = sorted(set(category_by_product.values()))
+    if not categories:
+        return {}
+    required_rows = db.execute(
+        select(Characteristic.category_id, Characteristic.id, Characteristic.name)
+        .where(
+            Characteristic.category_id.in_(categories),
+            Characteristic.is_required.is_(True),
+        )
+        .order_by(Characteristic.sort_order, Characteristic.id)
+    ).all()
+    present_rows = db.execute(
+        select(
+            ProductCharacteristic.product_id, ProductCharacteristic.characteristic_id
+        ).where(ProductCharacteristic.product_id.in_(product_ids))
+    ).all()
+    present: dict[int, set[int]] = {}
+    for product_id, characteristic_id in present_rows:
+        present.setdefault(int(product_id), set()).add(int(characteristic_id))
+    result: dict[int, list[str]] = {}
+    for product_id, category_id in category_by_product.items():
+        have = present.get(product_id, set())
+        result[product_id] = [
+            name
+            for category, characteristic_id, name in required_rows
+            if int(category) == category_id and int(characteristic_id) not in have
+        ]
+    return result
+
+
+# ── Composed administrative report (same calculations as the BAO tools) ──────
+
+
+def _review_aggregate(
+    db: Session,
+    *,
+    product_id: int | None,
+    date_from: date | None,
+    date_to: date | None,
+) -> dict[str, Any]:
+    from app.models import Review
+
+    statement = select(
+        func.count(Review.id),
+        func.avg(Review.rating),
+        func.count(Review.id).filter(Review.store_reply.is_(None)),
+    ).where(*_review_filters(date_from, date_to))
+    if product_id is not None:
+        statement = statement.where(Review.product_id == product_id)
+    count, average, unreplied = db.execute(statement).one()
+    return {
+        "review_count": int(count or 0),
+        "average_rating": round(float(average or 0), 2),
+        "unreplied_count": int(unreplied or 0),
+    }
+
+
+def admin_report(
+    db: Session,
+    *,
+    sections: Sequence[str],
+    date_from: date | None = None,
+    date_to: date | None = None,
+    base_from: date | None = None,
+    base_to: date | None = None,
+    category: str | None = None,
+    manufacturer: str | None = None,
+    product_ids: Sequence[int] = (),
+    threshold: int | None = None,
+    audit_kind: str | None = None,
+    metric: str = "revenue",
+) -> dict[str, Any]:
+    """Aggregate the already verified calculations into one reproducible report.
+
+    Every section is computed by the same service functions the BAO analysis tools
+    use. A section that cannot be calculated is reported as `unavailable` instead
+    of being silently dropped or zero-filled.
+    """
+    requested = list(
+        dict.fromkeys(
+            section.strip().lower() for section in sections if section.strip()
+        )
+    )
+    if not requested:
+        requested = ["sales_overview"]
+    result: dict[str, Any] = {
+        "date_from": date_from.isoformat() if date_from else None,
+        "date_to": date_to.isoformat() if date_to else None,
+        "base_from": base_from.isoformat() if base_from else None,
+        "base_to": base_to.isoformat() if base_to else None,
+        "metric": metric,
+        "category": category,
+        "manufacturer": manufacturer,
+        "product_ids": [int(pid) for pid in product_ids],
+        "sections": [],
+    }
+    for section in requested:
+        try:
+            if section in ("sales_overview", "overview", "sales"):
+                data = overview(db, date_from=date_from, date_to=date_to).model_dump(
+                    mode="json"
+                )
+            elif section in ("period_comparison", "comparison", "periods"):
+                if not (base_from and base_to and date_from and date_to):
+                    raise InvalidInputError("comparison requires both periods")
+                current = overview(db, date_from=date_from, date_to=date_to)
+                base = overview(db, date_from=base_from, date_to=base_to)
+                current_value = _metric_of(current, metric)
+                base_value = _metric_of(base, metric)
+                change = current_value - base_value
+                percent = None
+                if base_value != 0:
+                    percent = (change / base_value * 100).quantize(Decimal("0.01"))
+                data = {
+                    "metric": metric,
+                    "baseline_value": str(base_value),
+                    "current_value": str(current_value),
+                    "absolute_change": str(change),
+                    "percent_change": None if percent is None else str(percent),
+                    "baseline": {
+                        "date_from": base.date_from.isoformat()
+                        if base.date_from
+                        else None,
+                        "date_to": base.date_to.isoformat() if base.date_to else None,
+                    },
+                    "current": {
+                        "date_from": current.date_from.isoformat()
+                        if current.date_from
+                        else None,
+                        "date_to": current.date_to.isoformat()
+                        if current.date_to
+                        else None,
+                    },
+                }
+            elif section in ("product_performance", "products", "performance"):
+                if product_ids:
+                    if len(product_ids) == 1:
+                        data = product_stats_detail(
+                            db,
+                            int(product_ids[0]),
+                            date_from=date_from,
+                            date_to=date_to,
+                        ).model_dump(mode="json")
+                    else:
+                        data = comparison_timeline(
+                            db,
+                            [int(pid) for pid in product_ids],
+                            date_from=date_from,
+                            date_to=date_to,
+                        ).model_dump(mode="json")
+                else:
+                    data = product_stats(
+                        db,
+                        page=1,
+                        page_size=20,
+                        category=category,
+                        manufacturer=manufacturer,
+                        date_from=date_from,
+                        date_to=date_to,
+                    ).model_dump(mode="json")
+            elif section in ("assortment", "audit"):
+                data = assortment_audit(
+                    db,
+                    kind=audit_kind or "low_stock",
+                    threshold=threshold,
+                    date_from=date_from,
+                    date_to=date_to,
+                    category=category,
+                    manufacturer=manufacturer,
+                ).model_dump(mode="json")
+            elif section in ("reviews", "review"):
+                product_id = int(product_ids[0]) if len(product_ids) == 1 else None
+                data = _review_aggregate(
+                    db, product_id=product_id, date_from=date_from, date_to=date_to
+                )
+            else:
+                raise InvalidInputError("Unknown report section")
+            result["sections"].append(
+                {"section": section, "status": "ok", "data": data}
+            )
+        except (InvalidInputError, NotFoundError) as error:
+            result["sections"].append(
+                {
+                    "section": section,
+                    "status": "unavailable",
+                    "data": {},
+                    "reason": getattr(error, "message", None) or "invalid_request",
+                }
+            )
+    return result
+
+
+def _metric_of(summary: AdminOverviewOut, metric: str) -> Decimal:
+    if metric == "revenue":
+        return money(summary.revenue)
+    if metric == "completed_orders":
+        return Decimal(summary.completed_orders)
+    if metric == "sold_units":
+        return Decimal(summary.sold_units)
+    raise InvalidInputError("Unknown sales metric")

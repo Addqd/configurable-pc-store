@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -122,3 +122,53 @@ class AdminComparisonTimelineOut(BaseModel):
     date_to: date | None = None
     granularity: AdminStatsGranularity = "month"
     series: list[AdminProductTimelineOut] = []
+
+
+class AdminAssortmentRowOut(BaseModel):
+    """One product of an assortment audit (shared by chat and page)."""
+
+    id: int
+    slug: str
+    sku: str | None = None
+    name: str
+    category: str
+    manufacturer: str
+    is_active: bool
+    price: Decimal
+    stock_quantity: int
+    sold_units: int = 0
+    revenue: Decimal = Decimal("0.00")
+    detail: str = ""
+
+
+class AdminAssortmentReportOut(BaseModel):
+    kind: str
+    threshold: int | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    items: list[AdminAssortmentRowOut] = []
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
+    total_pages: int = 1
+
+
+class AdminReportSectionOut(BaseModel):
+    """One verified section of a composed report; `unavailable` is explicit."""
+
+    section: str
+    status: Literal["ok", "unavailable"]
+    data: dict[str, Any] = {}
+    reason: str | None = None
+
+
+class AdminReportOut(BaseModel):
+    date_from: str | None = None
+    date_to: str | None = None
+    base_from: str | None = None
+    base_to: str | None = None
+    metric: str = "revenue"
+    category: str | None = None
+    manufacturer: str | None = None
+    product_ids: list[int] = []
+    sections: list[AdminReportSectionOut] = []

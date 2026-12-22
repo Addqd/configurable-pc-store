@@ -11,15 +11,15 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from app.ai.dependencies import UXODeps
-from app.ai.guards import RunBudget, StoredCatalogSet
-from app.ai.image_input import RequestImage
-from app.ai.orchestrator import (
+from app.ai.shared.image_input import RequestImage
+from app.ai.uxo.dependencies import UXODeps
+from app.ai.uxo.guards import RunBudget, StoredCatalogSet
+from app.ai.uxo.orchestrator import (
     _allowed_value_targets,
     _recovered_catalog,
     _recovered_visual,
 )
-from app.ai.schemas import CatalogResult, ChatRequestContext, ToolError
+from app.ai.uxo.schemas import CatalogResult, ChatRequestContext, ToolError
 from tests.ai.fakes import RecordingSessionFactory, product, snapshot
 
 EIGHT_SLOTS = {
@@ -169,7 +169,7 @@ def test_visual_recovery_only_uses_verified_visual_results() -> None:
 def test_visual_recognition_failure_recovers_as_honest_no_results() -> None:
     deps = _deps(message="Найди похожую видеокарту", has_image=True)
     assert deps.results is not None
-    from app.ai.schemas import VisualSearchSummary
+    from app.ai.uxo.schemas import VisualSearchSummary
 
     deps.results.put(
         "catalog",

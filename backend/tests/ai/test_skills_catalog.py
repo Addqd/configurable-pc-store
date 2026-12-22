@@ -5,20 +5,20 @@ from __future__ import annotations
 from decimal import Decimal
 from types import SimpleNamespace
 
-from app.ai.schemas import (
+from app.ai.uxo.schemas import (
     CatalogSearchFilters,
     FilterCriteria,
     RecommendationRequirements,
 )
-from app.ai.skills.catalog.product_filtering.handler import filter_candidates
-from app.ai.skills.catalog.product_identification.handler import (
+from app.ai.uxo.skills.catalog.product_filtering.handler import filter_candidates
+from app.ai.uxo.skills.catalog.product_identification.handler import (
     resolve_product_identity,
 )
-from app.ai.skills.catalog.product_recommendation.handler import rank_candidates
-from app.ai.skills.catalog.product_search.handler import (
+from app.ai.uxo.skills.catalog.product_recommendation.handler import rank_candidates
+from app.ai.uxo.skills.catalog.product_search.handler import (
     search_catalog,
 )
-from app.ai.skills.catalog.specification_analysis.handler import (
+from app.ai.uxo.skills.catalog.specification_analysis.handler import (
     extract_verified_specs,
 )
 from app.services import catalog as catalog_service
@@ -144,7 +144,7 @@ def test_summary_mapping_never_claims_stock() -> None:
         product_type=SimpleNamespace(name="CPU"),
         manufacturer=SimpleNamespace(name="M"),
     )
-    from app.ai.skills.catalog.product_search.handler import reference_from_summary
+    from app.ai.uxo.skills.catalog.product_search.handler import reference_from_summary
 
     ref = reference_from_summary(summary)
     assert ref.availability == "unknown"

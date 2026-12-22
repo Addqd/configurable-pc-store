@@ -20,17 +20,18 @@ from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from app.ai import proposal_validation as pv
-from app.ai.authorization import interpret_operation
-from app.ai.concurrency import (
+from app.ai.shared.concurrency import (
     ActiveRunRegistry,
     CapacityExceededError,
     ProviderCallGate,
     RunAdmission,
     capacity,
 )
-from app.ai.dependencies import UXODeps
-from app.ai.guards import (
+from app.ai.shared.model import CountingModel
+from app.ai.uxo import proposal_validation as pv
+from app.ai.uxo.authorization import interpret_operation
+from app.ai.uxo.dependencies import UXODeps
+from app.ai.uxo.guards import (
     ModelCallDiagnostics,
     ModelRequestGate,
     RunBudget,
@@ -38,10 +39,9 @@ from app.ai.guards import (
     reset_model_call_context,
     set_model_call_context,
 )
-from app.ai.model import CountingModel
-from app.ai.proposals import ProposalRegistry, proposal_registry
-from app.ai.routing import plan_required_execution
-from app.ai.schemas import (
+from app.ai.uxo.proposals import ProposalRegistry, proposal_registry
+from app.ai.uxo.routing import plan_required_execution
+from app.ai.uxo.schemas import (
     BuildItemRef,
     ChatRequestContext,
     CompatibilityReport,
@@ -52,7 +52,7 @@ from app.ai.schemas import (
     ValueResult,
     slots_signature,
 )
-from app.ai.value_execution import (
+from app.ai.uxo.value_execution import (
     deterministic_price_execution,
     verify_value_result,
 )
@@ -683,7 +683,7 @@ def test_counting_model_holds_permit_only_for_provider_call_and_no_charge_on_ref
 
         # Budget exhausted: the next attempt is refused before dispatch and the
         # provider permit is released without charging another request.
-        from app.ai.guards import AggregateBudgetExceededError
+        from app.ai.uxo.guards import AggregateBudgetExceededError
 
         with pytest.raises(AggregateBudgetExceededError):
             asyncio.run(model.request([], None, params))
@@ -975,7 +975,7 @@ def test_run_admission_synthetic_concurrency_levels_and_metrics() -> None:
 def test_stream_failure_releases_run_capacity_through_wrapper() -> None:
     from starlette.responses import Response as StarletteResponse
 
-    from app.ai.orchestrator import orchestrator_limits
+    from app.ai.uxo.orchestrator import orchestrator_limits
     from app.api.ai import _with_run_diagnostics
 
     async def scenario() -> None:

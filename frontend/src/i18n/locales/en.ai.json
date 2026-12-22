@@ -282,5 +282,48 @@
       "suggestion2": "What matters more for 1440p: the processor or the graphics card?",
       "suggestion3": "Put together a quiet build for work"
     }
-  }
-}
+  },
+  "admin": {
+    "ai": {
+      "subtitle": "Administrator assistant",
+      "welcome": "What can I do for the store?",
+      "placeholder": "Ask about products, sales or changes",
+      "placeholderExpanded": "Describe the task: search, analytics or preparing changes",
+      "thinking": "Thinking…",
+      "suggestion1": "Show sales for the last 30 days",
+      "suggestion2": "Which products are running low?",
+      "suggestion3": "Find a product by SKU or photo",
+      "suggestion4": "Show reviews without a reply",
+      "suggestion5": "Help me create a product",
+      "open_products": "Open products",
+      "open_user": "Go to user",
+      "open_reviews": "Open reviews",
+      "open_events": "Open events",
+      "open_chart": "Open chart",
+      "open_report": "Open report",
+      "apply": "Apply",
+      "applyChanges": "Apply changes",
+      "undo": "Undo changes",
+      "restore": "Restore",
+      "discard": "Discard proposal",
+      "stateReady": "Ready to apply",
+      "statePending": "In progress…",
+      "stateApplied": "Already applied",
+      "stateUnchanged": "No changes required",
+      "stateUndone": "Undone",
+      "stateRestorable": "Can be restored",
+      "stateConflict": "Conflict with current data",
+      "statePartial": "Partially applied",
+      "stateExpired": "Proposal expired",
+      "stateDiscarded": "Proposal discarded",
+      "agent_search": "Search agent",
+      "agent_analysis": "Analysis agent",
+      "agent_editor": "Editor agent",
+      "activityRunning": "working",
+      "activityDone": "done",
+      "activityFailed": "failed",
+      "error": "Could not get an answer. Please try again.",
+      "errorUnauthorized": "The administrator session expired. Sign in again.",
+      "errorBusy": "The assistant is busy. Try again in a few seconds."
+    }
+  }}

@@ -14,13 +14,13 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from app.ai.agents import (
+from app.ai.uxo.agents import (
     build_builder_agent,
     classify_exception,
     tool_error_from,
 )
-from app.ai.dependencies import UserIdentity, UXODeps
-from app.ai.guards import (
+from app.ai.uxo.dependencies import UserIdentity, UXODeps
+from app.ai.uxo.guards import (
     AggregateBudgetExceededError,
     DuplicateToolCallError,
     DuplicateToolCallGuard,
@@ -28,17 +28,17 @@ from app.ai.guards import (
     RunDeadlineExceeded,
     RunResultStore,
 )
-from app.ai.orchestrator import (
+from app.ai.uxo.orchestrator import (
     build_orchestrator,
     orchestrator_limits,
     specialist_limits,
 )
-from app.ai.requirements import (
+from app.ai.uxo.requirements import (
     capacity_gb_from_values,
     noise_dba_from_values,
     parse_requirements,
 )
-from app.ai.schemas import (
+from app.ai.uxo.schemas import (
     BuilderResult,
     BuildProposal,
     CatalogResult,
@@ -48,11 +48,11 @@ from app.ai.schemas import (
     RecommendationRequirements,
     ValueResult,
 )
-from app.ai.skills.builder.pc_configuration.handler import (
+from app.ai.uxo.skills.builder.pc_configuration.handler import (
     construct_build,
     repair_incompatible_proposal,
 )
-from app.ai.skills.catalog.product_recommendation.handler import rank_candidates
+from app.ai.uxo.skills.catalog.product_recommendation.handler import rank_candidates
 from tests.ai.fakes import RecordingSessionFactory, product
 
 
@@ -284,7 +284,7 @@ def _fake_settings(**overrides):
 
 
 def _patch_catalog(monkeypatch, details: dict[int, object]) -> None:
-    from app.ai import agents as agents_module
+    from app.ai.uxo import agents as agents_module
     from app.services import catalog as catalog_service
 
     ids = list(details)
@@ -319,7 +319,7 @@ def _patch_catalog(monkeypatch, details: dict[int, object]) -> None:
 
 
 def test_valid_proposal_survives_a_later_execution_limit(monkeypatch) -> None:
-    from app.ai import orchestrator as orchestrator_module
+    from app.ai.uxo import orchestrator as orchestrator_module
 
     _patch_catalog(monkeypatch, {501: _detail(501, price="4500", noise="19 дБА")})
     monkeypatch.setattr(

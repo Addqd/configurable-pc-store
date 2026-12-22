@@ -389,6 +389,7 @@ def list_products(
     page: int = 1,
     page_size: int = 20,
     q: str | None = None,
+    product_id: int | None = None,
     category: str | None = None,
     product_type: str | None = None,
     manufacturer: str | None = None,
@@ -396,6 +397,8 @@ def list_products(
     sort: str = DEFAULT_SORT,
 ) -> AdminPaginatedProductsOut:
     statement = select(Product.id)
+    if product_id is not None:
+        statement = statement.where(Product.id == product_id)
     if q and q.strip():
         pattern = like_pattern(q)
         statement = statement.where(
@@ -451,6 +454,32 @@ def list_products(
 
 def get_product_detail(db: Session, product_id: int) -> AdminProductDetailOut:
     return _detail(db, load_product(db, product_id))
+
+
+def get_products_by_ids(
+    db: Session, product_ids: list[int]
+) -> tuple[list[AdminProductSummaryOut], list[int]]:
+    """Bounded batch lookup of known ids that preserves the requested order.
+
+    One query for any number of ids; ids that no longer exist are reported back
+    instead of being silently replaced by a neighbour.
+    """
+    wanted = list(dict.fromkeys(int(pid) for pid in product_ids if int(pid) > 0))[:50]
+    if not wanted:
+        return [], []
+    rows = db.scalars(
+        select(Product)
+        .where(Product.id.in_(wanted))
+        .options(
+            selectinload(Product.images),
+            selectinload(Product.product_type).selectinload(ProductType.category),
+            selectinload(Product.manufacturer),
+        )
+    ).all()
+    found = {product.id: product for product in rows}
+    ordered = [_summary(found[pid]) for pid in wanted if pid in found]
+    missing = [pid for pid in wanted if pid not in found]
+    return ordered, missing
 
 
 def create_product(

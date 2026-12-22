@@ -27,14 +27,14 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from app.ai import agents as agents_module
-from app.ai.dependencies import UXODeps
-from app.ai.guards import RunBudget
-from app.ai.image_input import validate_image_bytes
-from app.ai.orchestrator import build_orchestrator, visual_execution_timeout
-from app.ai.proposals import proposal_registry
-from app.ai.routing import plan_required_execution, wants_visual_product_search
-from app.ai.schemas import (
+from app.ai.shared.image_input import validate_image_bytes
+from app.ai.uxo import agents as agents_module
+from app.ai.uxo.dependencies import UXODeps
+from app.ai.uxo.guards import RunBudget
+from app.ai.uxo.orchestrator import build_orchestrator, visual_execution_timeout
+from app.ai.uxo.proposals import proposal_registry
+from app.ai.uxo.routing import plan_required_execution, wants_visual_product_search
+from app.ai.uxo.schemas import (
     CatalogResult,
     ChatRequestContext,
     ConversationContext,
@@ -43,7 +43,7 @@ from app.ai.schemas import (
     VisualComparisonResult,
     VisualRecognition,
 )
-from app.ai.skills.catalog.visual_product_search import handler as visual
+from app.ai.uxo.skills.catalog.visual_product_search import handler as visual
 from app.api import ai as ai_api
 from tests.ai.fakes import RecordingSessionFactory, product, snapshot
 
@@ -215,7 +215,7 @@ def test_visual_search_has_priority_over_known_component_reference(
     )
     monkeypatch.setattr(visual, "fetch_references", lambda db, ids: {10: ref})
     monkeypatch.setattr(
-        "app.ai.orchestrator.load_reference_products", forbidden_reference_products
+        "app.ai.uxo.orchestrator.load_reference_products", forbidden_reference_products
     )
 
     def catalog_reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:

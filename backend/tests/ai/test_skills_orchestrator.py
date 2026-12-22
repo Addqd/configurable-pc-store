@@ -6,27 +6,27 @@ import asyncio
 
 import pytest
 
-from app.ai.guards import DelegationBudgetExceeded, RunBudget
-from app.ai.schemas import (
+from app.ai.uxo.guards import DelegationBudgetExceeded, RunBudget
+from app.ai.uxo.schemas import (
     AssistantBlock,
     ChatRequestContext,
 )
-from app.ai.skills.orchestrator.agent_coordination.handler import (
+from app.ai.uxo.skills.orchestrator.agent_coordination.handler import (
     ensure_delegation_allowed,
     execute_plan,
 )
-from app.ai.skills.orchestrator.conversation_management.handler import (
+from app.ai.uxo.skills.orchestrator.conversation_management.handler import (
     history_for_model,
     prepare_context,
 )
-from app.ai.skills.orchestrator.intent_routing.handler import classify_intent
-from app.ai.skills.orchestrator.response_composition.handler import compose_response
-from app.ai.skills.orchestrator.store_consultation.handler import get_store_info
+from app.ai.uxo.skills.orchestrator.intent_routing.handler import classify_intent
+from app.ai.uxo.skills.orchestrator.response_composition.handler import compose_response
+from app.ai.uxo.skills.orchestrator.store_consultation.handler import get_store_info
 from tests.ai.fakes import product
 
 
 def _context(message: str, draft: dict | None = None) -> ChatRequestContext:
-    from app.ai.schemas import BuildDraftInput
+    from app.ai.uxo.schemas import BuildDraftInput
 
     return ChatRequestContext(
         thread_id="t",

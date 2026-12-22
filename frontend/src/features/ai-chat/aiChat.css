@@ -2113,3 +2113,117 @@
   gap: 8px;
   justify-content: flex-end;
 }
+
+/* Administrative assistant (BAO): identical to the shared chat, plus the shield
+   badge on the robot tile, proposal cards and navigation actions. */
+.pc-ai-header__tile {
+  position: relative;
+}
+
+.pc-ai-header__shield {
+  position: absolute;
+  right: -0.25rem;
+  bottom: -0.25rem;
+  width: 0.95rem;
+  height: 0.95rem;
+  padding: 0.12rem;
+  border-radius: 9999px;
+  background: var(--pc-ai-panel-bg, #14171d);
+  color: var(--pc-ai-accent, #67c9ff);
+  box-shadow: 0 0 0 1px var(--pc-ai-border, #252932);
+}
+
+.pc-ai-change {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--pc-ai-border, #252932);
+  border-radius: 0.75rem;
+  background: var(--pc-ai-card-bg, rgba(20, 23, 29, 0.7));
+}
+
+.pc-ai-change__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.pc-ai-change__title {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.pc-ai-change__state {
+  font-size: 0.75rem;
+  color: var(--pc-ai-muted, #9298a5);
+}
+
+.pc-ai-change__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+}
+
+.pc-ai-change__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.pc-ai-change__label {
+  color: var(--pc-ai-muted, #9298a5);
+}
+
+.pc-ai-change__before {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.pc-ai-change__after {
+  font-weight: 600;
+}
+
+.pc-ai-change__note {
+  font-size: 0.78rem;
+  color: var(--pc-ai-muted, #9298a5);
+}
+
+.pc-ai-change__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.pc-ai-change__button,
+.pc-ai-navigation {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--pc-ai-border, #252932);
+  border-radius: 0.6rem;
+  background: transparent;
+  color: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.pc-ai-change__button--primary,
+.pc-ai-navigation {
+  border-color: var(--pc-ai-accent, #67c9ff);
+  color: var(--pc-ai-accent, #67c9ff);
+}
+
+.pc-ai-change__button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pc-ai-navigation {
+  margin-top: 0.5rem;
+  align-self: flex-start;
+}

@@ -12,16 +12,16 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from app.ai import agents as agents_module
-from app.ai import proposal_validation as pv
-from app.ai.agents import build_builder_agent
-from app.ai.dependencies import UserIdentity, UXODeps
-from app.ai.guards import RunBudget
-from app.ai.orchestrator import build_orchestrator, specialist_limits
-from app.ai.prompt_loader import load_prompt
-from app.ai.proposal_validation import validate_proposal
-from app.ai.requirements import parse_requirements
-from app.ai.schemas import (
+from app.ai.uxo import agents as agents_module
+from app.ai.uxo import proposal_validation as pv
+from app.ai.uxo.agents import build_builder_agent
+from app.ai.uxo.dependencies import UserIdentity, UXODeps
+from app.ai.uxo.guards import RunBudget
+from app.ai.uxo.orchestrator import build_orchestrator, specialist_limits
+from app.ai.uxo.prompt_loader import load_prompt
+from app.ai.uxo.proposal_validation import validate_proposal
+from app.ai.uxo.requirements import parse_requirements
+from app.ai.uxo.schemas import (
     BuilderResult,
     BuildItemRef,
     BuildProposal,
@@ -34,7 +34,7 @@ from app.ai.schemas import (
     ProposedSlot,
     slots_signature,
 )
-from app.ai.skills.builder.pc_configuration.handler import (
+from app.ai.uxo.skills.builder.pc_configuration.handler import (
     construct_build,
     repair_incompatible_proposal,
 )
@@ -192,7 +192,7 @@ def test_prompts_define_language_and_formatting_contract() -> None:
 
 def test_builder_instructions_are_composed_from_common_contract() -> None:
     """Every specialist inherits the shared formatting/language contract."""
-    from app.ai.prompt_loader import compose_instructions
+    from app.ai.uxo.prompt_loader import compose_instructions
 
     for role in ("orchestrator.md", "catalog.md", "builder.md", "value.md"):
         composed = compose_instructions(role)
@@ -292,8 +292,8 @@ def _register_guest_proposal(
     budget_max_rub: Decimal | None = None,
 ) -> tuple[str, str]:
     """Register a server-authoritative proposal and return (id, current signature)."""
-    from app.ai.proposals import proposal_registry
-    from app.ai.schemas import slots_signature
+    from app.ai.uxo.proposals import proposal_registry
+    from app.ai.uxo.schemas import slots_signature
     from app.schemas.build import VALID_SLOTS
 
     proposal_registry.reset()
@@ -774,7 +774,7 @@ def test_customer_financial_budget_is_separate_from_agent_execution_limits() -> 
 def test_builder_result_sanitizer_keeps_stored_authoritative_totals(
     monkeypatch,
 ) -> None:
-    from app.ai.orchestrator import _sanitize_builder_result
+    from app.ai.uxo.orchestrator import _sanitize_builder_result
 
     stored = BuildProposal(
         proposal_id="proposal-1",

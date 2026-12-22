@@ -10,7 +10,7 @@ import type { ProductCardModel } from './types'
  * verified category, readable clamped product name, short stored specs, current
  * real price and a link to the actual product page.
  */
-export function AIProductCard({ product }: { product: ProductCardModel }) {
+export function AIProductCard({ product, to }: { product: ProductCardModel; to?: string }) {
   const { t } = useTranslation()
   const formatPrice = useFormatPrice()
   const [imageState, setImageState] = useState<'loading' | 'loaded' | 'error'>('loading')
@@ -27,7 +27,7 @@ export function AIProductCard({ product }: { product: ProductCardModel }) {
 
   return (
     <Link
-      to={product.productUrl || `/products/${product.slug}`}
+      to={to ?? (product.productUrl || `/products/${product.slug}`)}
       className="pc-ai-product"
       data-testid={`ai-product-card-${product.productId}`}
     >

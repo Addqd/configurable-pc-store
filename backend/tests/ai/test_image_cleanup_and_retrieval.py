@@ -18,16 +18,16 @@ from ag_ui.core import RunAgentInput, UserMessage
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.ai import image_input
-from app.ai.dependencies import get_ai_session_factory
-from app.ai.guards import chat_rate_limiter
-from app.ai.image_input import (
+from app.ai.shared import image_input
+from app.ai.shared.image_input import (
     IMAGE_PROCESSING_CONCURRENCY,
     MAX_IMAGE_BYTES,
     RequestImage,
     run_image_processing,
 )
-from app.ai.skills.catalog.visual_product_search import handler as visual
+from app.ai.uxo.dependencies import get_ai_session_factory
+from app.ai.uxo.guards import chat_rate_limiter
+from app.ai.uxo.skills.catalog.visual_product_search import handler as visual
 from app.api import ai as ai_api
 from app.main import app as fastapi_app
 from tests.ai.fakes import RecordingSessionFactory

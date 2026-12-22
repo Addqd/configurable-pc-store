@@ -13,13 +13,13 @@ from fastapi.testclient import TestClient
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models.test import TestModel
 
-from app.ai.dependencies import (
+from app.ai.uxo.dependencies import (
     UserIdentity,
     UXODeps,
     get_ai_session_factory,
 )
-from app.ai.guards import RunBudget, chat_rate_limiter
-from app.ai.schemas import ChatRequestContext
+from app.ai.uxo.guards import RunBudget, chat_rate_limiter
+from app.ai.uxo.schemas import ChatRequestContext
 from app.api import ai as ai_api
 from app.db.session import get_db_session
 from app.main import app

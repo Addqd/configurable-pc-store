@@ -18,10 +18,10 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ai.dependencies import get_ai_session_factory
-from app.ai.guards import chat_rate_limiter
-from app.ai.proposals import ProposalRegistry, proposal_registry
-from app.ai.schemas import slots_signature
+from app.ai.uxo.dependencies import get_ai_session_factory
+from app.ai.uxo.guards import chat_rate_limiter
+from app.ai.uxo.proposals import ProposalRegistry, proposal_registry
+from app.ai.uxo.schemas import slots_signature
 from app.api import ai as ai_api
 from app.main import app
 from app.schemas.build import VALID_SLOTS

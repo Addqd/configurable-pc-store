@@ -19,8 +19,8 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.requests import Request
 
-from app.ai.dependencies import UserIdentity, UXODeps
-from app.ai.guards import (
+from app.ai.uxo.dependencies import UserIdentity, UXODeps
+from app.ai.uxo.guards import (
     DelegationRejected,
     ModelBudgetExceededError,
     ModelRequestGate,
@@ -29,10 +29,10 @@ from app.ai.guards import (
     SlidingWindowRateLimiter,
     clean_text,
 )
-from app.ai.orchestrator import create_agent_suite
-from app.ai.prompt_loader import PROMPT_FILES, compose_instructions, load_prompt
-from app.ai.proposal_validation import build_draft_snapshot, validate_proposal
-from app.ai.schemas import (
+from app.ai.uxo.orchestrator import create_agent_suite
+from app.ai.uxo.prompt_loader import PROMPT_FILES, compose_instructions, load_prompt
+from app.ai.uxo.proposal_validation import build_draft_snapshot, validate_proposal
+from app.ai.uxo.schemas import (
     BuildDraftInput,
     BuildItemRef,
     CatalogResult,
@@ -40,7 +40,7 @@ from app.ai.schemas import (
     ProposalValidationRequest,
     slots_signature,
 )
-from app.ai.stream_events import (
+from app.ai.uxo.stream_events import (
     SUPPORTED_EVENT_TYPES,
     agent_for_tool,
     blocks_from_tool_result,
@@ -96,7 +96,7 @@ def test_prompt_files_exist_and_compose() -> None:
 
 
 def test_model_factory_fails_closed_without_key(monkeypatch) -> None:
-    from app.ai import model as model_module
+    from app.ai.shared import model as model_module
 
     fake_settings = SimpleNamespace(
         deepseek_api_key=None,
@@ -169,7 +169,7 @@ def test_run_budget_timeout_and_loops() -> None:
 def test_tool_error_classification_and_clean_russian_messages() -> None:
     from pydantic_ai.exceptions import ModelHTTPError, RunTimedOut, UsageLimitExceeded
 
-    from app.ai.agents import tool_error_from
+    from app.ai.uxo.agents import tool_error_from
 
     assert tool_error_from(PermissionError("x")) == tool_error_from(
         PermissionError("y")
@@ -385,7 +385,7 @@ def test_catalog_tool_returns_only_real_records(monkeypatch) -> None:
 
 
 def test_proposal_validation_rejects_stale_and_bad_products(monkeypatch) -> None:
-    from app.ai import proposal_validation as pv
+    from app.ai.uxo import proposal_validation as pv
     from app.services import catalog as catalog_service
     from app.services import compatibility as compatibility_service
 
@@ -425,11 +425,11 @@ def test_proposal_validation_rejects_stale_and_bad_products(monkeypatch) -> None
         pv,
         "check_build_selection",
         lambda selection, deps: __import__(
-            "app.ai.schemas", fromlist=["CompatibilityReport"]
+            "app.ai.uxo.schemas", fromlist=["CompatibilityReport"]
         ).CompatibilityReport(overall_status="unknown"),
     )
 
-    from app.ai.proposals import proposal_registry
+    from app.ai.uxo.proposals import proposal_registry
     from app.schemas.build import VALID_SLOTS
 
     empty = {slot: None for slot in VALID_SLOTS}
@@ -624,8 +624,8 @@ def test_agui_adapter_streams_official_lifecycle_with_local_model() -> None:
 def test_agui_adapter_emits_tool_call_events_for_delegation() -> None:
     # Orchestrator uses a streaming-capable local TestModel that calls the
     # delegation tool once; the specialist answers through its structured output.
-    from app.ai.agents import build_catalog_agent
-    from app.ai.orchestrator import build_orchestrator
+    from app.ai.uxo.agents import build_catalog_agent
+    from app.ai.uxo.orchestrator import build_orchestrator
 
     catalog = build_catalog_agent(
         TestModel(custom_output_args={"products": [], "notes": ["ok"]})

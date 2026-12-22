@@ -6,7 +6,12 @@ from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
-from app.ai.schemas import BuildSlots, BuildSnapshot, ProductReference, slots_signature
+from app.ai.uxo.schemas import (
+    BuildSlots,
+    BuildSnapshot,
+    ProductReference,
+    slots_signature,
+)
 
 
 def product(

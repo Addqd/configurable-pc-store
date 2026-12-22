@@ -12,11 +12,15 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
-from app.ai.agents import build_builder_agent, build_catalog_agent, build_value_agent
-from app.ai.dependencies import UserIdentity, UXODeps
-from app.ai.guards import RunBudget
-from app.ai.orchestrator import build_orchestrator
-from app.ai.schemas import (
+from app.ai.uxo.agents import (
+    build_builder_agent,
+    build_catalog_agent,
+    build_value_agent,
+)
+from app.ai.uxo.dependencies import UserIdentity, UXODeps
+from app.ai.uxo.guards import RunBudget
+from app.ai.uxo.orchestrator import build_orchestrator
+from app.ai.uxo.schemas import (
     BuildSlots,
     BuildSnapshot,
     ChatRequestContext,
@@ -197,7 +201,7 @@ def test_nested_specialist_timeout_is_propagated_and_classified() -> None:
 def test_build_proposal_tool_preserves_existing_draft_and_hydrates_products(
     monkeypatch,
 ) -> None:
-    from app.ai import agents as agents_module
+    from app.ai.uxo import agents as agents_module
     from app.services import catalog as catalog_service
     from app.services import compatibility as compatibility_service
 
@@ -260,7 +264,7 @@ def test_build_proposal_tool_preserves_existing_draft_and_hydrates_products(
         lambda db, ids, include_inactive=False: {
             pid: (
                 __import__(
-                    "app.ai.skills.catalog.product_search.handler",
+                    "app.ai.uxo.skills.catalog.product_search.handler",
                     fromlist=["to_product_reference"],
                 ).to_product_reference(details[pid])
             )

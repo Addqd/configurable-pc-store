@@ -7,6 +7,7 @@ import { ApiError } from '../api/transport'
 import { selectActiveAccount, useAccountStore } from '../stores/accountStore'
 import { useUIStore } from '../stores/uiStore'
 import { AdminSessionContext, type AdminSession } from './adminSession'
+import { AdminAIHost } from '../features/ai-chat/bao/AdminAIHost'
 import { AdminLayout } from '../components/admin/AdminLayout'
 import { AdminError } from '../components/admin/AdminFeedback'
 import { AdminPageSkeleton } from '../components/skeletons/AdminSkeletons'
@@ -140,6 +141,7 @@ export function AdminGate() {
   return (
     <AdminSessionContext.Provider value={session}>
       <Outlet />
+      <AdminAIHost />
     </AdminSessionContext.Provider>
   )
 }
