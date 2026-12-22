@@ -25,7 +25,7 @@ import {
   adminRunFailureKey,
   specialistFailureKey,
 } from './adminFailureMessages'
-import { getAttachmentFile } from '../attachments'
+import { getAttachmentFile, releaseAttachmentFiles } from '../attachments'
 import type { ChatAttachment } from '../types'
 
 export interface BaoProductCard {
@@ -91,7 +91,7 @@ interface BaoState {
     text: string
     page?: string
     attachments?: readonly ChatAttachment[]
-  }) => void
+  }) => string | null
   retry: (messageId: string) => void
   cancel: () => void
   clear: () => void
@@ -118,7 +118,7 @@ const BLOCK_TOOLS = new Set([
 ])
 
 const PUBLISH_INTENT =
-  /(добав\w*|загруз\w*|публик\w*|галере\w*|фотографи\w*|сним\w*|add|upload|publish|gallery|photo)/i
+  /(добав\w*|загруз\w*|публик\w*|прикреп\w*|add|upload|publish|attach)/i
 
 /**
  * Attachment purpose is stated by the administrator's own intent, never derived
@@ -130,7 +130,10 @@ export function resolveAttachmentPurpose(
   attachmentCount: number,
 ): AttachmentPurpose {
   if (attachmentCount === 0) return 'search'
-  if (PUBLISH_INTENT.test(text) && /(товар|карточк|галере|фото|сним|product|gallery|photo)/i.test(text)) {
+  if (
+    PUBLISH_INTENT.test(text) &&
+    /(товар|карточк|галере|фото|сним|изображен|product|gallery|photo|image)/i.test(text)
+  ) {
     return 'publish'
   }
   return 'search'
@@ -330,13 +333,26 @@ export const useAdminChatStore = create<BaoState>()((set, get) => ({
     if (index < 1) return
     const user = messages[index - 1]
     if (user.role !== 'user') return
+    // The transient File of a photograph is released after processing. Retrying
+    // an image request must never silently become a text-only request.
+    if (user.attachments.some((item) => !getAttachmentFile(item.id))) {
+      set({
+        messages: updateAssistant(messages, messageId, (message) => ({
+          ...message,
+          status: 'failed',
+          errorKey: 'ai_chat.errors.imageReattachRequired',
+          retryable: false,
+        })),
+      })
+      return
+    }
     set({ messages: messages.slice(0, index - 1) })
     get().send({ text: user.text, attachments: user.attachments })
   },
 
   send: ({ text, page, attachments = [] }) => {
     const trimmed = text.trim()
-    if ((!trimmed && attachments.length === 0) || get().pendingRunId) return
+    if ((!trimmed && attachments.length === 0) || get().pendingRunId) return null
     const runId = newId('run')
     const assistantId = newId('assistant')
     const controller = new AbortController()
@@ -406,6 +422,14 @@ export const useAdminChatStore = create<BaoState>()((set, get) => ({
 
     void (async () => {
       try {
+        const payloads = await readAttachmentPayloads(attachments)
+        // The binary belongs to this request only: the sent message keeps its
+        // metadata and preview, never a live File reference.
+        releaseAttachmentFiles(attachments.map((item) => item.id))
+        if (payloads.length !== attachments.length) {
+          finish('failed', adminErrorKey('attachment'))
+          return
+        }
         await streamAdminChat(
           {
             text: trimmed,
@@ -417,7 +441,7 @@ export const useAdminChatStore = create<BaoState>()((set, get) => ({
             },
             locale,
             purpose,
-            attachments: await readAttachmentPayloads(attachments),
+            attachments: payloads,
           },
           controller.signal,
           (event) => {
@@ -529,6 +553,7 @@ export const useAdminChatStore = create<BaoState>()((set, get) => ({
     })().finally(() => {
       abortControllers.delete(runId)
     })
+    return runId
   },
 
   applyBlock: async (proposalId) => {

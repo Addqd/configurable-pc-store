@@ -151,7 +151,9 @@ async def _delegate(
         )
     finally:
         if target == "search":
-            deps.release_attachments()
+            # Only request-owned search photographs end with the search delegation;
+            # publication files of a registered proposal must stay alive.
+            deps.release_search_attachments()
     deps.budget.complete_delegation(target, success=success)
     recorded = deps.recall(target, "last")
     if recorded is None or not isinstance(recorded, ToolResult):

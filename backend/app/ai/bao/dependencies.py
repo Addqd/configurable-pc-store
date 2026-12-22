@@ -8,7 +8,8 @@ application session factory.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+import threading
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
@@ -81,6 +82,9 @@ class BAODeps:
     # Attachment ids validated for THIS run that must be released when it ends.
     owned_attachments: list[str] = field(default_factory=list)
     tool_calls: list[str] = field(default_factory=list)
+    _attachment_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         if self.run_context is None:
@@ -129,16 +133,80 @@ class BAODeps:
         self.budget.charge_tool_call()
 
     def track_attachment(self, attachment_id: str) -> None:
-        if attachment_id not in self.owned_attachments:
-            self.owned_attachments.append(attachment_id)
+        with self._attachment_lock:
+            if attachment_id not in self.owned_attachments:
+                self.owned_attachments.append(attachment_id)
 
-    def release_attachments(self) -> None:
-        """Release every attachment that was validated for this run (idempotent)."""
+    def transfer_attachment_ownership(
+        self,
+        attachment_ids: Sequence[str],
+        *,
+        proposal_id: str,
+        proposal_expires_at: float,
+    ) -> tuple[list[str], list[str]]:
+        """Move publication attachments from this request to a registered proposal.
+
+        Called only after the proposal was successfully registered. Claimed ids
+        leave request-owned cleanup responsibility; rejected ids stay request-owned
+        so normal request cleanup still releases the files.
+        """
         from app.ai.bao.attachments import attachment_store
 
-        for attachment_id in list(self.owned_attachments):
-            attachment_store.release(attachment_id, self.owner_scope)
-        self.owned_attachments.clear()
+        claimed, rejected = attachment_store.claim_for_proposal(
+            list(attachment_ids),
+            self.owner_scope,
+            proposal_id=proposal_id,
+            expires_at=proposal_expires_at,
+        )
+        if claimed:
+            claimed_set = set(claimed)
+            with self._attachment_lock:
+                self.owned_attachments = [
+                    item for item in self.owned_attachments if item not in claimed_set
+                ]
+        return claimed, rejected
+
+    def release_attachment(self, attachment_id: str | None) -> bool:
+        """Release one request-owned attachment immediately (search lifecycle)."""
+        if not attachment_id:
+            return False
+        from app.ai.bao.attachments import attachment_store
+
+        with self._attachment_lock:
+            self.owned_attachments = [
+                item for item in self.owned_attachments if item != attachment_id
+            ]
+        return attachment_store.release_unowned(attachment_id, self.owner_scope)
+
+    def release_search_attachments(self) -> int:
+        """Release only request-owned search photographs, never publication files."""
+        from app.ai.bao.attachments import attachment_store
+
+        search_ids: list[str] = []
+        with self._attachment_lock:
+            remaining: list[str] = []
+            for attachment_id in self.owned_attachments:
+                item = attachment_store.get(attachment_id, self.owner_scope)
+                if item is not None and item.purpose == "search":
+                    search_ids.append(attachment_id)
+                else:
+                    remaining.append(attachment_id)
+            self.owned_attachments = remaining
+        released = 0
+        for attachment_id in search_ids:
+            if attachment_store.release_unowned(attachment_id, self.owner_scope):
+                released += 1
+        return released
+
+    def release_attachments(self) -> None:
+        """Release every request-owned attachment (idempotent, proposal-safe)."""
+        from app.ai.bao.attachments import attachment_store
+
+        with self._attachment_lock:
+            owned = list(self.owned_attachments)
+            self.owned_attachments.clear()
+        for attachment_id in owned:
+            attachment_store.release_unowned(attachment_id, self.owner_scope)
 
 
 __all__ = [

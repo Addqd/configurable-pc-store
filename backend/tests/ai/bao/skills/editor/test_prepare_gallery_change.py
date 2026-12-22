@@ -60,7 +60,14 @@ def test_removing_the_first_photo_keeps_order_and_the_cover_moves(monkeypatch) -
     assert record is not None
     assert record.before["product:42"]["gallery"] == ("ids", (7, 8, 9))
     assert record.after["product:42"]["gallery"] == ("ids", (8, 9))
-    assert record.attachments and record.attachments[0].startswith("ref_att_")
+    assert record.attachments == []
+    assert record.recovery_attachments
+    assert record.recovery_attachments[0].startswith("ref_att_")
+    stored = attachment_store.get(
+        record.recovery_attachments[0], deps_value.owner_scope, purpose="publish"
+    )
+    assert stored is not None
+    assert stored.proposal_id == proposal.proposal_id
 
 
 def test_photo_of_another_product_is_rejected(monkeypatch) -> None:

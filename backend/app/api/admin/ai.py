@@ -333,7 +333,7 @@ async def admin_chat(
         owner_scope = identity.owner_scope
         if not capacity.active_runs.acquire(owner_scope, thread_id):
             for attachment_id in attachment_refs:
-                attachment_store.release(attachment_id, owner_scope)
+                attachment_store.release_unowned(attachment_id, owner_scope)
             return JSONResponse(
                 status_code=409,
                 content={
@@ -347,7 +347,7 @@ async def admin_chat(
         except CapacityExceededError:
             capacity.active_runs.release(owner_scope, thread_id)
             for attachment_id in attachment_refs:
-                attachment_store.release(attachment_id, owner_scope)
+                attachment_store.release_unowned(attachment_id, owner_scope)
             return JSONResponse(
                 status_code=503,
                 content={
@@ -371,7 +371,8 @@ async def admin_chat(
             budget=budget,
             session_factory=session_factory,
         )
-        deps.owned_attachments.extend(attachment_refs)
+        for attachment_id in attachment_refs:
+            deps.track_attachment(attachment_id)
 
         sanitized = run_input.model_dump(mode="json")
         sanitized["threadId"] = thread_id

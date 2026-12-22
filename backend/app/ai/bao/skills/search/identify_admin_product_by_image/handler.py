@@ -116,8 +116,7 @@ async def identify_admin_product_by_image(
             status="unavailable", warnings=["recognition_failed"]
         )
     finally:
-        attachment_store.release(image_ref, deps.owner_scope)
-        deps.release_attachments()
+        deps.release_attachment(image_ref)
 
     observed = [
         value

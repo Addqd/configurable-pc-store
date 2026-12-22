@@ -262,7 +262,19 @@ def _transition(
                 )
 
         record.revision += 1
-        record.extend(time.monotonic(), TTL_SECONDS)
+        if outcome.state == "expired":
+            # Required attachment material is gone: the proposal is unavailable
+            # and cannot offer further transitions. Bound bytes are released now
+            # and the record is reclaimed by the registry on the next access.
+            record.expires_at = 0.0
+            attachment_store.release_proposal(record.proposal_id, record.owner)
+            record.attachments.clear()
+            record.recovery_attachments.clear()
+        else:
+            record.extend(time.monotonic(), TTL_SECONDS)
+            attachment_store.extend_proposal(
+                record.proposal_id, record.owner, record.expires_at
+            )
         view = view_of(
             record,
             outcome.state,
@@ -280,7 +292,7 @@ def _transition(
         )
         if outcome.state in ("applied", "partial", "undone", "unchanged"):
             record.applied = True
-        if outcome.state in ("applied", "conflict", "partial"):
+        if outcome.state in ("applied", "conflict", "partial", "expired"):
             record.note = outcome.note
         return ProposalTransitionResponse(
             proposal=view, duplicate=False, invalidated=outcome.invalidated
@@ -510,6 +522,10 @@ def _create_product_transition(
         payload = record.payload
         product_model = AdminProductCreate(**payload["product"])
         uploads = _uploads_from_record(record)
+        if len(uploads) != len(record.attachments):
+            return _Outcome(
+                "expired", [], None, None, "photo_attachment_unavailable", []
+            )
         if uploads:
             metadata = FullProductCreateMetadata(
                 product=product_model,
@@ -555,9 +571,12 @@ def _create_product_transition(
     )
 
 
-def _uploads_from_record(record: ProposalRecord) -> list[UploadFile]:
+def _uploads_from_record(
+    record: ProposalRecord, attachment_ids: list[str] | None = None
+) -> list[UploadFile]:
     uploads: list[UploadFile] = []
-    for attachment_id in record.attachments:
+    ids = record.attachments if attachment_ids is None else attachment_ids
+    for attachment_id in ids:
         attachment = attachment_store.get(
             attachment_id, record.owner, purpose="publish"
         )
@@ -575,8 +594,18 @@ def _uploads_from_record(record: ProposalRecord) -> list[UploadFile]:
 
 
 def _release_attachments(record: ProposalRecord) -> None:
+    """Release publication upload files no longer needed by the proposal.
+
+    Only this proposal's upload files are released; recovery copies for a photo
+    removal stay alive until the proposal lifecycle itself ends.
+    """
+    if not record.attachments:
+        return
     for attachment_id in record.attachments:
-        attachment_store.release(attachment_id, record.owner)
+        attachment_store.release(
+            attachment_id, record.owner, proposal_id=record.proposal_id
+        )
+    record.attachments.clear()
 
 
 # ── Reviews ──────────────────────────────────────────────────────────────────
@@ -695,30 +724,46 @@ def _gallery_transition(
         if current_ids != before_ids:
             return _Outcome("conflict", [], None, None, "gallery_changed", [])
         if record.operation == "gallery.add":
-            uploads = _uploads_from_record(record)
-            if not uploads:
+            upload_ids = list(record.attachments)
+            uploads = _uploads_from_record(record, upload_ids)
+            if not upload_ids or len(uploads) != len(upload_ids):
                 return _Outcome(
-                    "conflict", [], None, None, "photo_attachment_unavailable", []
+                    "expired", [], None, None, "photo_attachment_unavailable", []
                 )
             desired: list[tuple[str, int]] = [
                 ("existing", image_id) for image_id in before_ids
             ] + [("new", index) for index in range(len(uploads))]
-            return _apply_desired_gallery(db, record, actor, detail, desired, uploads)
+            outcome = _apply_desired_gallery(
+                db, record, actor, detail, desired, uploads
+            )
+            if outcome.state == "applied":
+                # Undo of an addition removes known image ids; the uploaded
+                # source bytes are no longer required after a successful apply.
+                _release_attachments(record)
+            return outcome
         if set(after_ids) - set(current_ids):
             return _Outcome("conflict", [], None, None, "gallery_changed", [])
         desired = [("existing", image_id) for image_id in after_ids]
-        return _apply_desired_gallery(db, record, actor, detail, desired, [])
+        outcome = _apply_desired_gallery(db, record, actor, detail, desired, [])
+        if outcome.state == "applied":
+            # Recovery copies stay for the supported undo; uploads that were not
+            # part of this removal are no longer required.
+            _release_attachments(record)
+        return outcome
 
     # undo
     if current_ids != after_ids:
         return _Outcome("conflict", [], None, None, "gallery_changed", [])
     if record.operation == "gallery.add":
         desired = [("existing", image_id) for image_id in before_ids]
-        return _apply_desired_gallery(db, record, actor, detail, desired, [])
+        return _apply_desired_gallery(
+            db, record, actor, detail, desired, [], state="undone"
+        )
     # undo of a removal: put every removed photo back at its original position
-    uploads = _uploads_from_record(record)
-    if not uploads:
-        return _Outcome("conflict", [], None, None, "original_photo_unavailable", [])
+    recovery_ids = list(record.recovery_attachments)
+    uploads = _uploads_from_record(record, recovery_ids)
+    if not recovery_ids or len(uploads) != len(recovery_ids):
+        return _Outcome("expired", [], None, None, "original_photo_unavailable", [])
     desired = []
     pending = 0
     for image_id in before_ids:
@@ -728,8 +773,10 @@ def _gallery_transition(
             desired.append(("new", pending))
             pending += 1
     if pending != len(uploads):
-        return _Outcome("conflict", [], None, None, "original_photo_unavailable", [])
-    return _apply_desired_gallery(db, record, actor, detail, desired, uploads)
+        return _Outcome("expired", [], None, None, "original_photo_unavailable", [])
+    return _apply_desired_gallery(
+        db, record, actor, detail, desired, uploads, state="undone"
+    )
 
 
 def _apply_desired_gallery(
@@ -739,6 +786,8 @@ def _apply_desired_gallery(
     detail: Any,
     desired: list[tuple[str, int]],
     uploads: list[UploadFile],
+    *,
+    state: str = "applied",
 ) -> _Outcome:
     """Write the exact desired gallery through the unified product save."""
     gallery = [
@@ -761,7 +810,7 @@ def _apply_desired_gallery(
     applied = record.payload.setdefault("applied_fields", {})
     applied[f"product:{detail.id}"] = ["gallery"]
     return _Outcome(
-        "applied",
+        state,
         ["gallery"],
         None,
         None,

@@ -19,6 +19,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -44,6 +45,9 @@ class StoredAttachment:
     created_at: float
     expires_at: float
     _image: RequestImage
+    # Set when a registered proposal takes ownership; request cleanup must
+    # never release a bound attachment.
+    proposal_id: str | None = None
 
     @property
     def data(self) -> bytes:
@@ -110,8 +114,20 @@ class AttachmentStore:
         ttl = self._search_ttl if purpose == "search" else self._publish_ttl
         with self._lock:
             self._cleanup_locked(now)
-            if len(self._entries) >= self._max_entries:
-                _, dropped = self._entries.popitem(last=False)
+            while len(self._entries) >= self._max_entries:
+                # Evict a request-owned file first; proposal-owned bytes are only
+                # dropped when the bounded entry limit leaves no alternative.
+                victim = next(
+                    (
+                        key
+                        for key, item in self._entries.items()
+                        if item.proposal_id is None
+                    ),
+                    next(iter(self._entries), None),
+                )
+                if victim is None:
+                    break
+                dropped = self._entries.pop(victim)
                 dropped.clear()
             while (
                 self._owner_bytes_locked(owner) + len(image.data)
@@ -119,14 +135,36 @@ class AttachmentStore:
                 or self._process_bytes_locked() + len(image.data)
                 > self._max_process_bytes
             ):
+                # Prefer dropping unbound publication files: proposal-owned bytes
+                # are still referenced by a card the administrator may apply.
                 victim = next(
                     (
                         key
                         for key, item in self._entries.items()
-                        if item.owner == owner and item.purpose == "publish"
+                        if item.owner == owner
+                        and item.purpose == "publish"
+                        and item.proposal_id is None
                     ),
                     None,
                 )
+                if victim is None:
+                    victim = next(
+                        (
+                            key
+                            for key, item in self._entries.items()
+                            if item.owner == owner and item.purpose == "publish"
+                        ),
+                        None,
+                    )
+                if victim is None:
+                    victim = next(
+                        (
+                            key
+                            for key, item in self._entries.items()
+                            if item.purpose == "publish" and item.proposal_id is None
+                        ),
+                        None,
+                    )
                 if victim is None:
                     victim = next(
                         (
@@ -176,16 +214,106 @@ class AttachmentStore:
                 return None
             return item
 
-    def release(self, attachment_id: str | None, owner: str) -> bool:
+    def release(
+        self,
+        attachment_id: str | None,
+        owner: str,
+        *,
+        proposal_id: str | None = None,
+    ) -> bool:
         if not attachment_id:
             return False
         with self._lock:
             item = self._entries.get(attachment_id)
             if item is None or item.owner != owner:
                 return False
+            if proposal_id is not None and item.proposal_id != proposal_id:
+                return False
             self._entries.pop(attachment_id, None)
             item.clear()
             return True
+
+    def release_unowned(self, attachment_id: str | None, owner: str) -> bool:
+        """Release a request-owned attachment; never a proposal-owned one."""
+        if not attachment_id:
+            return False
+        with self._lock:
+            item = self._entries.get(attachment_id)
+            if item is None or item.owner != owner or item.proposal_id is not None:
+                return False
+            self._entries.pop(attachment_id, None)
+            item.clear()
+            return True
+
+    def claim_for_proposal(
+        self,
+        attachment_ids: Sequence[str],
+        owner: str,
+        *,
+        proposal_id: str,
+        expires_at: float,
+    ) -> tuple[list[str], list[str]]:
+        """Bind owner-scoped publication attachments to one registered proposal.
+
+        Returns `(claimed, rejected)`. Only live files of `owner` with purpose
+        `publish` that are not already bound to another proposal are claimed.
+        The attachment lifetime is aligned with the proposal so an undo copy can
+        never expire before the proposal that needs it.
+        """
+        now = time.monotonic()
+        claimed: list[str] = []
+        rejected: list[str] = []
+        seen: set[str] = set()
+        with self._lock:
+            self._cleanup_locked(now)
+            for attachment_id in attachment_ids:
+                if not attachment_id or attachment_id in seen:
+                    continue
+                seen.add(attachment_id)
+                item = self._entries.get(attachment_id)
+                if (
+                    item is None
+                    or item.owner != owner
+                    or item.purpose != "publish"
+                    or item.expired(now)
+                    or (
+                        item.proposal_id is not None and item.proposal_id != proposal_id
+                    )
+                ):
+                    rejected.append(attachment_id)
+                    continue
+                item.proposal_id = proposal_id
+                item.expires_at = max(item.expires_at, expires_at)
+                claimed.append(attachment_id)
+        return claimed, rejected
+
+    def extend_proposal(self, proposal_id: str, owner: str, expires_at: float) -> int:
+        """Extend proposal-bound attachment lifetime with its proposal."""
+        now = time.monotonic()
+        with self._lock:
+            self._cleanup_locked(now)
+            updated = 0
+            for item in self._entries.values():
+                if item.owner == owner and item.proposal_id == proposal_id:
+                    item.expires_at = max(item.expires_at, expires_at)
+                    updated += 1
+            return updated
+
+    def release_proposal(self, proposal_id: str, owner: str) -> int:
+        """Release every attachment owned by one proposal of `owner`."""
+        if not proposal_id:
+            return 0
+        with self._lock:
+            keys = [
+                key
+                for key, item in self._entries.items()
+                if item.owner == owner and item.proposal_id == proposal_id
+            ]
+            for key in keys:
+                item = self._entries.pop(key, None)
+                if item is not None:
+                    item.clear()
+            return len(keys)
 
     def release_owner(self, owner: str) -> int:
         with self._lock:

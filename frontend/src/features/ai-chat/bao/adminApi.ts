@@ -85,7 +85,7 @@ function buildChatRequest(body: ChatRequestBody): { payload: BodyInit; contentTy
     ],
     tools: [],
     context: [],
-    forwardedProps: { context: body.context, locale: body.locale },
+    forwardedProps: { context: body.context, locale: body.locale, purpose: body.purpose },
   }
   if (body.attachments.length === 0) {
     return { payload: JSON.stringify(runInput), contentType: 'application/json' }

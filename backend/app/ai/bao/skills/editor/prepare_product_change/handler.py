@@ -18,9 +18,10 @@ from app.ai.bao.authorization import require_capability
 from app.ai.bao.dependencies import BAODeps
 from app.ai.bao.proposal_state import build_changes, unflatten_fields
 from app.ai.bao.proposals import (
-    bao_proposal_registry,
+    ProposalAttachmentUnavailableError,
     product_field_values,
     product_update_model,
+    register_proposal_with_attachments,
     resolve_characteristic_values,
 )
 from app.ai.bao.references import product_ids_of, reference_registry
@@ -64,7 +65,7 @@ def publish_attachments(
     missing: list[str] = []
     for ref in refs or []:
         attachment = attachment_store.get(ref, deps.owner_scope, purpose="publish")
-        if attachment is None:
+        if attachment is None or attachment.proposal_id is not None:
             missing.append(ref)
             continue
         ids.append(attachment.attachment_id)
@@ -120,23 +121,33 @@ def _proposal_result(
     summary: str = "",
 ) -> ToolResult[EditResult]:
     changes = build_changes(operation, before or {}, after)
-    record = bao_proposal_registry.create(
-        owner=deps.owner_scope,
-        operation=operation,
-        target=ProposalTarget(
-            kind="gallery" if operation.startswith("gallery.") else "product",
-            title=title,
-            product_id=product_id,
-            product_ids=[product_id] if product_id else [],
-        ),
-        changes=changes,
-        payload=payload,
-        before={f"product:{product_id}": before} if product_id and before else {},
-        after={f"product:{product_id}" if product_id else "new_product": after},
-        versions={f"product:{product_id}": versions["product"]} if versions else None,
-        attachments=attachments or [],
-        image_ids=image_ids or [],
-    )
+    try:
+        record = register_proposal_with_attachments(
+            deps,
+            owner=deps.owner_scope,
+            operation=operation,
+            target=ProposalTarget(
+                kind="gallery" if operation.startswith("gallery.") else "product",
+                title=title,
+                product_id=product_id,
+                product_ids=[product_id] if product_id else [],
+            ),
+            changes=changes,
+            payload=payload,
+            before={f"product:{product_id}": before} if product_id and before else {},
+            after={f"product:{product_id}" if product_id else "new_product": after},
+            versions={f"product:{product_id}": versions["product"]}
+            if versions
+            else None,
+            attachments=attachments or [],
+            image_ids=image_ids or [],
+        )
+    except ProposalAttachmentUnavailableError:
+        return ToolResult[EditResult](
+            status="needs_input",
+            missing_fields=["add_photo_refs"],
+            warnings=["photo_attachment_unavailable: reattach the files"],
+        )
     from app.ai.bao.proposal_state import view_of
 
     view = view_of(record, "ready")

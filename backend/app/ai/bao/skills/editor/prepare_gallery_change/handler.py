@@ -18,7 +18,10 @@ from app.ai.bao.attachments import attachment_store
 from app.ai.bao.authorization import require_capability
 from app.ai.bao.dependencies import BAODeps
 from app.ai.bao.proposal_state import view_of
-from app.ai.bao.proposals import bao_proposal_registry
+from app.ai.bao.proposals import (
+    ProposalAttachmentUnavailableError,
+    register_proposal_with_attachments,
+)
 from app.ai.bao.references import product_ids_of, reference_registry
 from app.ai.bao.schemas import (
     EditResult,
@@ -215,23 +218,38 @@ def prepare_gallery_change(
                 + (" +" + str(len(attachments)) if attachments else ""),
             )
         ]
-    proposal = bao_proposal_registry.create(
-        owner=deps.owner_scope,
-        operation=operation,
-        target=ProposalTarget(
-            kind="gallery",
-            title=detail.name,
-            product_id=product_id,
-            product_ids=[product_id],
-        ),
-        changes=changes,
-        payload={"product_id": product_id, "image_ids": remove_ids},
-        before={f"product:{product_id}": {"gallery": ("ids", tuple(current_ids))}},
-        after={f"product:{product_id}": {"gallery": after_gallery}},
-        versions={f"product:{product_id}": detail.updated_at},
-        attachments=attachments + backup_ids,
-        image_ids=remove_ids,
-    )
+    try:
+        proposal = register_proposal_with_attachments(
+            deps,
+            owner=deps.owner_scope,
+            operation=operation,
+            target=ProposalTarget(
+                kind="gallery",
+                title=detail.name,
+                product_id=product_id,
+                product_ids=[product_id],
+            ),
+            changes=changes,
+            payload={"product_id": product_id, "image_ids": remove_ids},
+            before={f"product:{product_id}": {"gallery": ("ids", tuple(current_ids))}},
+            after={f"product:{product_id}": {"gallery": after_gallery}},
+            versions={f"product:{product_id}": detail.updated_at},
+            attachments=attachments,
+            recovery_attachments=backup_ids,
+            image_ids=remove_ids,
+        )
+    except ProposalAttachmentUnavailableError as error:
+        if set(backup_ids) & set(error.rejected):
+            return ToolResult[EditResult](
+                status="unavailable",
+                warnings=["original_photo_unavailable_for_restore"],
+                applied_filters={"image_ids": remove_ids},
+            )
+        return ToolResult[EditResult](
+            status="needs_input",
+            missing_fields=["add_photo_refs"],
+            warnings=["photo_attachment_unavailable: reattach the files"],
+        )
     view = view_of(proposal, "ready")
     ref = reference_registry.register(
         kind="proposal",

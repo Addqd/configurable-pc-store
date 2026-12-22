@@ -456,8 +456,7 @@ export function AdminAIHost() {
               placeholder={t(expanded ? 'admin.ai.placeholderExpanded' : 'admin.ai.placeholder')}
               onSend={({ text, attachments }: { text: string; attachments: ChatAttachment[] }) => {
                 if (!text.trim() && attachments.length === 0) return null
-                send({ text, page: pathname, attachments })
-                return null
+                return send({ text, page: pathname, attachments })
               }}
               onCancel={cancel}
               focusToken={suggestionFocus * 2 + (expanded ? 2 : 1)}

@@ -112,6 +112,7 @@ class ProposalRecord:
     after: dict[str, dict[str, Any]]
     versions: dict[str, datetime] = field(default_factory=dict)
     attachments: list[str] = field(default_factory=list)
+    recovery_attachments: list[str] = field(default_factory=list)
     image_ids: list[int] = field(default_factory=list)
     revision: int = 1
     state: ProposalState = "ready"
@@ -169,6 +170,7 @@ class BAOProposalRegistry:
         after: dict[str, dict[str, Any]],
         versions: dict[str, datetime] | None = None,
         attachments: list[str] | None = None,
+        recovery_attachments: list[str] | None = None,
         image_ids: list[int] | None = None,
         note: str | None = None,
     ) -> ProposalRecord:
@@ -193,6 +195,7 @@ class BAOProposalRegistry:
                 after=after,
                 versions=dict(versions or {}),
                 attachments=list(attachments or []),
+                recovery_attachments=list(recovery_attachments or []),
                 image_ids=list(image_ids or []),
                 note=note,
                 created_at=now,
@@ -232,6 +235,18 @@ class BAOProposalRegistry:
             _release_record_attachments(record)
             return record
 
+    def discard_owner(self, owner: str) -> int:
+        """Drop every proposal of one owner/session and release its attachments."""
+        with self._lock:
+            keys = [
+                key for key, record in self._entries.items() if record.owner == owner
+            ]
+            for key in keys:
+                record = self._entries.pop(key, None)
+                if record is not None:
+                    _release_record_attachments(record)
+            return len(keys)
+
     def ttl(self) -> float:
         return self._ttl
 
@@ -256,12 +271,56 @@ class BAOProposalRegistry:
 
 
 def _release_record_attachments(record: ProposalRecord) -> None:
-    if not record.attachments:
+    ids = list(dict.fromkeys([*record.attachments, *record.recovery_attachments]))
+    if not ids:
         return
     from app.ai.bao.attachments import attachment_store
 
-    for attachment_id in record.attachments:
-        attachment_store.release(attachment_id, record.owner)
+    # Only bytes this proposal actually owns are released: an unclaimed file is
+    # still request-owned and must never belong to another proposal.
+    attachment_store.release_proposal(record.proposal_id, record.owner)
+    record.attachments.clear()
+    record.recovery_attachments.clear()
+
+
+class ProposalAttachmentUnavailableError(RuntimeError):
+    """A registered proposal could not take ownership of a required attachment."""
+
+    def __init__(self, rejected: list[str]) -> None:
+        super().__init__("Proposal attachments are unavailable")
+        self.rejected = rejected
+
+
+def register_proposal_with_attachments(
+    deps: Any,
+    *,
+    attachments: list[str] | None = None,
+    recovery_attachments: list[str] | None = None,
+    **kwargs: Any,
+) -> ProposalRecord:
+    """Register a proposal, then transfer ownership of its required attachments.
+
+    Ownership moves only after the proposal is registered. If any required
+    attachment cannot be claimed (missing, expired, foreign, wrong purpose or
+    already bound to another proposal), the registration is discarded so normal
+    request cleanup still releases the files.
+    """
+    record = bao_proposal_registry.create(
+        attachments=attachments,
+        recovery_attachments=recovery_attachments,
+        **kwargs,
+    )
+    required = list(dict.fromkeys([*record.attachments, *record.recovery_attachments]))
+    if required:
+        _, rejected = deps.transfer_attachment_ownership(
+            required,
+            proposal_id=record.proposal_id,
+            proposal_expires_at=record.expires_at,
+        )
+        if rejected:
+            bao_proposal_registry.discard(record.proposal_id, record.owner)
+            raise ProposalAttachmentUnavailableError(rejected)
+    return record
 
 
 bao_proposal_registry = BAOProposalRegistry()
@@ -494,6 +553,7 @@ __all__ = [
     "PRODUCT_FIELDS",
     "REVIEW_FIELDS",
     "BAOProposalRegistry",
+    "ProposalAttachmentUnavailableError",
     "ProposalRecord",
     "TransitionRecord",
     "bao_proposal_registry",
@@ -501,6 +561,7 @@ __all__ = [
     "characteristic_inputs",
     "product_field_values",
     "product_update_model",
+    "register_proposal_with_attachments",
     "resolve_characteristic_values",
     "review_field_values",
 ]

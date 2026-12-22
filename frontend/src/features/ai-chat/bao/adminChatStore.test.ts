@@ -19,7 +19,8 @@ vi.mock('./adminApi', async () => {
 })
 
 import { AdminChatError } from './adminApi'
-import { useAdminChatStore } from './adminChatStore'
+import { resolveAttachmentPurpose, useAdminChatStore } from './adminChatStore'
+import { getAttachmentFile, resetAttachmentRegistry, selectAttachmentFiles } from '../attachments'
 
 const proposal = {
   kind: 'proposal' as const,
@@ -45,6 +46,7 @@ function reset() {
 
 afterEach(() => {
   reset()
+  resetAttachmentRegistry()
   streamMock.mockReset()
   applyMock.mockReset()
   undoMock.mockReset()
@@ -270,6 +272,51 @@ describe('BAO administrative chat store', () => {
     const searchBody = streamMock.mock.calls[0][0] as { purpose: string; attachments: unknown[] }
     expect(searchBody.purpose).toBe('search')
     expect(searchBody.attachments).toEqual([])
+  })
+
+  it('never treats a recognition phrase as publication intent', () => {
+    expect(resolveAttachmentPurpose('Find the product by this photo', 1)).toBe('search')
+    expect(resolveAttachmentPurpose('Что за товар на фотографии', 1)).toBe('search')
+    expect(resolveAttachmentPurpose('Add this photo to the product', 1)).toBe('publish')
+    expect(resolveAttachmentPurpose('Добавь это фото к товару', 1)).toBe('publish')
+    expect(resolveAttachmentPurpose('Загрузи фотографию в галерею товара', 1)).toBe('publish')
+    expect(resolveAttachmentPurpose('Фото', 0)).toBe('search')
+  })
+
+  it('releases the transient File and requires reattachment on image retry', async () => {
+    const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
+    const { items } = selectAttachmentFiles(
+      [new File([bytes], 'retry.png', { type: 'image/png' })],
+      0,
+    )
+    const attachment = items[0].attachment
+    expect(getAttachmentFile(attachment.id)).not.toBeNull()
+    streamMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    useAdminChatStore.getState().send({
+      text: 'Find the product by this photo',
+      attachments: [attachment],
+    })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    expect(getAttachmentFile(attachment.id)).toBeNull()
+    const assistantId = useAdminChatStore.getState().messages[1].id
+    useAdminChatStore.getState().retry(assistantId)
+    const assistant = useAdminChatStore.getState().messages[1]
+    expect(assistant.errorKey).toBe('ai_chat.errors.imageReattachRequired')
+    expect(assistant.retryable).toBe(false)
+    expect(streamMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports an unavailable attachment instead of silently sending text only', async () => {
+    useAdminChatStore.getState().send({
+      text: 'Add this photo to the product',
+      attachments: [
+        { id: 'attachment-missing', kind: 'image', name: 'missing.png', size: 10, mimeType: 'image/png' },
+      ],
+    })
+    await vi.waitFor(() => expect(useAdminChatStore.getState().pendingRunId).toBeNull())
+    const assistant = useAdminChatStore.getState().messages[1]
+    expect(assistant.errorKey).toBe('admin.ai.errorAttachment')
+    expect(streamMock).not.toHaveBeenCalled()
   })
 
   it('keeps its conversation, thread and proposals separate from the UXO store', async () => {
