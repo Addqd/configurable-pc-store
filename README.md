@@ -4,62 +4,54 @@
 
 # 🖥️ PC Builder & Store
 
-**PC Builder AI · Два ИИ-помощника в одном магазине**  
-**PC Builder AI · Two AI assistants, one PC store**
+**Интернет-магазин комплектующих и готовых ПК с конструктором и двумя ИИ-помощниками**
 
-**2** orchestrators · **6** specialists · **44** documented skills
-
-Pydantic AI · DeepSeek · AG-UI · React 19 · TypeScript · FastAPI · PostgreSQL 18 · Redis 8 · Docker Compose
+**Pydantic AI · DeepSeek · AG-UI**  
+**React 19 · TypeScript · FastAPI · PostgreSQL 18 · Redis 8 · Docker Compose**
 
 [Русский](#русский) · [English](#english) · [GitHub](https://github.com/Addqd/configurable-pc-store) · [Addqd](https://github.com/Addqd)
 
 </div>
 
-**Покупатель** подбирает ПК и переносит проверенную конфигурацию из чата в конструктор. **Администратор** находит товары, анализирует продажи и подтверждает изменения в каталоге. Проект полностью разработан как некоммерческая демонстрация навыков full-stack и AI-разработки.
-
-**Shoppers** build a PC in chat and transfer a validated configuration to the builder. **Administrators** find products, analyze sales and approve catalog changes. This is a fully developed, non-commercial portfolio project demonstrating full-stack and AI engineering.
-
-## Оглавление · Contents
-
-| [Русский](#ru-index) | [English](#en-index) |
-|---|---|
-| [О проекте](#ru-about) · [Назначение и права](#ru-legal) | [Overview](#en-about) · [Purpose and rights](#en-legal) |
-| **[UXO · Помощник покупателя](#ru-uxo)** | **[UXO · Shopping assistant](#en-uxo)** |
-| **[BAO · Помощник администратора](#ru-bao)** | **[BAO · Admin assistant](#en-bao)** |
-| [Сравнение помощников](#ru-ai) · [Общий механизм](#ru-shared) | [Assistants compared](#en-ai) · [Shared runtime](#en-shared) |
-| [Магазин](#ru-store) · [Архитектура](#ru-arch) · [Технологии](#ru-tech) | [Store](#en-store) · [Architecture](#en-arch) · [Technology](#en-tech) |
-| [Запуск в Docker](#ru-docker) · [Ключ модели](#ru-keys) · [Демоаккаунт](#ru-demo) | [Run with Docker](#en-docker) · [Model key](#en-keys) · [Demo account](#en-demo) |
-| [Разработка](#ru-dev) · [Проверки](#ru-verify) · [Файлы](#ru-tree) | [Development](#en-dev) · [Checks](#en-verify) · [Files](#en-tree) |
-
 ---
 
 <a id="русский"></a>
+<a id="ru-about"></a>
 
-# Русский
+## PC Builder AI · Два помощника в одном магазине
+
+**PC Builder & Store** — полностью разработанный проект для портфолио. Его главная особенность — два ИИ-помощника. Они работают с одним каталогом, но у каждого свои инструменты и права доступа.
+
+| **[UXO · Помощник покупателя](#ru-uxo)** | **[BAO · Помощник администратора](#ru-bao)** |
+|:---|:---|
+| *«Собери игровой ПК. Бюджет 150 000 ₽. Оставь мой корпус»* | *«Каких видеокарт продали меньше всего за прошлый месяц?»* |
+| Подбирает детали под бюджет, сравнивает цены и проверяет совместимость. Покупатель переносит сборку из чата в конструктор, где может сохранить её или оформить демонстрационный заказ. | Находит товары, анализирует продажи и открывает отчёты с нужными фильтрами. По запросу готовит правки каталога и показывает, что изменится. Сотрудник подтверждает их в чате. |
+
+<div align="center">
+
+**2 оркестратора · 6 специализированных агентов · 44 навыка**
+
+[Запустить локально](#ru-docker) · [Подключить DeepSeek](#ru-keys) · [Проверить помощников](#ru-verify)
+
+</div>
 
 <a id="ru-index"></a>
 
-**Навигация по русской версии** · [English](#en-index) · [Общее оглавление](#top)
+### Оглавление
 
-- **[Проект](#ru-about)** — [Назначение](#ru-legal) · [Границы поставки](#ru-scope) · [Права](#ru-rights)
-- **[PC Builder AI](#ru-ai)** — [Параллельные запросы](#ru-shared) · [Фотографии](#ru-photos)
-- **[UXO · Покупатель](#ru-uxo)** — [Устройство](#ru-uxo-how) · [Сценарии](#ru-uxo-use) · [Применение](#ru-uxo-apply) · [Навыки и код](#ru-uxo-skills)
-- **[BAO · Администратор](#ru-bao)** — [Устройство](#ru-bao-how) · [Сценарии](#ru-bao-use) · [Подтверждение и отмена](#ru-bao-apply) · [Навыки и код](#ru-bao-skills)
-- **[Магазин](#ru-store)** — [Конструктор](#ru-builder) · [Заказ](#ru-checkout) · [Админка](#ru-admin) · [Демоаккаунт](#ru-demo)
-- **[Архитектура](#ru-arch)** — [Сервисы](#ru-services) · [Совместимость](#ru-compat) · [API](#ru-api) · [Сессии](#ru-auth) · [Redis](#ru-cache) · [Транзакции](#ru-transactions)
-- **[Технологии](#ru-tech)** — [ИИ](#ru-stack-ai) · [Frontend](#ru-front) · [Backend](#ru-back) · [Инструменты и проверки](#ru-qa)
-- **[Docker Compose](#ru-docker)** — [Контейнеры](#ru-docker-how) · [Загрузка](#ru-download) · [Настройка](#ru-env) · [DeepSeek](#ru-keys) · [Запуск](#ru-up) · [Остановка](#ru-down) · [Данные](#ru-data)
-- **[Разработка](#ru-dev)** — [Проверка чатов](#ru-verify) · [Структура репозитория](#ru-tree)
+| Раздел | Подразделы |
+|:---|:---|
+| **[О проекте](#ru-about)** | [Назначение](#ru-legal) · [Границы поставки](#ru-scope) · [Права](#ru-rights) |
+| **[PC Builder AI](#ru-ai)** | [Параллельные запросы](#ru-shared) · [Фотографии](#ru-photos) |
+| **[UXO](#ru-uxo)** | [Устройство](#ru-uxo-how) · [Сценарии](#ru-uxo-use) · [Применение](#ru-uxo-apply) · [Навыки и код](#ru-uxo-skills) |
+| **[BAO](#ru-bao)** | [Устройство](#ru-bao-how) · [Сценарии](#ru-bao-use) · [Подтверждение и отмена](#ru-bao-apply) · [Навыки и код](#ru-bao-skills) |
+| **[Магазин](#ru-store)** | [Конструктор](#ru-builder) · [Заказ](#ru-checkout) · [Админка](#ru-admin) · [Демоаккаунт](#ru-demo) |
+| **[Архитектура](#ru-arch)** | [Сервисы](#ru-services) · [Совместимость](#ru-compat) · [API](#ru-api) · [Сессии](#ru-auth) · [Redis](#ru-cache) · [Транзакции](#ru-transactions) |
+| **[Технологии](#ru-tech)** | [ИИ](#ru-stack-ai) · [Клиент](#ru-front) · [Сервер](#ru-back) · [Инструменты и проверки](#ru-qa) |
+| **[Docker Compose](#ru-docker)** | [Контейнеры](#ru-docker-how) · [Загрузка](#ru-download) · [Настройка](#ru-env) · [DeepSeek](#ru-keys) · [Запуск](#ru-up) · [Остановка](#ru-down) · [Данные](#ru-data) |
+| **[Разработка](#ru-dev)** | [Проверка чатов](#ru-verify) · [Структура репозитория](#ru-tree) |
 
-<a id="ru-about"></a>
-
-## Что это за проект
-
-**PC Builder & Store — полностью разработанный интернет-магазин комплектующих и готовых ПК для демонстрации инженерных навыков. Главная функция проекта — два оркестратора PC Builder AI.** В одном приложении они решают задачи по разные стороны витрины.
-
-**UXO** помогает выбрать комплектующие, сравнить цены и проверить сборку. Покупатель решает, что перенести в конструктор, сохранить в профиле или оформить как демонстрационный заказ. **BAO** связывает поиск по магазину, отчёты и редактор каталога. Сотрудник может пройти путь от вопроса «что плохо продаётся?» до конкретного изменения карточки, сверив данные перед записью.
-
-Оба помощника работают с сервисами магазина. Можно проследить, как вопрос превращается в запрос к каталогу, как сервер проверяет результат и когда действие пользователя приводит к записи в PostgreSQL. [Локальная поставка](#ru-docker) запускается через Docker Compose. Публичный VPS в неё не входит.
+Проект создан для портфолио и показывает, как связать интерфейс, серверные сервисы и ИИ-агентов. В коде можно проследить весь путь от вопроса в чате до проверки данных и записи в PostgreSQL. Для локального запуска используется Docker Compose. Развёртывание на публичном сервере в поставку не входит.
 
 <a id="ru-legal"></a>
 
@@ -67,7 +59,7 @@ Pydantic AI · DeepSeek · AG-UI · React 19 · TypeScript · FastAPI · Postgre
 
 > **PC Builder & Store — некоммерческий учебный проект для портфолио, созданный исключительно для демонстрации навыков проектирования и разработки программного обеспечения.** Он не является действующим магазином, не осуществляет торговлю, не принимает настоящие платежи и не приносит дохода. Сведения о покупателях, заказах, продажах, отзывах и прочих действиях в демонстрационной базе вымышлены; любые совпадения с реальными людьми или событиями случайны. Упоминания производителей, товарных знаков и моделей служат исключительно для иллюстрации интерфейса и технических сценариев, без коммерческого использования, заявления о партнёрстве или одобрении со стороны правообладателей. Права на сторонние обозначения и материалы принадлежат их владельцам.
 >
-> **AI-assisted development:** при реализации использовались инструменты искусственного интеллекта как вспомогательные средства разработки. Проектные требования, архитектура и ключевые технические решения определялись человеком.
+> **Роль ИИ в разработке.** При создании проекта инструменты искусственного интеллекта использовались как вспомогательные средства. Проектные требования, архитектура и ключевые технические решения определялись человеком.
 >
 > **Автор и правообладатель оригинальных материалов проекта — [Addqd](https://github.com/Addqd). Все права защищены.** Публичный доступ к исходному коду предоставлен для ознакомления и локальной оценки портфолио, а не как открытая лицензия на дальнейшее распространение или коммерческое использование.
 
@@ -250,7 +242,7 @@ if cheapest.price_rub > 0:
 
 </details>
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-bao"></a>
 
@@ -438,7 +430,7 @@ if review_row.source != "admin":
 
 </details>
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-shared"></a>
 
@@ -468,7 +460,7 @@ if review_row.source != "admin":
 
 > Для визуального поиска нужна модель с поддержкой изображений. Локальный запуск магазина не делает модель локальной. Содержимое запроса может уйти внешнему провайдеру. Используйте демонстрационные данные и фотографии, которыми имеете право делиться.
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-store"></a>
 
@@ -537,7 +529,7 @@ if review_row.source != "admin":
 
 Её доступность зависит от содержимого восстановленного дампа. Для проверки регистрации можно создать собственную локальную учётную запись. Доступ администратора не предоставляется автоматически каждому новому пользователю.
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-arch"></a>
 
@@ -644,7 +636,7 @@ Redis снижает нагрузку на PostgreSQL при повторяющ�
 
 **Что происходит при ошибке записи.** [Сервис галереи](backend/app/services/product_image_service.py) убирает новые файлы при откате и удаляет заменённые оригиналы после успешной фиксации транзакции. [Инвалидация кэша](backend/app/services/cache_invalidation.py) учитывает завершение транзакции. [Журнал событий](backend/app/services/event_service.py) связывает успешные действия с основной операцией и позволяет отдельно записать отказ.
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-tech"></a>
 
@@ -725,7 +717,7 @@ Redis снижает нагрузку на PostgreSQL при повторяющ�
 
 Gitleaks и [Semgrep](https://github.com/semgrep/semgrep) дополняют локальные проверки при настройке соответствующих хуков. Команды линтеров приложения выполняются отдельно.
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-docker"></a>
 
@@ -836,7 +828,7 @@ docker compose down
 - **Обновление схемы — отдельная задача.** Восстановление дампа на пустом томе не означает автоматическое применение будущих миграций к уже существующей базе.
 - **Простая проверка после установки:** откройте главную, каталог и карточку товара; войдите в демонстрационный аккаунт или зарегистрируйте новый и проверьте конструктор и корзину. Полнота галерей зависит от наличия файлов `backend/media`.
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-dev"></a>
 
@@ -869,7 +861,7 @@ Docker — основной способ **демонстрационного з
 
 **Автотесты по сценариям** · [повторное применение](backend/tests/ai/test_proposal_idempotency.py) · [каталог и фото](backend/tests/ai/test_catalog_batch_visual_search.py) · [резерв для BAO](backend/tests/ai/test_bao_capacity_reservation.py) · [завершение запуска](backend/tests/ai/bao/test_bao_run_lifecycle.py) · [владение вложениями](backend/tests/ai/bao/test_attachment_ownership_lifecycle.py) · [клиент админки](frontend/src/features/ai-chat/bao/adminApi.test.ts).
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-tree"></a>
 
@@ -930,41 +922,51 @@ configurable-pc-store/
 
 **Автор и правообладатель оригинального кода, архитектуры и документации: [Addqd](https://github.com/Addqd).**
 
-**© 2026 Addqd. All rights reserved. / Все права защищены.**
+**© 2026 Addqd. Все права защищены.**
 
 Публикация исходного кода служит целям демонстрации портфолио. Разрешены ознакомление с проектом и его локальный запуск для оценки; отдельная открытая лицензия на распространение, модификацию для сторонних продуктов или коммерческое использование не предоставляется. Для получения дополнительных разрешений обратитесь к автору. Сторонние бренды и материалы остаются собственностью соответствующих правообладателей.
 
-[↑ Оглавление раздела](#ru-index) · [К началу](#top) · [English](#en-index)
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 ---
 
 <a id="english"></a>
+<a id="en-about"></a>
 
-# English
+## PC Builder AI · Two assistants, one store
+
+**PC Builder & Store** is a fully developed portfolio project featuring a PC hardware store, prebuilt computers and an interactive PC builder. Its two AI assistants share a catalog, each with its own tools and permissions.
+
+| **[UXO · Shopping assistant](#en-uxo)** | **[BAO · Admin assistant](#en-bao)** |
+|:---|:---|
+| *“Build a gaming PC for ₽150,000. Keep my current case.”* | *“Which graphics cards sold the fewest units last month?”* |
+| Selects parts within budget, compares prices and checks compatibility. Shoppers can transfer a proposed configuration from chat to the builder, save it or place a demo order. | Finds products, analyzes sales and opens filtered reports. On request, it prepares catalog edits and shows staff exactly what will change before they approve the edits in chat. |
+
+<div align="center">
+
+**2 orchestrators · 6 specialist agents · 44 skills**
+
+[Run locally](#en-docker) · [Connect DeepSeek](#en-keys) · [Try the assistants](#en-verify)
+
+</div>
 
 <a id="en-index"></a>
 
-**English contents** · [Русский](#ru-index) · [Main index](#top)
+### Contents
 
-- **[Overview](#en-about)** — [Purpose](#en-legal) · [Scope](#en-scope) · [Rights](#en-rights)
-- **[PC Builder AI](#en-ai)** — [Concurrency](#en-shared) · [Images](#en-photos)
-- **[UXO · Shopper](#en-uxo)** — [Design](#en-uxo-how) · [Examples](#en-uxo-use) · [Apply](#en-uxo-apply) · [Skills and code](#en-uxo-skills)
-- **[BAO · Administrator](#en-bao)** — [Design](#en-bao-how) · [Examples](#en-bao-use) · [Apply and undo](#en-bao-apply) · [Skills and code](#en-bao-skills)
-- **[Store](#en-store)** — [Builder](#en-builder) · [Checkout](#en-checkout) · [Admin panel](#en-admin) · [Demo account](#en-demo)
-- **[Architecture](#en-arch)** — [Services](#en-services) · [Compatibility](#en-compat) · [API](#en-api) · [Sessions](#en-auth) · [Redis](#en-cache) · [Transactions](#en-transactions)
-- **[Technology](#en-tech)** — [AI](#en-stack-ai) · [Frontend](#en-front) · [Backend](#en-back) · [Tooling and QA](#en-qa)
-- **[Docker Compose](#en-docker)** — [Containers](#en-docker-how) · [Download](#en-download) · [Setup](#en-env) · [DeepSeek](#en-keys) · [Start](#en-up) · [Stop](#en-down) · [Data](#en-data)
-- **[Development](#en-dev)** — [Chat checks](#en-verify) · [Repository layout](#en-tree)
+| Section | Topics |
+|:---|:---|
+| **[Overview](#en-about)** | [Purpose](#en-legal) · [Scope](#en-scope) · [Rights](#en-rights) |
+| **[PC Builder AI](#en-ai)** | [Concurrency](#en-shared) · [Images](#en-photos) |
+| **[UXO](#en-uxo)** | [Design](#en-uxo-how) · [Examples](#en-uxo-use) · [Apply](#en-uxo-apply) · [Skills and code](#en-uxo-skills) |
+| **[BAO](#en-bao)** | [Design](#en-bao-how) · [Examples](#en-bao-use) · [Apply and undo](#en-bao-apply) · [Skills and code](#en-bao-skills) |
+| **[Store](#en-store)** | [Builder](#en-builder) · [Checkout](#en-checkout) · [Admin panel](#en-admin) · [Demo account](#en-demo) |
+| **[Architecture](#en-arch)** | [Services](#en-services) · [Compatibility](#en-compat) · [API](#en-api) · [Sessions](#en-auth) · [Redis](#en-cache) · [Transactions](#en-transactions) |
+| **[Technology](#en-tech)** | [AI](#en-stack-ai) · [Frontend](#en-front) · [Backend](#en-back) · [Tooling and QA](#en-qa) |
+| **[Docker Compose](#en-docker)** | [Containers](#en-docker-how) · [Download](#en-download) · [Setup](#en-env) · [DeepSeek](#en-keys) · [Start](#en-up) · [Stop](#en-down) · [Data](#en-data) |
+| **[Development](#en-dev)** | [Chat checks](#en-verify) · [Repository layout](#en-tree) |
 
-<a id="en-about"></a>
-
-## About the project
-
-**PC Builder & Store is a complete portfolio project for a store selling PC components and prebuilt computers. Its flagship feature is PC Builder AI, a pair of orchestrators serving both sides of the storefront.**
-
-**UXO** helps shoppers choose parts, compare prices and check compatibility. They decide what to transfer to the builder, save to their profile or order in a demo checkout. **BAO** connects store search, reports and catalog editing. Staff can go from “Which products are selling slowly?” to reviewing a specific listing change before committing it.
-
-Both assistants use the store’s services. Follow a question into a catalog query, see how the server validates results and identify which user actions write to PostgreSQL. The [local distribution](#en-docker) runs with Docker Compose. Public VPS deployment is outside its scope.
+This non-commercial portfolio project shows how the interface, backend services and AI agents work together. You can trace a request from a chat message through validation to a write in PostgreSQL. The project runs locally with Docker Compose. Public hosting is outside the scope of the demo.
 
 <a id="en-legal"></a>
 
@@ -1155,7 +1157,7 @@ Visibility follows the skill file. `model_tool` denotes a model tool and `intern
 
 </details>
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-bao"></a>
 
@@ -1343,7 +1345,7 @@ Visibility follows the skill file. `model_tool` denotes a model tool and `intern
 
 </details>
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-shared"></a>
 
@@ -1373,7 +1375,7 @@ Chat produces two kinds of output. Text appears as it is generated. Product card
 
 > Visual search needs an image-capable model. The store runs locally, but inference uses an external provider that may receive request content. Use demonstration data and photos you are allowed to share.
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-store"></a>
 
@@ -1442,7 +1444,7 @@ The original documentation for the demonstration environment identifies this acc
 
 Availability depends on the restored database dump. You can also register a new local account to explore the registration flow. Administrative access is not granted automatically to new accounts.
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-arch"></a>
 
@@ -1549,7 +1551,7 @@ Redis reduces PostgreSQL load for repeated queries. Eligible reads include catal
 
 **When a write fails.** The [gallery service](backend/app/services/product_image_service.py) cleans up new files on rollback and removes replaced originals after a successful commit. [Cache invalidation](backend/app/services/cache_invalidation.py) follows transaction boundaries. The [event log](backend/app/services/event_service.py) ties successful actions to the main operation and can record a failure independently.
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-tech"></a>
 
@@ -1630,7 +1632,7 @@ Technology names link to documentation and upstream sources. See [pyproject.toml
 
 Gitleaks and [Semgrep](https://github.com/semgrep/semgrep) supplement local checks when their hooks are configured. Application lint commands run separately.
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-docker"></a>
 
@@ -1741,7 +1743,7 @@ Start them again with `docker compose up -d`. **Do not run `docker compose down 
 - **Schema upgrades are separate.** Restoring a dump to an empty volume does not automatically apply future migrations to an existing database.
 - **A basic verification path:** open the homepage, catalog, and a product; sign in with the demo account or create a new account; try the builder and cart. Gallery completeness depends on the presence of files under `backend/media`.
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-dev"></a>
 
@@ -1774,7 +1776,7 @@ Integration tests that modify data require an **isolated PostgreSQL test databas
 
 **Scenario tests** · [repeated application](backend/tests/ai/test_proposal_idempotency.py) · [catalog and images](backend/tests/ai/test_catalog_batch_visual_search.py) · [BAO capacity](backend/tests/ai/test_bao_capacity_reservation.py) · [run lifecycle](backend/tests/ai/bao/test_bao_run_lifecycle.py) · [attachment ownership](backend/tests/ai/bao/test_attachment_ownership_lifecycle.py) · [admin client](frontend/src/features/ai-chat/bao/adminApi.test.ts).
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-tree"></a>
 
@@ -1835,16 +1837,16 @@ The project **can be adapted for a VPS**, but the current Compose setup is inten
 
 **Author and rights holder of the original source code, architecture, and documentation: [Addqd](https://github.com/Addqd).**
 
-**© 2026 Addqd. All rights reserved. / Все права защищены.**
+**© 2026 Addqd. All rights reserved.**
 
 The source code is published for portfolio review. Reading it and running it locally for evaluation are permitted; no general open-source license for redistribution, use in third-party products, or commercial exploitation is granted. Contact the author for further permissions. Third-party trademarks and materials remain the property of their respective owners.
 
-[↑ English contents](#en-index) · [Back to top](#top) · [Русский](#ru-index)
+[↑ Contents](#en-index) · [Choose language](#top)
 
 ---
 
 <div align="center">
 
-**PC Builder & Store · Portfolio Demonstration · © 2026 [Addqd](https://github.com/Addqd)**
+**PC Builder & Store · © 2026 [Addqd](https://github.com/Addqd)**
 
 </div>
