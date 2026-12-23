@@ -34,7 +34,9 @@ def _serialize(build: SavedBuild) -> SavedBuildOut:
         user_id=build.user_id,
         name=build.name,
         description=build.description,
-        image_url=build.image_url,
+        # Shared rule: stored real cover, else the selected case photograph,
+        # else None (the client shows the approved constructor.png fallback).
+        image_url=svc.resolve_build_cover_url(build),
         version=build.version,
         created_at=build.created_at,
         updated_at=build.updated_at,

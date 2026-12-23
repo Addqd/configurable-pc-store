@@ -10,11 +10,57 @@ from sqlalchemy.orm import Session
 
 from app.models import Product, SavedBuild, SavedBuildItem, User
 from app.services import event_service
+from app.services.catalog import PLACEHOLDER_URL, cover_image_url
 from app.services.compatibility import SLOT_CATEGORIES, check_slot_compatibility
 from app.services.errors import ConflictError, InvalidInputError
 
 # A user may keep five saved configurations; the sixth create is rejected.
 SAVED_BUILD_LIMIT = 5
+
+
+def usable_cover_url(url: str | None) -> str | None:
+    """A cover URL that actually shows the build; placeholders are not covers."""
+    if not url:
+        return None
+    if url == PLACEHOLDER_URL or "product-placeholder" in url:
+        return None
+    return url
+
+
+def _product_cover(product: Product) -> str | None:
+    if not getattr(product, "images", None):
+        return None
+    return usable_cover_url(cover_image_url(product))
+
+
+def resolve_build_cover_url(build: SavedBuild) -> str | None:
+    """Single cover-selection rule for a saved build.
+
+    Priority 1: the usable cover photograph of the computer case currently
+    selected in the build. Priority 2: the approved `constructor.png` fallback
+    rendered by the client when no usable case photograph exists.
+
+    An obsolete stored `image_url` never overrides the currently selected case:
+    when the saved configuration changes, the old stored cover no longer
+    describes the build. The stored value is never substituted for it.
+    """
+    for item in build.items:
+        if item.slot != "case" or item.product is None:
+            continue
+        case_cover = _product_cover(item.product)
+        if case_cover is not None:
+            return case_cover
+    # No usable case photograph: the client shows constructor.png. A stored
+    # leftover image is never substituted for it.
+    return None
+
+
+def case_cover_url(components: list[tuple[str, Product]]) -> str | None:
+    """Case photograph of a component snapshot, or None when unusable."""
+    for slot, product in components:
+        if slot == "case":
+            return _product_cover(product)
+    return None
 
 
 def _fail(message: str) -> InvalidInputError:

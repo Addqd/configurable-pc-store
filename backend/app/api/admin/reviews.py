@@ -1,5 +1,6 @@
 """`/api/v1/admin/reviews` — review creation, moderation and deletion."""
 
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Query, status
@@ -23,6 +24,7 @@ router = APIRouter(tags=["admin: reviews"])
 def list_reviews(
     db: DBSessionDep,
     admin: AdminUserDep,
+    review_id: Annotated[int | None, Query(gt=0)] = None,
     product_id: Annotated[int | None, Query(gt=0)] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -31,10 +33,14 @@ def list_reviews(
     source: ReviewSourceFilter = "all",
     min_rating: Annotated[int | None, Query(ge=1, le=5)] = None,
     max_rating: Annotated[int | None, Query(ge=1, le=5)] = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    has_reply: bool | None = None,
     sort: ReviewSort = "displayed_desc",
 ) -> AdminPaginatedReviewsOut:
     return svc.list_reviews(
         db,
+        review_id=review_id,
         product_id=product_id,
         page=page,
         page_size=page_size,
@@ -43,6 +49,9 @@ def list_reviews(
         source=source,
         min_rating=min_rating,
         max_rating=max_rating,
+        date_from=date_from,
+        date_to=date_to,
+        has_reply=has_reply,
         sort=sort,
     )
 

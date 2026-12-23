@@ -71,6 +71,26 @@ let sessionExpired: (() => void) | null = null
 
 export function onSessionExpired(handler: () => void) { sessionExpired = handler }
 
+/**
+ * Fetch that attaches the current access token and keeps the session semantics
+ * of `apiFetch`. Used by the AG-UI streaming adapter, which cannot parse a JSON
+ * response. The token is never logged, stored or exposed beyond the header.
+ */
+export async function authorizedFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const send = (bearer: string | null) => {
+    const headers = new Headers(init.headers)
+    if (bearer) headers.set('Authorization', `Bearer ${bearer}`)
+    return fetch(url, { ...init, headers, credentials: 'same-origin' })
+  }
+  let response = await send(accessToken)
+  if (response.status === 401 && accessToken) {
+    let fresh: string | null = null
+    try { fresh = await refreshSession() } catch { fresh = null }
+    if (fresh) response = await send(fresh)
+  }
+  return response
+}
+
 export function setAccessToken(token: string | null) {
   sessionVersion += 1
   accessToken = token

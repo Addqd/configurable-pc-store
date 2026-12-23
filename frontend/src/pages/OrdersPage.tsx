@@ -15,6 +15,7 @@ import { ErrorPage } from '../components/error/ErrorPage'
 import { useUIStore } from '../stores/uiStore'
 import { formatPrice } from '../utils/formatPrice'
 import placeholder from '../assets/placeholder.jpg'
+import { BUILD_COVER_FALLBACK } from '../utils/buildCover'
 import { FiChevronDown, FiChevronUp, FiBox, FiCheckCircle, FiShoppingCart } from 'react-icons/fi'
 import { SkeletonText } from '../components/ui/skeleton'
 import { OrdersSkeleton } from '../components/skeletons/StoreSkeletons'
@@ -25,9 +26,13 @@ interface OrdersQueryState {
   isError: boolean
 }
 
-function SnapshotImage({ src, alt, className }: { src?: string; alt: string; className: string }) {
-  return <img src={src || placeholder} alt={alt} loading="lazy"
-    onError={(event) => { event.currentTarget.src = placeholder }}
+function SnapshotImage({ src, alt, className, fallback = placeholder }: { src?: string; alt: string; className: string; fallback?: string }) {
+  return <img src={src || fallback} alt={alt} loading="lazy"
+    // Only replaces the source once: a broken fallback never loops.
+    onError={(event) => {
+      const target = new URL(fallback, window.location.href).href
+      if (event.currentTarget.src !== target) event.currentTarget.src = fallback
+    }}
     className={className} />
 }
 
@@ -62,7 +67,8 @@ function PurchasedItem({ item }: { item: OrderItem }) {
     <div className="border-b border-border last:border-0">
       <div className="grid grid-cols-[72px_minmax(0,1fr)] sm:grid-cols-[100px_minmax(0,1fr)_auto] items-center gap-3 sm:gap-5 px-3 sm:px-5 py-3 min-w-0">
         <div className="w-[72px] h-[68px] sm:w-[100px] sm:h-[72px] overflow-hidden rounded-lg bg-surface-2">
-          <SnapshotImage src={item.image} alt={item.name} className="w-full h-full object-contain" />
+          {/* Custom builds fall back to constructor.png; ordinary products keep placeholder.jpg. */}
+          <SnapshotImage src={item.image} alt={item.name} className="w-full h-full object-contain" fallback={isBuild ? BUILD_COVER_FALLBACK : placeholder} />
         </div>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-text-primary break-words">{item.name}</p>

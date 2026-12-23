@@ -26,6 +26,7 @@ import { primaryQueryErrorStatus } from '../api/errorStatus'
 import { ErrorPage } from '../components/error/ErrorPage'
 import { useFormatPrice } from '../utils/useFormatPrice'
 import placeholder from '../assets/placeholder.jpg'
+import { BUILD_COVER_FALLBACK, buildCoverUrl } from '../utils/buildCover'
 import { FiBox, FiPlus, FiShoppingCart, FiTrash2, FiFolder } from 'react-icons/fi'
 import { SavedBuildsSkeleton, SavedBuildCompatibilitySkeleton } from '../components/skeletons/StoreSkeletons'
 import { useOverlayMotion } from '../lib/modalMotion'
@@ -36,9 +37,9 @@ interface SavedBuildsQueryState {
   isError: boolean
 }
 
-function SnapshotImage({ src, alt, className }: { src?: string; alt: string; className: string }) {
-  return <img src={src || placeholder} alt={alt} loading="lazy"
-    onError={(event) => { if (event.currentTarget.src !== new URL(placeholder, window.location.href).href) event.currentTarget.src = placeholder }}
+function SnapshotImage({ src, alt, className, fallback = placeholder }: { src?: string; alt: string; className: string; fallback?: string }) {
+  return <img src={src || fallback} alt={alt} loading="lazy"
+    onError={(event) => { if (event.currentTarget.src !== new URL(fallback, window.location.href).href) event.currentTarget.src = fallback }}
     className={className} />
 }
 
@@ -93,7 +94,7 @@ function SavedBuildCard({ build, onOpen, onAddToCart, onDelete, pending }: {
     <article className="min-w-0 overflow-hidden rounded-2xl border border-border bg-surface p-3 shadow-[0_5px_24px_var(--color-shadow)] sm:p-4">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
         <div className="h-[104px] w-[136px] shrink-0 overflow-hidden rounded-lg bg-surface-2">
-          <SnapshotImage src={build.image_url ?? undefined} alt={build.name} className="h-full w-full object-contain" />
+          <SnapshotImage src={buildCoverUrl(build.image_url)} alt={build.name} className="h-full w-full object-contain" fallback={BUILD_COVER_FALLBACK} />
         </div>
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-base font-bold text-text-primary sm:text-lg">{build.name}</h2>

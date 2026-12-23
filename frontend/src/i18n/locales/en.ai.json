@@ -1,0 +1,366 @@
+{
+  "ai_chat": {
+    "name": "PC Builder AI",
+    "subtitle": "Assistant for choosing components",
+    "conversation": "Conversation with PC Builder AI",
+    "launcher": {
+      "label": "Open PC Builder AI"
+    },
+    "actions": {
+      "expand": "Expand window",
+      "collapse": "Collapse window",
+      "close": "Close chat",
+      "clear": "Clear conversation history"
+    },
+    "status": {
+      "working": "Working on the answer",
+      "thinking": "Thinking...",
+      "cancelled": "Response stopped."
+    },
+    "errors": {
+      "failed": "Could not get a response. Please try again.",
+      "unavailable": "The AI service is temporarily unavailable. Please try again later.",
+      "rateLimited": "Too many requests. Please try again a little later.",
+      "unauthorized": "Sign in to your account is required.",
+      "capacity": "The assistant is currently busy. Please try again shortly.",
+      "providerUnavailable": "The AI service is temporarily unavailable. Please try again shortly.",
+      "providerRateLimited": "The AI service limited the request rate. Please try again shortly.",
+      "runInProgress": "An answer for this request is already in progress. Please wait for it to finish.",
+      "imageReattachRequired": "To retry the image search, attach the image again.",
+      "retry": "Retry"
+    },
+    "activity": {
+      "titleRunning": "Work in progress",
+      "titleDone": "What the agents did",
+      "workedSeconds": "Worked for {{seconds}}s",
+      "workedMinutes": "Worked for {{minutes}}m {{seconds}}s",
+      "workedMinutesOnly": "Worked for {{minutes}}m",
+      "workedHours": "Worked for {{hours}}h {{minutes}}m {{seconds}}s",
+      "workedHoursMinutes": "Worked for {{hours}}h {{minutes}}m",
+      "workedHoursSeconds": "Worked for {{hours}}h {{seconds}}s",
+      "workedHoursOnly": "Worked for {{hours}}h",
+      "counter": "{{done}} of {{total}} steps",
+      "finishedRow": "{{agent}} - {{state}}"
+    },
+    "activityState": {
+      "pending": "Waiting",
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed"
+    },
+    "agents": {
+      "search": {
+        "name": "Search Agent",
+        "pending": "Waiting to start.",
+        "running": "Searching products, reviews and users.",
+        "completed": "Returned verified links.",
+        "failed": "The search failed."
+      },
+      "analysis": {
+        "name": "Analysis Agent",
+        "pending": "Waiting to start.",
+        "running": "Calculating store metrics.",
+        "completed": "Prepared a verifiable calculation.",
+        "failed": "The calculation failed."
+      },
+      "editor": {
+        "name": "Editor Agent",
+        "pending": "Waiting to start.",
+        "running": "Preparing the change proposal.",
+        "completed": "Prepared a proposal.",
+        "failed": "The proposal could not be prepared."
+      },
+      "catalog": {
+        "name": "Catalog Agent",
+        "pending": "Waiting to start.",
+        "running": "Searching and checking products in the catalog.",
+        "completed": "Retrieved verified catalog data.",
+        "failed": "Could not retrieve catalog data."
+      },
+      "builder": {
+        "name": "Configuration Agent",
+        "pending": "Waiting for configuration data.",
+        "running": "Preparing a configuration proposal.",
+        "completed": "Produced a verified configuration result.",
+        "failed": "Could not produce a configuration result."
+      },
+      "value": {
+        "name": "Value Agent",
+        "pending": "Waiting for price data.",
+        "running": "Calculating cost and price differences.",
+        "completed": "Prepared the cost calculation.",
+        "failed": "Could not complete the cost calculation.",
+        "deterministicName": "Deterministic cost calculation (Value)",
+        "deterministicOperationFallback": "Exact calculation over verified prices.",
+        "preinvokedName": "Value Agent (mandatory calculation)",
+        "preinvokedCompleted": "Completed the mandatory calculation before the answer was composed.",
+        "preinvokedRunning": "Running the mandatory calculation.",
+        "operations": {
+          "compare_verified_prices": "Comparing verified prices without an extra model call."
+        }
+      }
+    },
+    "failure": {
+      "executionLimit": "An internal execution limit was reached — the agent did not finish.",
+      "capacity": "The assistant is currently busy. Please try again shortly.",
+      "timeout": "The operation did not finish in time.",
+      "providerUnavailable": "The AI service is temporarily unavailable.",
+      "catalogUnavailable": "The catalog is temporarily unavailable.",
+      "noResults": "No matching products were found.",
+      "insufficientInfo": "There is not enough information to complete the request.",
+      "outputFormat": "The AI service returned a malformed answer; the operation was not completed.",
+      "recoveredOutput": "The result was preserved despite a failed final AI answer.",
+      "authRequired": "Sign in to your account is required.",
+      "partial": "A partial result is available.",
+      "cancelled": "The operation was cancelled.",
+      "unexpected": "The operation failed due to an internal error."
+    },
+    "categories": {
+      "cpu": "Processor",
+      "mobo": "Motherboard",
+      "gpu": "Graphics card",
+      "ram": "Memory",
+      "storage": "Storage",
+      "hdd": "Storage",
+      "psu": "Power supply",
+      "case": "Case",
+      "cooling": "Cooling",
+      "monitor": "Monitor",
+      "peripheral": "Peripherals",
+      "prebuilt": "Prebuilt PC",
+      "motherboard": "Motherboard",
+      "cooler": "Cooling",
+      "ssd": "Storage"
+    },
+    "build": {
+      "title": "Proposed configuration",
+      "total": "Total",
+      "slotEmpty": "Not selected",
+      "productUnavailable": "Product unavailable"
+    },
+    "changes": {
+      "title": "Proposed changes",
+      "rollbackTitle": "Restore the previous configuration",
+      "total": "Cost"
+    },
+    "compat": {
+      "title": "Compatibility",
+      "status": {
+        "compatible": "Compatible",
+        "incompatible": "Incompatible",
+        "unknown": "Unknown"
+      },
+      "source": "Checked by the server against catalog specifications.",
+      "incompleteSource": "Checked against the available slots; the complete build composition is not confirmed.",
+      "unchecked": "Compatibility was not checked.",
+      "componentLabel": "Component",
+      "codes": {
+        "required_component_missing": "A component is not selected.",
+        "category_mismatch": "The product category does not match this slot.",
+        "product_unavailable": "The product is unavailable.",
+        "invalid_slot": "Invalid component slot.",
+        "category_ok": "The category matches the slot.",
+        "incompatible_found": "A verified incompatibility was found.",
+        "unknown_data": "Not enough specifications to verify compatibility.",
+        "all_passed": "All documented checks passed.",
+        "rule_conflict": "Component specifications are incompatible.",
+        "compatibility_issue": "Components are incompatible according to catalog data."
+      },
+      "missing": {
+        "cpu": "A processor is not selected. Full build compatibility cannot be confirmed yet.",
+        "mobo": "A motherboard is not selected. Full build compatibility cannot be confirmed yet.",
+        "gpu": "A graphics card is not selected. Full build compatibility cannot be confirmed yet.",
+        "ram": "Memory is not selected. Full build compatibility cannot be confirmed yet.",
+        "storage": "Storage is not selected. Full build compatibility cannot be confirmed yet.",
+        "psu": "A power supply is not selected. Full build compatibility cannot be confirmed yet.",
+        "case": "A case is not selected. Full build compatibility cannot be confirmed yet.",
+        "cooling": "Cooling is not selected. Full build compatibility cannot be confirmed yet.",
+        "generic": "{{slot}} is not selected. Full build compatibility cannot be confirmed yet."
+      }
+    },
+    "product": {
+      "photo": "Product photo",
+      "inStock": "In stock",
+      "outOfStock": "Out of stock",
+      "stockUnknown": "Stock unknown"
+    },
+    "apply": {
+      "configuration": "Apply configuration",
+      "changes": "Apply changes",
+      "applying": "Applying…",
+      "confirmTitle": "Replace the selected components?",
+      "confirmNote": "Populated slots will be replaced or removed within the confirmed change. Changes apply only to the configurator draft; saving remains a separate action.",
+      "cancel": "Cancel",
+      "applied": "The configuration was applied to the configurator. Saving remains manual.",
+      "alreadyAppliedConfiguration": "This configuration is already applied in the configurator.",
+      "alreadyAppliedChanges": "These changes are already applied in the configurator.",
+      "confirmationPending": "The changes were applied in the configurator, but the server did not confirm the proposal application.",
+      "confirmationRetry": "Retry confirmation",
+      "confirmationPriceChanged": "The price changed: {{price}}. Your changes are kept; confirm the new price.",
+      "confirmationUnauthorized": "Not enough permissions to confirm. Sign in and try again.",
+      "confirmationNetwork": "Could not reach the server to confirm. Your changes are kept.",
+      "confirmationServerError": "The server did not confirm the proposal application. Your changes are kept.",
+      "confirmationStale": "The confirmation is stale. Apply the proposal again to refresh it.",
+      "confirmationTitle": "Proposal confirmation",
+      "confirmationDismiss": "Dismiss",
+      "confirming": "Confirming…",
+      "restoreOne": "Restore component",
+      "restoreMany": "Restore components",
+      "foreignDraft": "This proposal belongs to another draft or session and cannot be applied here.",
+      "expired": "This proposal has expired or is no longer available. Please generate it again.",
+      "regenerate": "Generate again",
+      "regenerateRequest": "Generate the proposal again for the current build",
+      "priceChangeLabel": "Updated price",
+      "unavailableNamed": "The product “{{name}}” is unavailable in the catalog.",
+      "noChanges": "This configuration is already selected in the draft — nothing to apply.",
+      "stale": "The draft changed while the answer was being prepared. Ask for a fresh proposal.",
+      "invalid": "The proposal is invalid:",
+      "emptySlot": "Not selected",
+      "removed": "Remove",
+      "newValue": "New value",
+      "errors": {
+        "validationUnavailable": "Could not validate the proposal. Please try again.",
+        "validationService": "The proposal validation service is temporarily unavailable. No changes were applied.",
+        "network": "Could not reach the validation server. No changes were applied.",
+        "unauthorized": "You are not allowed to apply these changes. Sign in and try again.",
+        "unavailableProduct": "One of the products is no longer available in the catalog."
+      },
+      "codes": {
+        "ok": "The proposal was validated.",
+        "malformed_proposal": "The proposal is malformed and cannot be applied.",
+        "unauthorized_operation": "This operation is not authorized for the request: it changes slots outside the confirmed scope or removes components without permission.",
+        "stale_proposal": "The proposal is stale and no longer matches the current draft.",
+        "changed_draft": "The draft changed after the proposal was created.",
+        "changed_price": "The price changed — the proposal must be created again.",
+        "unavailable_product": "The product is unavailable in the catalog.",
+        "invalid_category": "The product does not match the selected slot.",
+        "compatibility_failure": "The components are incompatible according to the server data.",
+        "budget_exceeded": "The total exceeds the requested budget.",
+        "proposal_expired": "This proposal has expired or is no longer available. Please generate it again."
+      },
+      "reasons": {
+        "staleBaseline": "The draft changed after the proposal was created.",
+        "changedDraft": "The draft changed after the proposal was created.",
+        "noChanges": "Nothing to apply.",
+        "unauthorized": "Removing or changing this component is not authorized for this request.",
+        "unexpectedSlot": "The change touches a slot outside the request.",
+        "emptySelection": "All build components cannot be removed.",
+        "incompatible": "The components are incompatible according to the server data.",
+        "priceChanged": "The price changed — the proposal needs to be refreshed.",
+        "budgetExceeded": "The total exceeds the requested budget.",
+        "unavailableProduct": "The product is unavailable in the catalog.",
+        "inactiveProduct": "The product is no longer on sale.",
+        "outOfStock": "The product is out of stock.",
+        "slotMismatch": "The product does not match the selected slot.",
+        "duplicateSlot": "The slot is specified twice.",
+        "duplicateProduct": "The same product is specified in two slots.",
+        "expired": "The proposal has expired or is no longer available.",
+        "generic": "The proposal is invalid."
+      }
+    },
+    "unchanged": {
+      "withTotal": "The selected configuration is already in your build. No changes are needed. The current build total is {{total}}.",
+      "generic": "The selected configuration is already in your build. No changes are needed."
+    },
+    "slots": {
+      "cpu": "Processor",
+      "mobo": "Motherboard",
+      "gpu": "Graphics card",
+      "ram": "Memory",
+      "storage": "Storage",
+      "psu": "Power supply",
+      "case": "Case",
+      "cooling": "Cooling"
+    },
+    "products": {
+      "title": "Matching components"
+    },
+    "clear": {
+      "title": "Clear the conversation history?",
+      "note": "Messages and attachments will be removed from this tab.",
+      "cancel": "Cancel",
+      "confirm": "Clear"
+    },
+    "composer": {
+      "placeholder": "Write a message...",
+      "placeholderExpanded": "Ask about the build details or suggest changes...",
+      "inputLabel": "Message for PC Builder AI",
+      "attach": "Attach an image",
+      "removeAttachment": "Remove attachment {{name}}",
+      "send": "Send message",
+      "stop": "Stop the response",
+      "rejectType": "The file “{{name}}” was not attached: only PNG, JPEG and WebP images are supported.",
+      "rejectSize": "The file “{{name}}” is larger than 5 MB and was not attached.",
+      "rejectCount": "The file “{{name}}” was not attached: only one photograph can be attached.",
+      "rejectMismatch": "The file “{{name}}” was not attached: its extension does not match the image format.",
+      "rejectDecode": "The file “{{name}}” was not attached: the image is damaged or cannot be decoded.",
+      "previewUnavailable": "File not stored"
+    },
+    "welcome": {
+      "title": "How can I help with the build?",
+      "text": "Describe the task and the budget — the assistant will pick components from the catalog and check compatibility.",
+      "suggestion1": "Pick a gaming PC up to 150 000 ₽ for 1440p",
+      "suggestion2": "What matters more for 1440p: the processor or the graphics card?",
+      "suggestion3": "Put together a quiet build for work"
+    }
+  },
+  "admin": {
+    "ai": {
+      "subtitle": "Administrator assistant",
+      "welcome": "What can I do for the store?",
+      "placeholder": "Ask about products, sales or changes",
+      "placeholderExpanded": "Describe the task: search, analytics or preparing changes",
+      "thinking": "Thinking…",
+      "suggestion1": "Show sales for the last 30 days",
+      "suggestion2": "Which products are running low?",
+      "suggestion3": "Find a product by SKU or photo",
+      "suggestion4": "Show reviews without a reply",
+      "suggestion5": "Help me create a product",
+      "open_products": "Open products",
+      "open_user": "Go to user",
+      "open_reviews": "Open reviews",
+      "open_events": "Open events",
+      "open_chart": "Open chart",
+      "open_report": "Open report",
+      "apply": "Apply",
+      "applyChanges": "Apply changes",
+      "undo": "Undo changes",
+      "restore": "Restore",
+      "discard": "Discard proposal",
+      "stateReady": "Ready to apply",
+      "statePending": "In progress…",
+      "stateApplied": "Already applied",
+      "stateUnchanged": "No changes required",
+      "stateUndone": "Undone",
+      "stateRestorable": "Can be restored",
+      "stateConflict": "Conflict with current data",
+      "statePartial": "Partially applied",
+      "stateExpired": "Proposal expired",
+      "stateDiscarded": "Proposal discarded",
+      "agent_search": "Search agent",
+      "agent_analysis": "Analysis agent",
+      "agent_editor": "Editor agent",
+      "activityRunning": "working",
+      "activityDone": "done",
+      "activityFailed": "failed",
+      "error": "Could not get an answer. Please try again.",
+      "errorUnauthorized": "The administrator session expired. Sign in again.",
+      "errorBusy": "The assistant is busy. Try again in a few seconds.",
+      "errorForbidden": "You do not have permission for this action.",
+      "errorDuplicateRun": "The previous request is still running. Wait for its answer.",
+      "errorInvalidRequest": "The request was rejected. Check the text and attachments.",
+      "errorProvider": "The model service is temporarily unavailable. Please try again.",
+      "errorLimit": "The execution limit of this request was reached.",
+      "errorTimeout": "The request took too long and was stopped.",
+      "errorStream": "The connection was interrupted before the answer finished.",
+      "errorResult": "The answer arrived in an invalid format.",
+      "errorProposalExpired": "The proposal is no longer available. Prepare it again.",
+      "errorConflict": "The data changed. Refresh the proposal and try again.",
+      "errorAttachment": "The attachment was rejected. Check the file.",
+      "errorAttachmentQuota": "Not enough space for new photos. Apply or discard the previous changes.",
+      "errorServiceBusy": "The service is temporarily overloaded. Please try again a little later.",
+      "errorNetwork": "No connection to the server. Repeat the request.",
+      "errorSpecialist": "One of the specialists failed.",
+      "retry": "Retry"
+    }
+  }}

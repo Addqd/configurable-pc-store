@@ -7,7 +7,7 @@ administratively authored reviews. Every change is journaled.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -111,6 +111,7 @@ def _utc(value: datetime) -> datetime:
 def list_reviews(
     db: Session,
     *,
+    review_id: int | None = None,
     product_id: int | None = None,
     page: int = 1,
     page_size: int = 20,
@@ -119,9 +120,15 @@ def list_reviews(
     source: str = "all",
     min_rating: int | None = None,
     max_rating: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    has_reply: bool | None = None,
     sort: str = DEFAULT_SORT,
 ) -> AdminPaginatedReviewsOut:
     statement = select(Review.id).outerjoin(User, User.id == Review.user_id)
+    if review_id is not None:
+        # Address one concrete review even when it is outside the first page.
+        statement = statement.where(Review.id == review_id)
     if product_id is not None:
         statement = statement.where(Review.product_id == product_id)
     if status == "published":
@@ -134,6 +141,23 @@ def list_reviews(
         statement = statement.where(Review.rating >= min_rating)
     if max_rating is not None:
         statement = statement.where(Review.rating <= max_rating)
+    if date_from is not None:
+        statement = statement.where(
+            Review.displayed_at >= datetime.combine(date_from, time.min, UTC)
+        )
+    if date_to is not None:
+        statement = statement.where(
+            Review.displayed_at
+            < datetime.combine(date_to + timedelta(days=1), time.min, UTC)
+        )
+    if has_reply is True:
+        statement = statement.where(
+            Review.store_reply.is_not(None), Review.store_reply != ""
+        )
+    elif has_reply is False:
+        statement = statement.where(
+            or_(Review.store_reply.is_(None), Review.store_reply == "")
+        )
     if q and q.strip():
         pattern = like_pattern(q)
         statement = statement.where(

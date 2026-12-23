@@ -21,7 +21,7 @@ from app.models import (
     SavedBuildItem,
     User,
 )
-from app.services import cache_invalidation, event_service
+from app.services import build_service, cache_invalidation, event_service
 from app.services.catalog import _images, short_display_lines
 from app.services.compatibility import SLOT_CATEGORIES, check_selections
 from app.services.errors import ConflictError
@@ -62,9 +62,11 @@ def _build_snapshot(db: Session, selections: dict[str, int], quantity: int) -> d
             "Build is incomplete, incompatible or not technically verified"
         )
     components = []
+    component_pairs: list[tuple[str, Product]] = []
     total = Decimal("0.00")
     for slot, product_id in sorted(selections.items()):
         p = _product(db, product_id, quantity)
+        component_pairs.append((slot, p))
         components.append(
             {
                 "slot": slot,
@@ -74,7 +76,14 @@ def _build_snapshot(db: Session, selections: dict[str, int], quantity: int) -> d
             }
         )
         total += p.price
-    return {"components": components, "total_price": str(total)}
+    # Cover follows the single shared rule: the selected case photograph,
+    # otherwise the client shows the approved constructor.png fallback.
+    cover = build_service.case_cover_url(component_pairs)
+    return {
+        "components": components,
+        "total_price": str(total),
+        "cover_image_url": cover,
+    }
 
 
 def selections_from_items(items: list[dict]) -> dict[str, int]:
@@ -717,6 +726,22 @@ def _checkout_component_snapshot(
     return rows
 
 
+def _checkout_build_cover(item: CartItem, locked: dict[int, Product]) -> str | None:
+    """Case photograph captured into the order snapshot at checkout.
+
+    Historical order snapshots are never rewritten by later saved-build edits:
+    the image is captured once, into `image_url_snapshot`.
+    """
+    selections = _selections(item.build_snapshot)
+    case_id = selections.get("case")
+    if case_id is None:
+        return None
+    product = locked.get(case_id)
+    if product is None:
+        return None
+    return build_service.usable_cover_url(_images(product)[1])
+
+
 def checkout_demo(
     db: Session,
     user: User,
@@ -831,7 +856,7 @@ def checkout_demo(
                     "saved_build_id": build.id if build else None,
                     "sku_snapshot": None,
                     "name_snapshot": name or "Сборка ПК",
-                    "image_url_snapshot": None,
+                    "image_url_snapshot": _checkout_build_cover(item, locked),
                     "unit_price": line.unit_price,
                     "quantity": item.quantity,
                     "specs_snapshot": [],

@@ -11,6 +11,7 @@ import { RouteScrollManager } from '../navigation/RouteScrollManager'
 import { RouteErrorBoundary } from '../components/error/ErrorBoundary'
 import { FullscreenErrorContext } from '../components/error/fullscreenErrorContext'
 import { AmbientBackground } from '../components/ambient/AmbientBackground'
+import { PCBuilderAIHost } from '../features/ai-chat/PCBuilderAIHost'
 
 function LangUpdater() {
   const { i18n } = useTranslation()
@@ -144,6 +145,11 @@ export function RootLayout() {
       </FullscreenErrorContext.Provider>
       <FullscreenErrorModalGuard active={fullscreenErrors > 0} />
       {fullscreenErrors === 0 && <AuthModalHost />}
+      {/* One global PC Builder AI host: mounted once, outside every route, so one
+          conversation survives ordinary storefront navigation. It is not rendered
+          on the admin routes, which have their own chrome, nor while a fullscreen
+          error page owns the screen. */}
+      <PCBuilderAIHost hidden={fullscreenErrors > 0 || administrativeRoute} />
       {/* One global notification surface: mounted once inside the router (the
           optional toast action navigates in-app) and outside every route, so it
           stays mounted during ordinary navigation. */}

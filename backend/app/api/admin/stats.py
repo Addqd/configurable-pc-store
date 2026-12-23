@@ -24,6 +24,7 @@ from app.schemas.admin_stats import (
     AdminPaginatedProductStatsOut,
     AdminProductStatsDetailOut,
     AdminProductStatsSort,
+    AdminReportOut,
 )
 from app.services import analytics_service as svc
 from app.services import cache_policy
@@ -172,3 +173,37 @@ def get_product_stats_detail(
             db, product_id, date_from=date_from, date_to=date_to
         ),
     )
+
+
+@router.get("/report", response_model=AdminReportOut)
+def get_admin_report(
+    db: DBSessionDep,
+    admin: AdminUserDep,
+    section: Annotated[list[str] | None, Query()] = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    base_from: date | None = None,
+    base_to: date | None = None,
+    category: str | None = None,
+    manufacturer: str | None = None,
+    product_ids: Annotated[list[int] | None, Query()] = None,
+    threshold: int | None = None,
+    audit_kind: str | None = None,
+    metric: str = "revenue",
+) -> AdminReportOut:
+    """Composed report projection: the same calculations the BAO tools use."""
+    result = svc.admin_report(
+        db,
+        sections=section or ["sales_overview"],
+        date_from=date_from,
+        date_to=date_to,
+        base_from=base_from,
+        base_to=base_to,
+        category=category,
+        manufacturer=manufacturer,
+        product_ids=product_ids or [],
+        threshold=threshold,
+        audit_kind=audit_kind,
+        metric=metric,
+    )
+    return AdminReportOut.model_validate(result)

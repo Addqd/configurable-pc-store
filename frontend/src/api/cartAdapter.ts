@@ -3,6 +3,7 @@ import type { BuildComponent, CartItem, Order } from '../stores/cartStore'
 import type { ProductCharacteristic } from '../data/product'
 import i18n from '../i18n'
 import placeholder from '../assets/placeholder.jpg'
+import { buildCoverUrl } from '../utils/buildCover'
 
 /** Structured short characteristics of a cart line, when the API sent them. */
 function shortCharacteristics(value: unknown): ProductCharacteristic[] | undefined {
@@ -42,7 +43,8 @@ export function cartItems(cart: CartOut): CartItem[] {
       // Only the display fallback for an unnamed build is localized; a real build
       // name is the customer's own text and is shown exactly as it was saved.
       id: item.id, name: typeof item.build_snapshot?.name === 'string' ? item.build_snapshot.name : i18n.t('cart.unnamed_build'), price: Number(item.unit_price), quantity: item.quantity,
-      image: placeholder, description: '', components: components(item.build_snapshot?.components), isExpanded: true,
+      // Customer builds use the shared cover rule: captured case photograph, else constructor.png.
+      image: buildCoverUrl(typeof item.build_snapshot?.cover_image_url === 'string' ? item.build_snapshot.cover_image_url : null), description: '', components: components(item.build_snapshot?.components), isExpanded: true,
     }
     const product = item.product
     const characteristics = shortCharacteristics(product?.short_characteristics)
@@ -69,11 +71,20 @@ export function orderFromServer(order: OrderOut): Order {
   return {
     id: order.id, ownerId: String(order.user_id), timestamp,
     total: Number(order.total_amount), itemCount: order.item_count,
-    items: (order.items ?? []).map(item => ({
-      id: item.id, name: item.name_snapshot, price: Number(item.unit_price), quantity: item.quantity,
-      total: item.line_total == null ? Number(item.unit_price) * item.quantity : Number(item.line_total),
-      image: item.image_url_snapshot ?? undefined, timestamp,
-      ...(item.kind === 'custom_build' ? { components: components(item.components_snapshot) } : {}),
-    })),
+    items: (order.items ?? []).map(item => {
+      const isBuild = item.kind === 'custom_build'
+      return {
+        id: item.id, name: item.name_snapshot, price: Number(item.unit_price), quantity: item.quantity,
+        total: item.line_total == null ? Number(item.unit_price) * item.quantity : Number(item.line_total),
+        // Custom builds follow the shared cover rule on their historical
+        // snapshot only: the captured case photograph, otherwise constructor.png.
+        // A later saved-build edit never replaces this snapshot.
+        image: isBuild
+          ? buildCoverUrl(item.image_url_snapshot ?? null)
+          : item.image_url_snapshot ?? undefined,
+        timestamp,
+        ...(isBuild ? { components: components(item.components_snapshot) } : {}),
+      }
+    }),
   }
 }

@@ -12,6 +12,7 @@ they must be stored separately and privately by the project owner.
 from __future__ import annotations
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "a9d3e5f7b201"
@@ -62,36 +63,36 @@ _IDENTITIES = tuple(
 # Argon2id password hashes, generated from independent 192-bit random passwords.
 # Plaintext credentials are delivered separately; NEVER commit them to GitHub.
 _PASSWORD_HASHES = (
-    '$argon2id$v=19$m=65536,t=3,p=4$aH9m2zREcgmxIBedpH0/TA$pNHfL3EeJRLKqjMApJzip5f7taAVSjZ5Uam5W1Bq1U0',
-    '$argon2id$v=19$m=65536,t=3,p=4$OPT4xHwIE2z4x9fok4OJFw$Ar7BVXR/eiJ5TBnTsvOVEJFgIyNne6OyPcVF0Wa9JU8',
-    '$argon2id$v=19$m=65536,t=3,p=4$XKKK/l8hbSllcZ5kIAmdCQ$9BmTGMXtOFIlxNpj5qpP+4wGOevHiC0ruPgaDqcmxPo',
-    '$argon2id$v=19$m=65536,t=3,p=4$cof0kLdYv/w8eyNQrQTzEg$Sy4tcaxU9rr9BUyiZuP/Q82YTpDh2eAKeLxr11km4lw',
-    '$argon2id$v=19$m=65536,t=3,p=4$l/6I6wAJ3defDxtG5WLhYw$kZXQ5nQ0qv2lwv5qYex1bamM8y9GPQQwKAaFDTH7ulQ',
-    '$argon2id$v=19$m=65536,t=3,p=4$/2gHBFkh4GbjGS82loEaxw$C7lY+/6qaYW9zQaypdg5dRFCzV01yNXg4k3FALjWuzg',
-    '$argon2id$v=19$m=65536,t=3,p=4$Lqcj6brd/Oy66r5InuvKmg$qmnryuFOFUk6lphoJoGFvD4xDqEWdWBcjoOsLnFTGFU',
-    '$argon2id$v=19$m=65536,t=3,p=4$qEJTU0TFHi3IrPTmZr9qFA$s3gUeBtVBsBncxYv24mm5KgMPsOL2MedmpicOwhZHw0',
-    '$argon2id$v=19$m=65536,t=3,p=4$LuyZx9GMYgJCVJpLwbWisg$97VxG2fGFkM6B7ca1tlHhPITEkfea8MiP16Q7AJuQFw',
-    '$argon2id$v=19$m=65536,t=3,p=4$waSP87lxjJQz4X6zRwBxGQ$NJiF6VsuJLhqSzK3qaf1vE5LTCsBMqUb6FZn+hFnJFY',
-    '$argon2id$v=19$m=65536,t=3,p=4$yruyP/SmF1UvzmZFu0X8BA$tbNrXPii9wQLE/T1u/M6f67KBIfpGP5ROY8BTIrInQM',
-    '$argon2id$v=19$m=65536,t=3,p=4$UBWorbn9/NjctQxtQcqFCg$xfryrWWye91SP3vfaEO3zRYa4bJT58V3hrLr8jPFoao',
-    '$argon2id$v=19$m=65536,t=3,p=4$5vo/W2+TcTrYO+GPrgmubQ$dEkxuybedjZCZIVwkoEVCBrTrF8uCEzM2vqtOrxvApI',
-    '$argon2id$v=19$m=65536,t=3,p=4$+UpAqh6Ww4inCDmhkfPkvA$IjwNkbdnupcCTrB32gdloPTULNyAeZru2+PEou9aB1w',
-    '$argon2id$v=19$m=65536,t=3,p=4$JpGnBeIKbUG5XWoaFgE5HA$uHfLnJOGwEAXTqFzpt75XPA4SD1jHlr2huIJXVfnjHY',
-    '$argon2id$v=19$m=65536,t=3,p=4$eEcLUOmkub+b4gq8R9NvLA$8PsSyNBFitCuAoGip+DiLa2w6jichUV8jylD6YbaSW0',
-    '$argon2id$v=19$m=65536,t=3,p=4$o+5gFKlbMtn7bq9r0/D0TA$hhWddIN26dDhl+yO7j8WHV0v7GZnda7GAsXgTrDk4b0',
-    '$argon2id$v=19$m=65536,t=3,p=4$nEXWZqPr/awEO7sGP7p6sQ$94l6JoiYBqhq7FDYny46gJOvuIBc/b8/UYS4WIEhBD4',
-    '$argon2id$v=19$m=65536,t=3,p=4$wIIzDoruJEbRXgZP5FgnDw$LRyOuv+5gU+zvuKEOwtRlTZCt1U6Femc0aTvybMSrUI',
-    '$argon2id$v=19$m=65536,t=3,p=4$n3jAgwdNzDF0P+Xb6PI16A$SnquMdQqYL3EHYiK+bmifLRFyIy2veT48zN3oUJCecI',
-    '$argon2id$v=19$m=65536,t=3,p=4$Zt3w8FL+CJbFTkzZs73wsA$V0mO8h/0n1ppDm+EBhQxQEC2JRCh7rkV0VI2VFsVWTM',
-    '$argon2id$v=19$m=65536,t=3,p=4$3yyGuewnIlKkru97iMpz0Q$bTz4fbsMDvJOwrx1d050C+ubRioMvTPbLdZutna14Bs',
-    '$argon2id$v=19$m=65536,t=3,p=4$vv4MIinqVtB26tDlXqFhXQ$hta+i4MFa2H8vljcaGm4BNgun6GdbBzOOiBxUl2jKQo',
-    '$argon2id$v=19$m=65536,t=3,p=4$URNXOE8H/vHwA56lNZzbOA$tWDfYeJseBCY7ytnUiFf6O1Iq371dTbv7w5rGFprdYY',
-    '$argon2id$v=19$m=65536,t=3,p=4$ayt+iJMecWcwjB7FcbI3Tw$ef+d98iIijMg29iV3nePbtTPt3TFJThvIt8NzkZSA2M',
-    '$argon2id$v=19$m=65536,t=3,p=4$wflyDzayEAzMN93yhn/nOg$Dy1LTwPP4aPR8uQuTL2mnCPaQH32dVA0Y8zvH1X98zI',
-    '$argon2id$v=19$m=65536,t=3,p=4$tWxRGvFL2DAcP0hFs1W+Qw$42LELKUnlJZg7Z7LGDLiveYOT6qV3Wv7z/ppHO96+hQ',
-    '$argon2id$v=19$m=65536,t=3,p=4$22fAl1Aiwv7NT8sxRFQ3bA$7Ts2MHDExWNf3S292bPpVaZs5BfhLLU0NrIoG7C6txU',
-    '$argon2id$v=19$m=65536,t=3,p=4$D/AgfLi05BVk63Yjfm+oAQ$dMj5eREyA5OLX3u0+fKAyaJKlW5EPfurPDmOlA1AhBs',
-    '$argon2id$v=19$m=65536,t=3,p=4$8/k7fnEfXSxRHPE/9ZIPmQ$GCYLquL/lEODBs132sg0+mLbcG9UUwUOiovBzwTX/zo',
+    "$argon2id$v=19$m=65536,t=3,p=4$aH9m2zREcgmxIBedpH0/TA$pNHfL3EeJRLKqjMApJzip5f7taAVSjZ5Uam5W1Bq1U0",
+    "$argon2id$v=19$m=65536,t=3,p=4$OPT4xHwIE2z4x9fok4OJFw$Ar7BVXR/eiJ5TBnTsvOVEJFgIyNne6OyPcVF0Wa9JU8",
+    "$argon2id$v=19$m=65536,t=3,p=4$XKKK/l8hbSllcZ5kIAmdCQ$9BmTGMXtOFIlxNpj5qpP+4wGOevHiC0ruPgaDqcmxPo",
+    "$argon2id$v=19$m=65536,t=3,p=4$cof0kLdYv/w8eyNQrQTzEg$Sy4tcaxU9rr9BUyiZuP/Q82YTpDh2eAKeLxr11km4lw",
+    "$argon2id$v=19$m=65536,t=3,p=4$l/6I6wAJ3defDxtG5WLhYw$kZXQ5nQ0qv2lwv5qYex1bamM8y9GPQQwKAaFDTH7ulQ",
+    "$argon2id$v=19$m=65536,t=3,p=4$/2gHBFkh4GbjGS82loEaxw$C7lY+/6qaYW9zQaypdg5dRFCzV01yNXg4k3FALjWuzg",
+    "$argon2id$v=19$m=65536,t=3,p=4$Lqcj6brd/Oy66r5InuvKmg$qmnryuFOFUk6lphoJoGFvD4xDqEWdWBcjoOsLnFTGFU",
+    "$argon2id$v=19$m=65536,t=3,p=4$qEJTU0TFHi3IrPTmZr9qFA$s3gUeBtVBsBncxYv24mm5KgMPsOL2MedmpicOwhZHw0",
+    "$argon2id$v=19$m=65536,t=3,p=4$LuyZx9GMYgJCVJpLwbWisg$97VxG2fGFkM6B7ca1tlHhPITEkfea8MiP16Q7AJuQFw",
+    "$argon2id$v=19$m=65536,t=3,p=4$waSP87lxjJQz4X6zRwBxGQ$NJiF6VsuJLhqSzK3qaf1vE5LTCsBMqUb6FZn+hFnJFY",
+    "$argon2id$v=19$m=65536,t=3,p=4$yruyP/SmF1UvzmZFu0X8BA$tbNrXPii9wQLE/T1u/M6f67KBIfpGP5ROY8BTIrInQM",
+    "$argon2id$v=19$m=65536,t=3,p=4$UBWorbn9/NjctQxtQcqFCg$xfryrWWye91SP3vfaEO3zRYa4bJT58V3hrLr8jPFoao",
+    "$argon2id$v=19$m=65536,t=3,p=4$5vo/W2+TcTrYO+GPrgmubQ$dEkxuybedjZCZIVwkoEVCBrTrF8uCEzM2vqtOrxvApI",
+    "$argon2id$v=19$m=65536,t=3,p=4$+UpAqh6Ww4inCDmhkfPkvA$IjwNkbdnupcCTrB32gdloPTULNyAeZru2+PEou9aB1w",
+    "$argon2id$v=19$m=65536,t=3,p=4$JpGnBeIKbUG5XWoaFgE5HA$uHfLnJOGwEAXTqFzpt75XPA4SD1jHlr2huIJXVfnjHY",
+    "$argon2id$v=19$m=65536,t=3,p=4$eEcLUOmkub+b4gq8R9NvLA$8PsSyNBFitCuAoGip+DiLa2w6jichUV8jylD6YbaSW0",
+    "$argon2id$v=19$m=65536,t=3,p=4$o+5gFKlbMtn7bq9r0/D0TA$hhWddIN26dDhl+yO7j8WHV0v7GZnda7GAsXgTrDk4b0",
+    "$argon2id$v=19$m=65536,t=3,p=4$nEXWZqPr/awEO7sGP7p6sQ$94l6JoiYBqhq7FDYny46gJOvuIBc/b8/UYS4WIEhBD4",
+    "$argon2id$v=19$m=65536,t=3,p=4$wIIzDoruJEbRXgZP5FgnDw$LRyOuv+5gU+zvuKEOwtRlTZCt1U6Femc0aTvybMSrUI",
+    "$argon2id$v=19$m=65536,t=3,p=4$n3jAgwdNzDF0P+Xb6PI16A$SnquMdQqYL3EHYiK+bmifLRFyIy2veT48zN3oUJCecI",
+    "$argon2id$v=19$m=65536,t=3,p=4$Zt3w8FL+CJbFTkzZs73wsA$V0mO8h/0n1ppDm+EBhQxQEC2JRCh7rkV0VI2VFsVWTM",
+    "$argon2id$v=19$m=65536,t=3,p=4$3yyGuewnIlKkru97iMpz0Q$bTz4fbsMDvJOwrx1d050C+ubRioMvTPbLdZutna14Bs",
+    "$argon2id$v=19$m=65536,t=3,p=4$vv4MIinqVtB26tDlXqFhXQ$hta+i4MFa2H8vljcaGm4BNgun6GdbBzOOiBxUl2jKQo",
+    "$argon2id$v=19$m=65536,t=3,p=4$URNXOE8H/vHwA56lNZzbOA$tWDfYeJseBCY7ytnUiFf6O1Iq371dTbv7w5rGFprdYY",
+    "$argon2id$v=19$m=65536,t=3,p=4$ayt+iJMecWcwjB7FcbI3Tw$ef+d98iIijMg29iV3nePbtTPt3TFJThvIt8NzkZSA2M",
+    "$argon2id$v=19$m=65536,t=3,p=4$wflyDzayEAzMN93yhn/nOg$Dy1LTwPP4aPR8uQuTL2mnCPaQH32dVA0Y8zvH1X98zI",
+    "$argon2id$v=19$m=65536,t=3,p=4$tWxRGvFL2DAcP0hFs1W+Qw$42LELKUnlJZg7Z7LGDLiveYOT6qV3Wv7z/ppHO96+hQ",
+    "$argon2id$v=19$m=65536,t=3,p=4$22fAl1Aiwv7NT8sxRFQ3bA$7Ts2MHDExWNf3S292bPpVaZs5BfhLLU0NrIoG7C6txU",
+    "$argon2id$v=19$m=65536,t=3,p=4$D/AgfLi05BVk63Yjfm+oAQ$dMj5eREyA5OLX3u0+fKAyaJKlW5EPfurPDmOlA1AhBs",
+    "$argon2id$v=19$m=65536,t=3,p=4$8/k7fnEfXSxRHPE/9ZIPmQ$GCYLquL/lEODBs132sg0+mLbcG9UUwUOiovBzwTX/zo",
 )
 
 _users = sa.table(
@@ -161,7 +162,9 @@ def downgrade() -> None:
             _users.c.role,
             _users.c.status,
             _users.c.avatar_url,
-        ).where(_users.c.username.in_(usernames)).with_for_update()
+        )
+        .where(_users.c.username.in_(usernames))
+        .with_for_update()
     ).all()
     expected = {username: (email, name) for username, email, name in _IDENTITIES}
     if len(rows) != len(_IDENTITIES) or any(
@@ -198,4 +201,6 @@ def downgrade() -> None:
 
     deleted = bind.execute(sa.delete(_users).where(_users.c.id.in_(user_ids)))
     if deleted.rowcount != len(_IDENTITIES):
-        raise RuntimeError("The seed changed during downgrade; transaction must roll back.")
+        raise RuntimeError(
+            "The seed changed during downgrade; transaction must roll back."
+        )

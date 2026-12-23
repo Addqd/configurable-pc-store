@@ -9,6 +9,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api.admin import router as admin_router
+from app.api.ai import configure_process_state
+from app.api.ai import router as ai_router
 from app.api.assets import router as assets_router
 from app.api.auth import router as auth_router
 from app.api.builds import router as builds_router
@@ -35,6 +37,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     again, including the asyncio one used by the currency-rate service.
     """
     cache.initialize()
+    configure_process_state()
     try:
         yield
     finally:
@@ -53,15 +56,20 @@ app.include_router(auth_router)
 app.include_router(builds_router)
 app.include_router(cart_router)
 app.include_router(social_router)
+app.include_router(ai_router)
 app.include_router(admin_router)
 
 
 @app.exception_handler(ServiceError)
 def handle_service_error(request: Request, exc: ServiceError) -> JSONResponse:
     """Map expected service failures to consistent, documented HTTP errors."""
+    content: dict[str, Any] = {"detail": exc.message}
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code:
+        content["code"] = code
     return JSONResponse(
         status_code=exc.status_code,
-        content={"detail": exc.message},
+        content=content,
     )
 
 

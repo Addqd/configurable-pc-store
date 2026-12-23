@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FiEdit2, FiPlus, FiSearch } from 'react-icons/fi'
 import { useListReviewsApiV1AdminReviewsGet } from '../../api/generated/client'
@@ -25,7 +25,14 @@ type EditorState =
 let editorSequence = 0
 const nextEditorId = () => `review-editor-${++editorSequence}`
 
-export function ProductReviewsPanel({ productId }: { productId: number }) {
+export function ProductReviewsPanel({
+  productId,
+  focusReviewId,
+}: {
+  productId: number
+  /** A concrete review that must be revealed even when it is not on page one. */
+  focusReviewId?: number
+}) {
   const { t } = useTranslation()
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
@@ -50,6 +57,14 @@ export function ProductReviewsPanel({ productId }: { productId: number }) {
   const total = reviews.data?.total ?? 0
   const totalPages = reviews.data?.total_pages ?? 1
 
+  // Addressed read so a linked review outside the first page is still revealed.
+  const focused = useListReviewsApiV1AdminReviewsGet(
+    { review_id: focusReviewId, product_id: productId, page: 1, page_size: 1 },
+    { query: { enabled: Boolean(focusReviewId), retry: false } },
+  )
+  const focusedReview = focused.data?.items?.[0] ?? null
+
+
   const resetPage = <T,>(setter: (value: T) => void) => (value: T) => {
     setter(value)
     setPage(1)
@@ -58,6 +73,15 @@ export function ProductReviewsPanel({ productId }: { productId: number }) {
   const openEditor = (next: { mode: 'create' } | { mode: 'edit'; review: AdminReviewOut }) => {
     setEditor({ ...next, id: nextEditorId() })
   }
+
+  // A linked review is revealed by the addressed read, independent of the page.
+  useEffect(() => {
+    if (!focusReviewId || !focusedReview) return
+    setEditor((current) => {
+      if (current?.mode === 'edit' && current.review.id === focusedReview.id) return current
+      return { id: nextEditorId(), mode: 'edit', review: focusedReview }
+    })
+  }, [focusReviewId, focusedReview])
 
   /**
    * Completion handlers are bound to the editor that started the request: a slow

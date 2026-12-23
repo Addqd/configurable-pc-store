@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FiCreditCard, FiPackage, FiShoppingBag, FiStar, FiTrendingUp } from 'react-icons/fi'
 import {
@@ -15,6 +15,7 @@ import { BarList } from '../../components/admin/BarList'
 import { StarsDisplay } from '../../components/admin/Stars'
 import { adminCard, adminControl, adminSelect } from '../../components/admin/adminStyles'
 import { Select } from '../ui/select'
+import type { AnalyticsPatch, AnalyticsUrlState } from '../../admin/analyticsParams'
 
 type Period = '30d' | '3m' | '6m' | '12m' | 'all'
 type Metric = 'units' | 'amount'
@@ -29,16 +30,44 @@ function rangeFor(period: Period): { date_from?: string; date_to?: string } {
   return { date_from: monthsAgoStart(months), date_to: isoDate(new Date()) }
 }
 
-export function AnalyticsOverview() {
+/** The preset matching the dates in the address, or a real custom range. */
+function presetFor(state: AnalyticsUrlState): Period | 'custom' {
+  if (!state.dateFrom && !state.dateTo) return '6m'
+  for (const preset of ['30d', '3m', '6m', '12m'] as const) {
+    const range = rangeFor(preset)
+    if (range.date_from === state.dateFrom && range.date_to === state.dateTo) return preset
+  }
+  return 'custom'
+}
+
+export function AnalyticsOverview({
+  state,
+  onPatch,
+}: {
+  state: AnalyticsUrlState
+  onPatch: (patch: AnalyticsPatch) => void
+}) {
   const { t } = useTranslation()
-  const [period, setPeriod] = useState<Period>('6m')
-  const [metric, setMetric] = useState<Metric>('units')
-  const [mode, setMode] = useState<Mode>('all')
-  const [compareIds, setCompareIds] = useState<number[]>([])
+  const period = presetFor(state)
+  const metric: Metric = state.metric
+  const [mode, setMode] = useState<Mode>(state.productIds.length > 0 ? 'compare' : 'all')
+  const compareIds = state.productIds
   const [compareNames, setCompareNames] = useState<Record<number, string>>({})
   const [compareSearch, setCompareSearch] = useState('')
   const compareQuery = useDebouncedValue(compareSearch, 300)
-  const range = useMemo(() => rangeFor(period), [period])
+  const range = useMemo(
+    () =>
+      period === 'custom'
+        ? { date_from: state.dateFrom || undefined, date_to: state.dateTo || undefined }
+        : rangeFor(period),
+    [period, state.dateFrom, state.dateTo],
+  )
+
+  // A product scope in the address always shows the comparison view.
+  useEffect(() => {
+    if (state.productIds.length > 0) setMode('compare')
+  }, [state.productIds.length])
+
 
   const overview = useGetOverviewApiV1AdminStatsOverviewGet({
     date_from: range.date_from,
@@ -61,20 +90,17 @@ export function AnalyticsOverview() {
   )
 
   const toggleProduct = (id: number, name?: string) => {
-    if (compareIds.includes(id)) {
-      setCompareIds(compareIds.filter((value) => value !== id))
-      setCompareNames((current) => {
-        const next = { ...current }
-        delete next[id]
-        return next
-      })
-      return
+    const next = compareIds.includes(id)
+      ? compareIds.filter((value) => value !== id)
+      : compareIds.length >= 5
+        ? compareIds
+        : [...compareIds, id]
+    if (next !== compareIds && name && !compareIds.includes(id)) {
+      // Keep the label captured at selection time: the product may drop out of the
+      // current search results later, but the chip must keep a recognisable name.
+      setCompareNames((current) => (current[id] === name ? current : { ...current, [id]: name }))
     }
-    if (compareIds.length >= 5) return
-    // Keep the label captured at selection time: the product may drop out of the
-    // current search results later, but the chip must keep a recognisable name.
-    if (name) setCompareNames((current) => (current[id] === name ? current : { ...current, [id]: name }))
-    setCompareIds((current) => [...current, id])
+    onPatch({ product_ids: next })
   }
 
   const moneyAxis = metric === 'amount'
@@ -128,8 +154,15 @@ export function AnalyticsOverview() {
           <span className="sr-only">{t('admin.analytics.period')}</span>
           <Select
             value={period}
-            onChange={(next) => setPeriod(next as Period)}
+            onChange={(next) => {
+              if (next === 'custom') return
+              const nextRange = rangeFor(next as Period)
+              onPatch({ date_from: nextRange.date_from, date_to: nextRange.date_to })
+            }}
             options={[
+              ...(period === 'custom'
+                ? [{ value: 'custom', label: periodRangeLabel(state.dateFrom, state.dateTo) }]
+                : []),
               { value: '30d', label: t('admin.analytics.period_30d') },
               { value: '3m', label: t('admin.analytics.period_3m') },
               { value: '6m', label: t('admin.analytics.period_6m') },
@@ -183,7 +216,7 @@ export function AnalyticsOverview() {
             <span className="sr-only">{t('admin.analytics.dynamics')}</span>
             <Select
               value={metric}
-              onChange={(next) => setMetric(next as Metric)}
+              onChange={(next) => onPatch({ metric: next })}
               options={[
                 { value: 'units', label: t('admin.analytics.metric_units') },
                 { value: 'amount', label: t('admin.analytics.metric_revenue') },
@@ -197,7 +230,7 @@ export function AnalyticsOverview() {
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setMode('all')}
+            onClick={() => { setMode('all'); onPatch({ product_ids: undefined, focus_product_id: undefined }) }}
             aria-pressed={mode === 'all'}
             className={`rounded-full px-4 py-1.5 text-sm transition-colors ${mode === 'all' ? 'bg-surface-3 font-medium text-text-primary' : 'text-text-secondary hover:text-text-primary'}`}
           >

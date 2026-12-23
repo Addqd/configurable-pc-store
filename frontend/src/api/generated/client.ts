@@ -35,6 +35,7 @@ import {
   AdminProductDetailOut,
   AdminProductImageOut,
   AdminProductStatsDetailOut,
+  AdminReportOut,
   AdminReviewOut,
   AdminUserDetailOut,
   AdminUserOut,
@@ -64,6 +65,10 @@ import {
   ProductFormOptionsOut,
   ProductSummaryOut,
   ProductTypeOut,
+  ProposalAppliedResponse,
+  ProposalStateResponse,
+  ProposalTransitionResponse,
+  ProposalValidationResponse,
   ReviewOut,
   SavedBuildOut,
   SearchSuggestionOut,
@@ -87,6 +92,7 @@ import type {
   CartAddProductRequest,
   CartUpdateQuantityRequest,
   CheckoutRequest,
+  GetAdminReportApiV1AdminStatsReportGetParams,
   GetComparisonTimelineApiV1AdminStatsTimelineGetParams,
   GetFavoriteFilterOptionsApiV1FavoritesFiltersGetParams,
   GetFavoriteProductsApiV1FavoritesProductsGetParams,
@@ -105,6 +111,9 @@ import type {
   LoginRequest,
   PasswordChange,
   ProfileUpdate,
+  ProposalDiscardRequest,
+  ProposalStateRequest,
+  ProposalTransitionRequest,
   RegisterRequest,
   ReviewCreate,
   ReviewUpdate,
@@ -992,6 +1001,7 @@ export const getGetProductImagesApiV1ProductsProductIdImagesGetUrl = (productId:
 }
 
 /**
+ * Gallery metadata in display order; image binaries are never cached.
  * @summary Get Product Images
  */
 export const getProductImagesApiV1ProductsProductIdImagesGet = async (productId: number, options?: Parameters<typeof apiFetch>[1]): Promise<GetProductImagesApiV1ProductsProductIdImagesGet200> => {
@@ -1039,7 +1049,10 @@ export type GetProductImagesApiV1ProductsProductIdImagesGetQueryResult = NonNull
 export type GetProductImagesApiV1ProductsProductIdImagesGetQueryError = HTTPValidationError
 
 
-/** @summary Get Product Images */
+/**
+ * Gallery metadata in display order; image binaries are never cached.
+ * @summary Get Product Images
+ */
 export function useGetProductImagesApiV1ProductsProductIdImagesGet<TData = Awaited<ReturnType<typeof getProductImagesApiV1ProductsProductIdImagesGet>>, TError = HTTPValidationError>(
  productId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductImagesApiV1ProductsProductIdImagesGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -1050,7 +1063,10 @@ export function useGetProductImagesApiV1ProductsProductIdImagesGet<TData = Await
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Product Images */
+/**
+ * Gallery metadata in display order; image binaries are never cached.
+ * @summary Get Product Images
+ */
 export function useGetProductImagesApiV1ProductsProductIdImagesGet<TData = Awaited<ReturnType<typeof getProductImagesApiV1ProductsProductIdImagesGet>>, TError = HTTPValidationError>(
  productId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductImagesApiV1ProductsProductIdImagesGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -1061,12 +1077,18 @@ export function useGetProductImagesApiV1ProductsProductIdImagesGet<TData = Await
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Product Images */
+/**
+ * Gallery metadata in display order; image binaries are never cached.
+ * @summary Get Product Images
+ */
 export function useGetProductImagesApiV1ProductsProductIdImagesGet<TData = Awaited<ReturnType<typeof getProductImagesApiV1ProductsProductIdImagesGet>>, TError = HTTPValidationError>(
  productId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductImagesApiV1ProductsProductIdImagesGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Product Images */
+/**
+ * Gallery metadata in display order; image binaries are never cached.
+ * @summary Get Product Images
+ */
 export function useGetProductImagesApiV1ProductsProductIdImagesGet<TData = Awaited<ReturnType<typeof getProductImagesApiV1ProductsProductIdImagesGet>>, TError = HTTPValidationError>(
  productId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductImagesApiV1ProductsProductIdImagesGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
@@ -5182,6 +5204,256 @@ export function useGetProfileApiV1ProfileGet<TData = Awaited<ReturnType<typeof g
 
 
 
+export const getChatApiV1AiChatPostUrl = () => {
+
+
+
+
+  return `/api/v1/ai/chat`
+}
+
+/**
+ * Stream the real PydanticAI UXO orchestrator over the AG-UI protocol.
+ * @summary Chat
+ */
+export const chatApiV1AiChatPost = async ( options?: Parameters<typeof apiFetch>[1]): Promise<unknown> => {
+
+  return apiFetch<unknown>(getChatApiV1AiChatPostUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getChatApiV1AiChatPostMutationKey = () => ['chatApiV1AiChatPost'] as const;
+
+export const getChatApiV1AiChatPostMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof chatApiV1AiChatPost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof chatApiV1AiChatPost>>, TError,void, TContext> => {
+
+const mutationKey = getChatApiV1AiChatPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof chatApiV1AiChatPost>>, void> = () => {
+
+
+          return  chatApiV1AiChatPost(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ChatApiV1AiChatPostMutationResult = NonNullable<Awaited<ReturnType<typeof chatApiV1AiChatPost>>>
+
+    export type ChatApiV1AiChatPostMutationError = unknown
+
+
+    /**
+ * Stream the real PydanticAI UXO orchestrator over the AG-UI protocol.
+ * @summary Chat
+ */
+export const useChatApiV1AiChatPost = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof chatApiV1AiChatPost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof chatApiV1AiChatPost>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getChatApiV1AiChatPostMutationOptions(options), queryClient);
+    }
+
+export const getValidateProposalEndpointApiV1AiProposalsValidatePostUrl = () => {
+
+
+
+
+  return `/api/v1/ai/proposals/validate`
+}
+
+/**
+ * Read-only deterministic validation derived from the registered proposal.
+ *
+ * Client-supplied authorization claims are ignored: permitted slots, removal
+ * and target product ids come exclusively from the server-side registry entry
+ * authenticated for this verified owner.
+ * @summary Validate Proposal Endpoint
+ */
+export const validateProposalEndpointApiV1AiProposalsValidatePost = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ProposalValidationResponse> => {
+
+  return apiFetch<ProposalValidationResponse>(getValidateProposalEndpointApiV1AiProposalsValidatePostUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+    ,
+    schema: ProposalValidationResponse
+  }
+);}
+
+
+
+
+
+export const getValidateProposalEndpointApiV1AiProposalsValidatePostMutationKey = () => ['validateProposalEndpointApiV1AiProposalsValidatePost'] as const;
+
+export const getValidateProposalEndpointApiV1AiProposalsValidatePostMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof validateProposalEndpointApiV1AiProposalsValidatePost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof validateProposalEndpointApiV1AiProposalsValidatePost>>, TError,void, TContext> => {
+
+const mutationKey = getValidateProposalEndpointApiV1AiProposalsValidatePostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof validateProposalEndpointApiV1AiProposalsValidatePost>>, void> = () => {
+
+
+          return  validateProposalEndpointApiV1AiProposalsValidatePost(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ValidateProposalEndpointApiV1AiProposalsValidatePostMutationResult = NonNullable<Awaited<ReturnType<typeof validateProposalEndpointApiV1AiProposalsValidatePost>>>
+
+    export type ValidateProposalEndpointApiV1AiProposalsValidatePostMutationError = unknown
+
+
+    /**
+ * Read-only deterministic validation derived from the registered proposal.
+ *
+ * Client-supplied authorization claims are ignored: permitted slots, removal
+ * and target product ids come exclusively from the server-side registry entry
+ * authenticated for this verified owner.
+ * @summary Validate Proposal Endpoint
+ */
+export const useValidateProposalEndpointApiV1AiProposalsValidatePost = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof validateProposalEndpointApiV1AiProposalsValidatePost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof validateProposalEndpointApiV1AiProposalsValidatePost>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getValidateProposalEndpointApiV1AiProposalsValidatePostMutationOptions(options), queryClient);
+    }
+
+export const getProposalAppliedEndpointApiV1AiProposalsAppliedPostUrl = () => {
+
+
+
+
+  return `/api/v1/ai/proposals/applied`
+}
+
+/**
+ * Report a proposal as applied — only after the configurator changed.
+ *
+ * The client-side builder store is the application source of truth: this
+ * endpoint records the successful mutation for the server registry. A report
+ * is accepted only with the confirmation token of the exact validated
+ * snapshot; if catalogue prices moved since validation, the old confirmation
+ * is invalidated and the new amount is returned for explicit approval.
+ * @summary Proposal Applied Endpoint
+ */
+export const proposalAppliedEndpointApiV1AiProposalsAppliedPost = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ProposalAppliedResponse> => {
+
+  return apiFetch<ProposalAppliedResponse>(getProposalAppliedEndpointApiV1AiProposalsAppliedPostUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+    ,
+    schema: ProposalAppliedResponse
+  }
+);}
+
+
+
+
+
+export const getProposalAppliedEndpointApiV1AiProposalsAppliedPostMutationKey = () => ['proposalAppliedEndpointApiV1AiProposalsAppliedPost'] as const;
+
+export const getProposalAppliedEndpointApiV1AiProposalsAppliedPostMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalAppliedEndpointApiV1AiProposalsAppliedPost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof proposalAppliedEndpointApiV1AiProposalsAppliedPost>>, TError,void, TContext> => {
+
+const mutationKey = getProposalAppliedEndpointApiV1AiProposalsAppliedPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof proposalAppliedEndpointApiV1AiProposalsAppliedPost>>, void> = () => {
+
+
+          return  proposalAppliedEndpointApiV1AiProposalsAppliedPost(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProposalAppliedEndpointApiV1AiProposalsAppliedPostMutationResult = NonNullable<Awaited<ReturnType<typeof proposalAppliedEndpointApiV1AiProposalsAppliedPost>>>
+
+    export type ProposalAppliedEndpointApiV1AiProposalsAppliedPostMutationError = unknown
+
+
+    /**
+ * Report a proposal as applied — only after the configurator changed.
+ *
+ * The client-side builder store is the application source of truth: this
+ * endpoint records the successful mutation for the server registry. A report
+ * is accepted only with the confirmation token of the exact validated
+ * snapshot; if catalogue prices moved since validation, the old confirmation
+ * is invalidated and the new amount is returned for explicit approval.
+ * @summary Proposal Applied Endpoint
+ */
+export const useProposalAppliedEndpointApiV1AiProposalsAppliedPost = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalAppliedEndpointApiV1AiProposalsAppliedPost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof proposalAppliedEndpointApiV1AiProposalsAppliedPost>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getProposalAppliedEndpointApiV1AiProposalsAppliedPostMutationOptions(options), queryClient);
+    }
+
 export const getListUsersApiV1AdminUsersGetUrl = (params?: ListUsersApiV1AdminUsersGetParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -5938,6 +6210,10 @@ export const getGetProductOptionsApiV1AdminProductOptionsGetUrl = () => {
 }
 
 /**
+ * Editor form data (categories with their types, manufacturers).
+ *
+ * The administrator dependency has already been authorized against PostgreSQL
+ * when this body runs; only the response DTO is cached.
  * @summary Get Product Options
  */
 export const getProductOptionsApiV1AdminProductOptionsGet = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ProductFormOptionsOut> => {
@@ -5985,7 +6261,13 @@ export type GetProductOptionsApiV1AdminProductOptionsGetQueryResult = NonNullabl
 export type GetProductOptionsApiV1AdminProductOptionsGetQueryError = void
 
 
-/** @summary Get Product Options */
+/**
+ * Editor form data (categories with their types, manufacturers).
+ *
+ * The administrator dependency has already been authorized against PostgreSQL
+ * when this body runs; only the response DTO is cached.
+ * @summary Get Product Options
+ */
 export function useGetProductOptionsApiV1AdminProductOptionsGet<TData = Awaited<ReturnType<typeof getProductOptionsApiV1AdminProductOptionsGet>>, TError = void>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductOptionsApiV1AdminProductOptionsGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -5996,7 +6278,13 @@ export function useGetProductOptionsApiV1AdminProductOptionsGet<TData = Awaited<
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Product Options */
+/**
+ * Editor form data (categories with their types, manufacturers).
+ *
+ * The administrator dependency has already been authorized against PostgreSQL
+ * when this body runs; only the response DTO is cached.
+ * @summary Get Product Options
+ */
 export function useGetProductOptionsApiV1AdminProductOptionsGet<TData = Awaited<ReturnType<typeof getProductOptionsApiV1AdminProductOptionsGet>>, TError = void>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductOptionsApiV1AdminProductOptionsGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -6007,12 +6295,24 @@ export function useGetProductOptionsApiV1AdminProductOptionsGet<TData = Awaited<
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Product Options */
+/**
+ * Editor form data (categories with their types, manufacturers).
+ *
+ * The administrator dependency has already been authorized against PostgreSQL
+ * when this body runs; only the response DTO is cached.
+ * @summary Get Product Options
+ */
 export function useGetProductOptionsApiV1AdminProductOptionsGet<TData = Awaited<ReturnType<typeof getProductOptionsApiV1AdminProductOptionsGet>>, TError = void>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductOptionsApiV1AdminProductOptionsGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Product Options */
+/**
+ * Editor form data (categories with their types, manufacturers).
+ *
+ * The administrator dependency has already been authorized against PostgreSQL
+ * when this body runs; only the response DTO is cached.
+ * @summary Get Product Options
+ */
 export function useGetProductOptionsApiV1AdminProductOptionsGet<TData = Awaited<ReturnType<typeof getProductOptionsApiV1AdminProductOptionsGet>>, TError = void>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProductOptionsApiV1AdminProductOptionsGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
@@ -7129,6 +7429,7 @@ export const getGetFilterOptionsApiV1AdminEventsFiltersGetUrl = () => {
 }
 
 /**
+ * Distinct audit vocabulary; invalidated by both audit write paths.
  * @summary Get Filter Options
  */
 export const getFilterOptionsApiV1AdminEventsFiltersGet = async ( options?: Parameters<typeof apiFetch>[1]): Promise<AdminEventFilterOptionsOut> => {
@@ -7176,7 +7477,10 @@ export type GetFilterOptionsApiV1AdminEventsFiltersGetQueryResult = NonNullable<
 export type GetFilterOptionsApiV1AdminEventsFiltersGetQueryError = void
 
 
-/** @summary Get Filter Options */
+/**
+ * Distinct audit vocabulary; invalidated by both audit write paths.
+ * @summary Get Filter Options
+ */
 export function useGetFilterOptionsApiV1AdminEventsFiltersGet<TData = Awaited<ReturnType<typeof getFilterOptionsApiV1AdminEventsFiltersGet>>, TError = void>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilterOptionsApiV1AdminEventsFiltersGet>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
@@ -7187,7 +7491,10 @@ export function useGetFilterOptionsApiV1AdminEventsFiltersGet<TData = Awaited<Re
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Filter Options */
+/**
+ * Distinct audit vocabulary; invalidated by both audit write paths.
+ * @summary Get Filter Options
+ */
 export function useGetFilterOptionsApiV1AdminEventsFiltersGet<TData = Awaited<ReturnType<typeof getFilterOptionsApiV1AdminEventsFiltersGet>>, TError = void>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilterOptionsApiV1AdminEventsFiltersGet>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
@@ -7198,12 +7505,18 @@ export function useGetFilterOptionsApiV1AdminEventsFiltersGet<TData = Awaited<Re
       >, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Filter Options */
+/**
+ * Distinct audit vocabulary; invalidated by both audit write paths.
+ * @summary Get Filter Options
+ */
 export function useGetFilterOptionsApiV1AdminEventsFiltersGet<TData = Awaited<ReturnType<typeof getFilterOptionsApiV1AdminEventsFiltersGet>>, TError = void>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilterOptionsApiV1AdminEventsFiltersGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get Filter Options */
+/**
+ * Distinct audit vocabulary; invalidated by both audit write paths.
+ * @summary Get Filter Options
+ */
 export function useGetFilterOptionsApiV1AdminEventsFiltersGet<TData = Awaited<ReturnType<typeof getFilterOptionsApiV1AdminEventsFiltersGet>>, TError = void>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFilterOptionsApiV1AdminEventsFiltersGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient
@@ -7782,6 +8095,563 @@ export function useGetProductStatsDetailApiV1AdminStatsProductsProductIdGet<TDat
 
 
 
+
+export const getGetAdminReportApiV1AdminStatsReportGetUrl = (params?: GetAdminReportApiV1AdminStatsReportGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["section","product_ids"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/admin/stats/report?${stringifiedParams}` : `/api/v1/admin/stats/report`
+}
+
+/**
+ * Composed report projection: the same calculations the BAO tools use.
+ * @summary Get Admin Report
+ */
+export const getAdminReportApiV1AdminStatsReportGet = async (params?: GetAdminReportApiV1AdminStatsReportGetParams, options?: Parameters<typeof apiFetch>[1]): Promise<AdminReportOut> => {
+
+  return apiFetch<AdminReportOut>(getGetAdminReportApiV1AdminStatsReportGetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+    ,
+    schema: AdminReportOut
+  }
+);}
+
+
+
+
+
+export const getGetAdminReportApiV1AdminStatsReportGetQueryKey = (params?: GetAdminReportApiV1AdminStatsReportGetParams,) => {
+    return [
+    `/api/v1/admin/stats/report`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAdminReportApiV1AdminStatsReportGetQueryOptions = <TData = Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError = void | HTTPValidationError>(params?: GetAdminReportApiV1AdminStatsReportGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdminReportApiV1AdminStatsReportGetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>> = ({ signal }) => getAdminReportApiV1AdminStatsReportGet(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAdminReportApiV1AdminStatsReportGetQueryResult = NonNullable<Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>>
+export type GetAdminReportApiV1AdminStatsReportGetQueryError = void | HTTPValidationError
+
+
+/**
+ * Composed report projection: the same calculations the BAO tools use.
+ * @summary Get Admin Report
+ */
+export function useGetAdminReportApiV1AdminStatsReportGet<TData = Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError = void | HTTPValidationError>(
+ params: undefined |  GetAdminReportApiV1AdminStatsReportGetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Composed report projection: the same calculations the BAO tools use.
+ * @summary Get Admin Report
+ */
+export function useGetAdminReportApiV1AdminStatsReportGet<TData = Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError = void | HTTPValidationError>(
+ params?: GetAdminReportApiV1AdminStatsReportGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>,
+          TError,
+          Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Composed report projection: the same calculations the BAO tools use.
+ * @summary Get Admin Report
+ */
+export function useGetAdminReportApiV1AdminStatsReportGet<TData = Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError = void | HTTPValidationError>(
+ params?: GetAdminReportApiV1AdminStatsReportGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * Composed report projection: the same calculations the BAO tools use.
+ * @summary Get Admin Report
+ */
+export function useGetAdminReportApiV1AdminStatsReportGet<TData = Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError = void | HTTPValidationError>(
+ params?: GetAdminReportApiV1AdminStatsReportGetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdminReportApiV1AdminStatsReportGet>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAdminReportApiV1AdminStatsReportGetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAdminChatApiV1AdminAiChatPostUrl = () => {
+
+
+
+
+  return `/api/v1/admin/ai/chat`
+}
+
+/**
+ * Stream the BAO orchestrator over AG-UI for the verified administrator.
+ * @summary Admin Chat
+ */
+export const adminChatApiV1AdminAiChatPost = async ( options?: Parameters<typeof apiFetch>[1]): Promise<unknown> => {
+
+  return apiFetch<unknown>(getAdminChatApiV1AdminAiChatPostUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getAdminChatApiV1AdminAiChatPostMutationKey = () => ['adminChatApiV1AdminAiChatPost'] as const;
+
+export const getAdminChatApiV1AdminAiChatPostMutationOptions = <TError = void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminChatApiV1AdminAiChatPost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof adminChatApiV1AdminAiChatPost>>, TError,void, TContext> => {
+
+const mutationKey = getAdminChatApiV1AdminAiChatPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof adminChatApiV1AdminAiChatPost>>, void> = () => {
+
+
+          return  adminChatApiV1AdminAiChatPost(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AdminChatApiV1AdminAiChatPostMutationResult = NonNullable<Awaited<ReturnType<typeof adminChatApiV1AdminAiChatPost>>>
+
+    export type AdminChatApiV1AdminAiChatPostMutationError = void
+
+
+    /**
+ * Stream the BAO orchestrator over AG-UI for the verified administrator.
+ * @summary Admin Chat
+ */
+export const useAdminChatApiV1AdminAiChatPost = <TError = void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminChatApiV1AdminAiChatPost>>, TError,void, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof adminChatApiV1AdminAiChatPost>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getAdminChatApiV1AdminAiChatPostMutationOptions(options), queryClient);
+    }
+
+export const getProposalsStateApiV1AdminAiProposalsStatePostUrl = () => {
+
+
+
+
+  return `/api/v1/admin/ai/proposals/state`
+}
+
+/**
+ * @summary Proposals State
+ */
+export const proposalsStateApiV1AdminAiProposalsStatePost = async (proposalStateRequest: ProposalStateRequest, options?: Parameters<typeof apiFetch>[1]): Promise<ProposalStateResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<ProposalStateResponse>(getProposalsStateApiV1AdminAiProposalsStatePostUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(proposalStateRequest),
+    schema: ProposalStateResponse
+  }
+);}
+
+
+
+
+
+export const getProposalsStateApiV1AdminAiProposalsStatePostMutationKey = () => ['proposalsStateApiV1AdminAiProposalsStatePost'] as const;
+
+export const getProposalsStateApiV1AdminAiProposalsStatePostMutationOptions = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalsStateApiV1AdminAiProposalsStatePost>>, TError,ProposalsStateApiV1AdminAiProposalsStatePostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof proposalsStateApiV1AdminAiProposalsStatePost>>, TError,ProposalsStateApiV1AdminAiProposalsStatePostMutationVariables, TContext> => {
+
+const mutationKey = getProposalsStateApiV1AdminAiProposalsStatePostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof proposalsStateApiV1AdminAiProposalsStatePost>>, ProposalsStateApiV1AdminAiProposalsStatePostMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  proposalsStateApiV1AdminAiProposalsStatePost(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProposalsStateApiV1AdminAiProposalsStatePostMutationResult = NonNullable<Awaited<ReturnType<typeof proposalsStateApiV1AdminAiProposalsStatePost>>>
+    export type ProposalsStateApiV1AdminAiProposalsStatePostMutationBody = ProposalStateRequest
+    export type ProposalsStateApiV1AdminAiProposalsStatePostMutationError = void | HTTPValidationError
+    export type ProposalsStateApiV1AdminAiProposalsStatePostMutationVariables = {data: ProposalStateRequest}
+
+    /** @summary Proposals State */
+export const useProposalsStateApiV1AdminAiProposalsStatePost = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalsStateApiV1AdminAiProposalsStatePost>>, TError,ProposalsStateApiV1AdminAiProposalsStatePostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof proposalsStateApiV1AdminAiProposalsStatePost>>,
+        TError,
+        ProposalsStateApiV1AdminAiProposalsStatePostMutationVariables,
+        TContext
+      > => {
+      return useMutation(getProposalsStateApiV1AdminAiProposalsStatePostMutationOptions(options), queryClient);
+    }
+
+export const getProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostUrl = (proposalId: string,) => {
+
+
+
+
+  return `/api/v1/admin/ai/proposals/${proposalId}/apply`
+}
+
+/**
+ * @summary Proposals Apply
+ */
+export const proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost = async (proposalId: string,
+    proposalTransitionRequest: ProposalTransitionRequest, options?: Parameters<typeof apiFetch>[1]): Promise<ProposalTransitionResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<ProposalTransitionResponse>(getProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostUrl(proposalId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(proposalTransitionRequest),
+    schema: ProposalTransitionResponse
+  }
+);}
+
+
+
+
+
+export const getProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationKey = () => ['proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost'] as const;
+
+export const getProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationOptions = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost>>, TError,ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost>>, TError,ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationVariables, TContext> => {
+
+const mutationKey = getProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost>>, ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationVariables> = (props) => {
+          const {proposalId,data} = props ?? {};
+
+          return  proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost(proposalId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationResult = NonNullable<Awaited<ReturnType<typeof proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost>>>
+    export type ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationBody = ProposalTransitionRequest
+    export type ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationError = void | HTTPValidationError
+    export type ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationVariables = {proposalId: string;data: ProposalTransitionRequest}
+
+    /** @summary Proposals Apply */
+export const useProposalsApplyApiV1AdminAiProposalsProposalIdApplyPost = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost>>, TError,ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof proposalsApplyApiV1AdminAiProposalsProposalIdApplyPost>>,
+        TError,
+        ProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationVariables,
+        TContext
+      > => {
+      return useMutation(getProposalsApplyApiV1AdminAiProposalsProposalIdApplyPostMutationOptions(options), queryClient);
+    }
+
+export const getProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostUrl = (proposalId: string,) => {
+
+
+
+
+  return `/api/v1/admin/ai/proposals/${proposalId}/undo`
+}
+
+/**
+ * @summary Proposals Undo
+ */
+export const proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost = async (proposalId: string,
+    proposalTransitionRequest: ProposalTransitionRequest, options?: Parameters<typeof apiFetch>[1]): Promise<ProposalTransitionResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<ProposalTransitionResponse>(getProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostUrl(proposalId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(proposalTransitionRequest),
+    schema: ProposalTransitionResponse
+  }
+);}
+
+
+
+
+
+export const getProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationKey = () => ['proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost'] as const;
+
+export const getProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationOptions = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost>>, TError,ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost>>, TError,ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationVariables, TContext> => {
+
+const mutationKey = getProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost>>, ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationVariables> = (props) => {
+          const {proposalId,data} = props ?? {};
+
+          return  proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost(proposalId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationResult = NonNullable<Awaited<ReturnType<typeof proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost>>>
+    export type ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationBody = ProposalTransitionRequest
+    export type ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationError = void | HTTPValidationError
+    export type ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationVariables = {proposalId: string;data: ProposalTransitionRequest}
+
+    /** @summary Proposals Undo */
+export const useProposalsUndoApiV1AdminAiProposalsProposalIdUndoPost = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost>>, TError,ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof proposalsUndoApiV1AdminAiProposalsProposalIdUndoPost>>,
+        TError,
+        ProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationVariables,
+        TContext
+      > => {
+      return useMutation(getProposalsUndoApiV1AdminAiProposalsProposalIdUndoPostMutationOptions(options), queryClient);
+    }
+
+export const getProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostUrl = (proposalId: string,) => {
+
+
+
+
+  return `/api/v1/admin/ai/proposals/${proposalId}/discard`
+}
+
+/**
+ * @summary Proposals Discard
+ */
+export const proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost = async (proposalId: string,
+    proposalDiscardRequest: ProposalDiscardRequest, options?: Parameters<typeof apiFetch>[1]): Promise<ProposalTransitionResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<ProposalTransitionResponse>(getProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostUrl(proposalId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(proposalDiscardRequest),
+    schema: ProposalTransitionResponse
+  }
+);}
+
+
+
+
+
+export const getProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationKey = () => ['proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost'] as const;
+
+export const getProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationOptions = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost>>, TError,ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost>>, TError,ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationVariables, TContext> => {
+
+const mutationKey = getProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost>>, ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationVariables> = (props) => {
+          const {proposalId,data} = props ?? {};
+
+          return  proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost(proposalId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationResult = NonNullable<Awaited<ReturnType<typeof proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost>>>
+    export type ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationBody = ProposalDiscardRequest
+    export type ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationError = void | HTTPValidationError
+    export type ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationVariables = {proposalId: string;data: ProposalDiscardRequest}
+
+    /** @summary Proposals Discard */
+export const useProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost = <TError = void | HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost>>, TError,ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof proposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPost>>,
+        TError,
+        ProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationVariables,
+        TContext
+      > => {
+      return useMutation(getProposalsDiscardApiV1AdminAiProposalsProposalIdDiscardPostMutationOptions(options), queryClient);
+    }
 
 export const getRootGetUrl = () => {
 

@@ -42,6 +42,14 @@
    * lifts the edge towards a dark blue-grey.
    */
   --pc-ambient-peak-alpha: 0.15;
+
+  /*
+   * Maximum upward displacement of the scroll layer, written by the component
+   * from `AMBIENT_SCROLL_DISTANCE`. The animated layer extends below the viewport
+   * by this amount (plus a 1px fractional-pixel safety margin), so translating
+   * it upward never exposes an unilluminated strip along the bottom edge.
+   */
+  --pc-ambient-scroll-distance: 8px;
 }
 
 /* Light theme: the feature does not exist. Fullscreen error pages and the admin
@@ -70,7 +78,13 @@
    -------------------------------------------------------------------------- */
 .pc-ambient__scroll {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* Covers the viewport plus the full scroll displacement below it, so the
+     glows keep covering the lower viewport edge at maximum scroll. The fixed
+     host still clips everything to the viewport. */
+  bottom: calc(-1 * (var(--pc-ambient-scroll-distance) + 1px));
   will-change: transform;
 }
 

@@ -16,6 +16,7 @@ association cannot be reconstructed after merging equivalent values.
 from __future__ import annotations
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "f4a2b7c9d601"
@@ -100,7 +101,9 @@ def upgrade() -> None:
     expected_groups = {(characteristic_id, "am4"), (characteristic_id, "am5")}
     found_groups = {(row[0], row[1]) for row in duplicate_groups}
     if found_groups != expected_groups:
-        raise RuntimeError("Unexpected case-insensitive dictionary duplicates; manual review required.")
+        raise RuntimeError(
+            "Unexpected case-insensitive dictionary duplicates; manual review required."
+        )
 
     affected_ids = list(by_value.values())
     existing_links = connection.execute(
@@ -118,7 +121,9 @@ def upgrade() -> None:
     # Socket compatibility represents membership, not repeated quantities.
     # Never silently discard or combine nonstandard quantities.
     if any(row.quantity != 1 for row in existing_links):
-        raise RuntimeError("Unexpected socket association quantity; refusing a lossy merge.")
+        raise RuntimeError(
+            "Unexpected socket association quantity; refusing a lossy merge."
+        )
 
     for canonical, alias in _CANONICAL_PAIRS:
         canonical_id = by_value[canonical]

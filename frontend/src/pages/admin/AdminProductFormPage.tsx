@@ -293,6 +293,10 @@ export function AdminProductFormPage() {
   const validId = Number.isSafeInteger(numericId) && numericId > 0
   const isEdit = productId !== undefined
   const tab = isEdit && searchParams.get('tab') === 'reviews' ? 'reviews' : 'product'
+  const focusReviewId = (() => {
+    const raw = Number(searchParams.get('focus_review_id'))
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : undefined
+  })()
 
   const detail = useGetProductApiV1AdminProductsProductIdGet(numericId, {
     query: { enabled: isEdit && validId, retry: false },
@@ -1161,7 +1165,7 @@ export function AdminProductFormPage() {
 
         <div className="mt-6" {...panelProps}>
           {isEdit && tab === 'reviews' ? (
-            <ProductReviewsPanel productId={numericId} />
+            <ProductReviewsPanel productId={numericId} focusReviewId={focusReviewId} />
           ) : (
           <form
             className="mt-6 space-y-8"
