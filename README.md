@@ -22,7 +22,7 @@
 
 **PC Builder & Store** — полностью разработанный проект для портфолио. Его главная особенность — два ИИ-помощника. Они работают с одним каталогом, но у каждого свои инструменты и права доступа.
 
-| **[UXO · Помощник покупателя](#ru-uxo)** | **[BAO · Помощник администратора](#ru-bao)** |
+| **[UXO(User Experience Orchestrator) · Помощник покупателя](#ru-uxo)** | **[BAO(Business Automation Orchestrator) · Помощник администратора](#ru-bao)** |
 |:---|:---|
 | *«Собери игровой ПК. Бюджет 150 000 ₽. Оставь мой корпус»* | *«Каких видеокарт продали меньше всего за прошлый месяц?»* |
 | Подбирает детали под бюджет, сравнивает цены и проверяет совместимость. Покупатель переносит сборку из чата в конструктор, где может сохранить её или оформить демонстрационный заказ. | Находит товары, анализирует продажи и открывает отчёты с нужными фильтрами. По запросу готовит правки каталога и показывает, что изменится. Сотрудник подтверждает их в чате. |
@@ -42,10 +42,10 @@
 | Раздел | Подразделы |
 |:---|:---|
 | **[О проекте](#ru-about)** | [Назначение](#ru-legal) · [Границы поставки](#ru-scope) · [Права](#ru-rights) |
+| **[Магазин](#ru-store)** | [Конструктор](#ru-builder) · [Заказ](#ru-checkout) · [Админка](#ru-admin) · [Демоаккаунт](#ru-demo) |
 | **[PC Builder AI](#ru-ai)** | [Параллельные запросы](#ru-shared) · [Фотографии](#ru-photos) |
 | **[UXO](#ru-uxo)** | [Устройство](#ru-uxo-how) · [Сценарии](#ru-uxo-use) · [Применение](#ru-uxo-apply) · [Навыки и код](#ru-uxo-skills) |
 | **[BAO](#ru-bao)** | [Устройство](#ru-bao-how) · [Сценарии](#ru-bao-use) · [Подтверждение и отмена](#ru-bao-apply) · [Навыки и код](#ru-bao-skills) |
-| **[Магазин](#ru-store)** | [Конструктор](#ru-builder) · [Заказ](#ru-checkout) · [Админка](#ru-admin) · [Демоаккаунт](#ru-demo) |
 | **[Архитектура](#ru-arch)** | [Сервисы](#ru-services) · [Совместимость](#ru-compat) · [API](#ru-api) · [Сессии](#ru-auth) · [Redis](#ru-cache) · [Транзакции](#ru-transactions) |
 | **[Технологии](#ru-tech)** | [ИИ](#ru-stack-ai) · [Клиент](#ru-front) · [Сервер](#ru-back) · [Инструменты и проверки](#ru-qa) |
 | **[Docker Compose](#ru-docker)** | [Контейнеры](#ru-docker-how) · [Загрузка](#ru-download) · [Настройка](#ru-env) · [DeepSeek](#ru-keys) · [Запуск](#ru-up) · [Остановка](#ru-down) · [Данные](#ru-data) |
@@ -62,6 +62,75 @@
 > **Роль ИИ в разработке.** При создании проекта инструменты искусственного интеллекта использовались как вспомогательные средства. Проектные требования, архитектура и ключевые технические решения определялись человеком.
 >
 > **Автор и правообладатель оригинальных материалов проекта — [Addqd](https://github.com/Addqd). Все права защищены.** Публичный доступ к исходному коду предоставлен для ознакомления и локальной оценки портфолио, а не как открытая лицензия на дальнейшее распространение или коммерческое использование.
+
+<a id="ru-store"></a>
+
+## Возможности магазина
+
+| Раздел | Что можно сделать |
+|---|---|
+| **PC Builder AI · UXO** | Найти товар по фото, сравнить варианты и перенести подбор в конструктор. |
+| **PC Builder AI · BAO** | Найти записи, открыть отчёт с фильтрами и подготовить изменения в админке. |
+| **Главная страница** | Перейти к подбору комплектующих, готовым конфигурациям и конструктору через информационные блоки и подборки товаров. |
+| **Каталог** | Найти товар по названию, воспользоваться подсказками поиска, отфильтровать предложения по категориям, производителям и характеристикам, отсортировать результаты и перейти между страницами. |
+| **Страница товара** | Посмотреть фотографии, описание, цену, наличие, технические характеристики, рейтинг и отзывы; добавить товар в корзину или воспользоваться действием «Купить сейчас». |
+| **Готовые ПК** | Просмотреть предварительно сформированные конфигурации как товары каталога. |
+| **Конструктор** | Выбрать комплектующие для своей сборки, увидеть общую стоимость, запросить проверку совместимости, сохранить конфигурацию и при выполнении условий добавить её в корзину. |
+| **Корзина** | Собрать отдельные товары и комплектации, изменить количество и состав заказа, увидеть сумму и завершить демонстрационное оформление. |
+| **Учётная запись** | Зарегистрироваться, войти по имени пользователя или email, изменить данные и пароль, управлять сохранёнными сборками, избранным и отзывами. |
+| **Мои заказы** | Посмотреть историю оформленных заказов, включая сохранённый состав покупки и цены на момент оформления. |
+| **Отзывы** | Читать опубликованные отзывы, оставлять отзыв о приобретённом товаре, редактировать и удалять собственные записи, видеть ответы магазина. |
+| **Настройки интерфейса** | Переключаться между русским и английским языками, светлой и тёмной темами; просматривать цены в предусмотренных интерфейсом валютах. |
+
+<a id="ru-builder"></a>
+
+### Как пользоваться конструктором
+
+В конструкторе пользователь последовательно выбирает процессор, материнскую плату, видеокарту, оперативную память, накопитель, блок питания, корпус и охлаждение. Любую позицию можно заменить или убрать; общая стоимость пересчитывается.
+
+Проверка запускается отдельно и выполняется на сервере. Система сопоставляет только характеристики, для которых имеются достоверные данные: например, сокеты CPU и платы, тип оперативной памяти, поддерживаемые форм-факторы, разъёмы и некоторые ограничения питания. **Несовместимость**, **совместимость** и **недостаток данных** различаются; отсутствующие параметры не угадываются. Проверка не гарантирует, что учтены все физические размеры и нюансы конкретной аппаратной конфигурации.
+
+Неполную сборку можно сохранить для продолжения работы. Для добавления сборки в корзину интерфейс требует полный набор компонентов и успешную проверку совместимости; сервер повторно проверяет существенные условия при операциях с корзиной и заказом. Сохранённые конфигурации доступны в разделе **«Мои сборки»**.
+
+<a id="ru-checkout"></a>
+
+### Что происходит при оформлении заказа
+
+1. Покупатель добавляет товары или проверенную сборку в корзину либо выбирает «Купить сейчас».
+2. Сервер проверяет доступность товаров, актуальные цены и условия оформления; для сборки дополнительно проверяет её состав.
+3. Демонстрационный заказ сохраняется в PostgreSQL вместе со снимком состава и стоимости покупки.
+4. Пользователь видит запись в личной истории заказов; администратор — соответствующие показатели в аналитике.
+
+Оформление **не переводит реальные деньги**, не организует доставку и не означает физического резервирования товара. Для операции «Купить сейчас» предусмотрена защита от повторного создания одного и того же заказа.
+
+<a id="ru-admin"></a>
+
+### Административная панель
+
+Раздел `/admin` доступен только учётным записям с соответствующими полномочиями. В нём предусмотрены:
+
+- **Товары:** создание и изменение карточек, выбор категорий и редактирование характеристик, управление ценой, активностью, фотографиями и их порядком; поиск, фильтры, сортировка и подтверждение опасных действий.
+- **Пользователи:** поиск и просмотр учётных записей, управление статусом и блокировкой; изменение ролей ограничено полномочиями владельца.
+- **Отзывы:** административные операции над отзывами и ответами магазина в пределах доступных прав.
+- **Аналитика:** сводные показатели заказов, продаж и товаров, графики по периодам и сравнение выбранных позиций. Показатели демонстрационной базы не отражают реальную коммерческую деятельность.
+- **Журнал событий:** поиск и фильтрация действий по категории, результату и датам для просмотра истории операций.
+
+Формы редактирования предусматривают подтверждения при удалении и защиту от случайной потери несохранённых изменений там, где она реализована.
+
+<a id="ru-demo"></a>
+
+### Демонстрационная учётная запись
+
+В исходной документации к демонстрационному окружению указана следующая запись:
+
+| Поле | Значение |
+|---|---|
+| Логин | `testuser12345` |
+| Пароль | `testtest1234` |
+
+Её доступность зависит от содержимого восстановленного дампа. Для проверки регистрации можно создать собственную локальную учётную запись. Доступ администратора не предоставляется автоматически каждому новому пользователю.
+
+[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
 <a id="ru-ai"></a>
 
@@ -83,7 +152,7 @@
 
 <a id="ru-uxo"></a>
 
-## UXO · помощник покупателя
+## UXO(User Experience Orchestrator) · помощник покупателя
 
 > **«Собери игровой ПК для 1440p до 170 000 ₽. Мой корпус оставь. Если получится, подбери SSD на 2 ТБ».**
 
@@ -246,7 +315,7 @@ if cheapest.price_rub > 0:
 
 <a id="ru-bao"></a>
 
-## BAO · помощник администратора
+## BAO(Business Automation Orchestrator) · помощник администратора
 
 > **«Найди SSD, у которых осталось меньше пяти штук. Покажи, как они продавались в прошлом месяце. Открой график для выбранных моделей».**
 
@@ -459,75 +528,6 @@ if review_row.source != "admin":
 - **Публикация через BAO.** Выберите конкретный товар и явно попросите добавить до двух своих фотографий. [Хранилище вложений](backend/app/ai/bao/attachments.py) удерживает файлы для [предложения редактора](backend/app/ai/bao/skills/editor/prepare_gallery_change/handler.py) до подтверждения, отказа или истечения срока. После применения в галерее остаются опубликованные изображения. Помощник сам фотографии не генерирует.
 
 > Для визуального поиска нужна модель с поддержкой изображений. Локальный запуск магазина не делает модель локальной. Содержимое запроса может уйти внешнему провайдеру. Используйте демонстрационные данные и фотографии, которыми имеете право делиться.
-
-[↑ К оглавлению](#ru-index) · [Выбор языка](#top)
-
-<a id="ru-store"></a>
-
-## Возможности магазина
-
-| Раздел | Что можно сделать |
-|---|---|
-| **PC Builder AI · UXO** | Найти товар по фото, сравнить варианты и перенести подбор в конструктор. |
-| **PC Builder AI · BAO** | Найти записи, открыть отчёт с фильтрами и подготовить изменения в админке. |
-| **Главная страница** | Перейти к подбору комплектующих, готовым конфигурациям и конструктору через информационные блоки и подборки товаров. |
-| **Каталог** | Найти товар по названию, воспользоваться подсказками поиска, отфильтровать предложения по категориям, производителям и характеристикам, отсортировать результаты и перейти между страницами. |
-| **Страница товара** | Посмотреть фотографии, описание, цену, наличие, технические характеристики, рейтинг и отзывы; добавить товар в корзину или воспользоваться действием «Купить сейчас». |
-| **Готовые ПК** | Просмотреть предварительно сформированные конфигурации как товары каталога. |
-| **Конструктор** | Выбрать комплектующие для своей сборки, увидеть общую стоимость, запросить проверку совместимости, сохранить конфигурацию и при выполнении условий добавить её в корзину. |
-| **Корзина** | Собрать отдельные товары и комплектации, изменить количество и состав заказа, увидеть сумму и завершить демонстрационное оформление. |
-| **Учётная запись** | Зарегистрироваться, войти по имени пользователя или email, изменить данные и пароль, управлять сохранёнными сборками, избранным и отзывами. |
-| **Мои заказы** | Посмотреть историю оформленных заказов, включая сохранённый состав покупки и цены на момент оформления. |
-| **Отзывы** | Читать опубликованные отзывы, оставлять отзыв о приобретённом товаре, редактировать и удалять собственные записи, видеть ответы магазина. |
-| **Настройки интерфейса** | Переключаться между русским и английским языками, светлой и тёмной темами; просматривать цены в предусмотренных интерфейсом валютах. |
-
-<a id="ru-builder"></a>
-
-### Как пользоваться конструктором
-
-В конструкторе пользователь последовательно выбирает процессор, материнскую плату, видеокарту, оперативную память, накопитель, блок питания, корпус и охлаждение. Любую позицию можно заменить или убрать; общая стоимость пересчитывается.
-
-Проверка запускается отдельно и выполняется на сервере. Система сопоставляет только характеристики, для которых имеются достоверные данные: например, сокеты CPU и платы, тип оперативной памяти, поддерживаемые форм-факторы, разъёмы и некоторые ограничения питания. **Несовместимость**, **совместимость** и **недостаток данных** различаются; отсутствующие параметры не угадываются. Проверка не гарантирует, что учтены все физические размеры и нюансы конкретной аппаратной конфигурации.
-
-Неполную сборку можно сохранить для продолжения работы. Для добавления сборки в корзину интерфейс требует полный набор компонентов и успешную проверку совместимости; сервер повторно проверяет существенные условия при операциях с корзиной и заказом. Сохранённые конфигурации доступны в разделе **«Мои сборки»**.
-
-<a id="ru-checkout"></a>
-
-### Что происходит при оформлении заказа
-
-1. Покупатель добавляет товары или проверенную сборку в корзину либо выбирает «Купить сейчас».
-2. Сервер проверяет доступность товаров, актуальные цены и условия оформления; для сборки дополнительно проверяет её состав.
-3. Демонстрационный заказ сохраняется в PostgreSQL вместе со снимком состава и стоимости покупки.
-4. Пользователь видит запись в личной истории заказов; администратор — соответствующие показатели в аналитике.
-
-Оформление **не переводит реальные деньги**, не организует доставку и не означает физического резервирования товара. Для операции «Купить сейчас» предусмотрена защита от повторного создания одного и того же заказа.
-
-<a id="ru-admin"></a>
-
-### Административная панель
-
-Раздел `/admin` доступен только учётным записям с соответствующими полномочиями. В нём предусмотрены:
-
-- **Товары:** создание и изменение карточек, выбор категорий и редактирование характеристик, управление ценой, активностью, фотографиями и их порядком; поиск, фильтры, сортировка и подтверждение опасных действий.
-- **Пользователи:** поиск и просмотр учётных записей, управление статусом и блокировкой; изменение ролей ограничено полномочиями владельца.
-- **Отзывы:** административные операции над отзывами и ответами магазина в пределах доступных прав.
-- **Аналитика:** сводные показатели заказов, продаж и товаров, графики по периодам и сравнение выбранных позиций. Показатели демонстрационной базы не отражают реальную коммерческую деятельность.
-- **Журнал событий:** поиск и фильтрация действий по категории, результату и датам для просмотра истории операций.
-
-Формы редактирования предусматривают подтверждения при удалении и защиту от случайной потери несохранённых изменений там, где она реализована.
-
-<a id="ru-demo"></a>
-
-### Демонстрационная учётная запись
-
-В исходной документации к демонстрационному окружению указана следующая запись:
-
-| Поле | Значение |
-|---|---|
-| Логин | `testuser12345` |
-| Пароль | `testtest1234` |
-
-Её доступность зависит от содержимого восстановленного дампа. Для проверки регистрации можно создать собственную локальную учётную запись. Доступ администратора не предоставляется автоматически каждому новому пользователю.
 
 [↑ К оглавлению](#ru-index) · [Выбор языка](#top)
 
@@ -937,7 +937,7 @@ configurable-pc-store/
 
 **PC Builder & Store** is a fully developed portfolio project featuring a PC hardware store, prebuilt computers and an interactive PC builder. Its two AI assistants share a catalog, each with its own tools and permissions.
 
-| **[UXO · Shopping assistant](#en-uxo)** | **[BAO · Admin assistant](#en-bao)** |
+| **[UXO(User Experience Orchestrator) · Shopping assistant](#en-uxo)** | **[BAO(Business Automation Orchestrator) · Admin assistant](#en-bao)** |
 |:---|:---|
 | *“Build a gaming PC for ₽150,000. Keep my current case.”* | *“Which graphics cards sold the fewest units last month?”* |
 | Selects parts within budget, compares prices and checks compatibility. Shoppers can transfer a proposed configuration from chat to the builder, save it or place a demo order. | Finds products, analyzes sales and opens filtered reports. On request, it prepares catalog edits and shows staff exactly what will change before they approve the edits in chat. |
@@ -957,10 +957,10 @@ configurable-pc-store/
 | Section | Topics |
 |:---|:---|
 | **[Overview](#en-about)** | [Purpose](#en-legal) · [Scope](#en-scope) · [Rights](#en-rights) |
+| **[Store](#en-store)** | [Builder](#en-builder) · [Checkout](#en-checkout) · [Admin panel](#en-admin) · [Demo account](#en-demo) |
 | **[PC Builder AI](#en-ai)** | [Concurrency](#en-shared) · [Images](#en-photos) |
 | **[UXO](#en-uxo)** | [Design](#en-uxo-how) · [Examples](#en-uxo-use) · [Apply](#en-uxo-apply) · [Skills and code](#en-uxo-skills) |
 | **[BAO](#en-bao)** | [Design](#en-bao-how) · [Examples](#en-bao-use) · [Apply and undo](#en-bao-apply) · [Skills and code](#en-bao-skills) |
-| **[Store](#en-store)** | [Builder](#en-builder) · [Checkout](#en-checkout) · [Admin panel](#en-admin) · [Demo account](#en-demo) |
 | **[Architecture](#en-arch)** | [Services](#en-services) · [Compatibility](#en-compat) · [API](#en-api) · [Sessions](#en-auth) · [Redis](#en-cache) · [Transactions](#en-transactions) |
 | **[Technology](#en-tech)** | [AI](#en-stack-ai) · [Frontend](#en-front) · [Backend](#en-back) · [Tooling and QA](#en-qa) |
 | **[Docker Compose](#en-docker)** | [Containers](#en-docker-how) · [Download](#en-download) · [Setup](#en-env) · [DeepSeek](#en-keys) · [Start](#en-up) · [Stop](#en-down) · [Data](#en-data) |
@@ -977,6 +977,75 @@ This non-commercial portfolio project shows how the interface, backend services 
 > **AI-assisted development:** artificial intelligence tools were used as supporting development aids. Project requirements, architecture, and key technical decisions were determined by a human.
 >
 > **Author and rights holder of the project's original materials: [Addqd](https://github.com/Addqd). All rights reserved.** The source code is publicly accessible for portfolio review and local evaluation, not under an open license allowing redistribution or commercial use.
+
+<a id="en-store"></a>
+
+## Store features
+
+| Area | What you can do |
+|---|---|
+| **PC Builder AI · UXO** | Search by photo, compare options and move a proposed build into the builder. |
+| **PC Builder AI · BAO** | Find records, open filtered reports and prepare admin changes. |
+| **Home page** | Navigate to components, preconfigured systems, and the PC builder through featured content and product selections. |
+| **Catalog** | Search by name, use search suggestions, filter by category, manufacturer, and technical characteristics, sort results, and browse pages. |
+| **Product details** | View images, descriptions, prices, availability, technical specifications, ratings, and reviews; add a product to the cart or use Buy Now. |
+| **Prebuilt PCs** | Explore predefined computer configurations presented as catalog products. |
+| **Builder** | Select parts for a custom configuration, see its total cost, request a compatibility check, save the configuration, and add it to the cart when the requirements are satisfied. |
+| **Shopping cart** | Combine individual products and builds, edit quantities and items, review totals, and complete a simulated checkout. |
+| **Customer account** | Register, sign in with a username or email, update account details and password, and manage saved builds, favorites, and reviews. |
+| **Order history** | Review previous simulated orders, including snapshots of purchased items and prices at checkout. |
+| **Reviews** | Read published reviews, review purchased products, edit or remove your reviews, and see store responses. |
+| **Interface preferences** | Switch between Russian and English, light and dark themes, and the display currencies supported by the interface. |
+
+<a id="en-builder"></a>
+
+### Using the builder
+
+In the builder, the user selects a processor, motherboard, graphics card, memory, storage, power supply, case, and cooling system. Parts can be replaced or removed, and the total cost is recalculated.
+
+Compatibility is checked separately on the server. The system compares only specifications backed by structured evidence, such as CPU and motherboard sockets, memory type, supported form factors, connectors, and selected power limits. It distinguishes **compatible**, **incompatible**, and **insufficient information** rather than inventing missing specifications. Not every physical clearance or hardware-specific edge case can be verified.
+
+An incomplete configuration can be saved for later. To add a build to the cart, the interface requires all component slots and a successful compatibility check; the backend repeats critical validation during cart and order operations. Saved configurations are accessible under **My Builds**.
+
+<a id="en-checkout"></a>
+
+### What happens during checkout
+
+1. The customer adds products or a verified build to the cart, or selects Buy Now.
+2. The backend checks product availability, current prices, and checkout conditions; for a build, it also validates its components.
+3. A demonstration order is stored in PostgreSQL together with a snapshot of the purchased items and prices.
+4. The customer sees the order in their account history; corresponding figures appear in administrative analytics.
+
+Checkout **does not move real funds**, arrange shipping, or physically reserve stock. Buy Now includes protection against creating duplicate orders for the same purchase request.
+
+<a id="en-admin"></a>
+
+### Administration panel
+
+The `/admin` area requires an account with the appropriate permissions. Its main capabilities include:
+
+- **Products:** create and edit product cards, select categories and edit specifications, manage prices, activity status, images and their order; search, filter, sort, and confirm sensitive actions.
+- **Users:** find and inspect accounts, manage status and blocking; role changes are restricted by owner privileges.
+- **Reviews:** perform authorized moderation and store-response operations.
+- **Analytics:** review order, sales, and product metrics, time-based charts, and comparisons between selected products. Figures in the demonstration database do not represent real business activity.
+- **Event log:** search and filter actions by category, outcome, and date to inspect operational history.
+
+Editing forms include deletion confirmations and protection against accidentally discarding unsaved changes where implemented.
+
+<a id="en-demo"></a>
+
+### Demonstration account
+
+The original documentation for the demonstration environment identifies this account:
+
+| Field | Value |
+|---|---|
+| Username | `testuser12345` |
+| Password | `testtest1234` |
+
+Availability depends on the restored database dump. You can also register a new local account to explore the registration flow. Administrative access is not granted automatically to new accounts.
+
+[↑ Contents](#en-index) · [Choose language](#top)
 
 <a id="en-ai"></a>
 
@@ -998,7 +1067,7 @@ Both assistants run inside the same FastAPI application. Each has a conversation
 
 <a id="en-uxo"></a>
 
-## UXO · shopping assistant
+## UXO(User Experience Orchestrator) · shopping assistant
 
 > **“Build a gaming PC for 1440p under ₽170,000. Keep my case. Fit in a 2 TB SSD if possible.”**
 
@@ -1161,7 +1230,7 @@ Visibility follows the skill file. `model_tool` denotes a model tool and `intern
 
 <a id="en-bao"></a>
 
-## BAO · admin assistant
+## BAO(Business Automation Orchestrator) · admin assistant
 
 > **“Find SSDs with fewer than five units left. How did they sell last month? Open the chart for the selected models.”**
 
@@ -1374,75 +1443,6 @@ Chat produces two kinds of output. Text appears as it is generated. Product card
 - **Publish through BAO.** Select a specific product and explicitly ask to add up to two of your own photos. The [attachment store](backend/app/ai/bao/attachments.py) retains files for the [editor proposal](backend/app/ai/bao/skills/editor/prepare_gallery_change/handler.py) until confirmation, discard or expiry. Applying the change keeps the published photos in the gallery. The assistant does not generate photos.
 
 > Visual search needs an image-capable model. The store runs locally, but inference uses an external provider that may receive request content. Use demonstration data and photos you are allowed to share.
-
-[↑ Contents](#en-index) · [Choose language](#top)
-
-<a id="en-store"></a>
-
-## Store features
-
-| Area | What you can do |
-|---|---|
-| **PC Builder AI · UXO** | Search by photo, compare options and move a proposed build into the builder. |
-| **PC Builder AI · BAO** | Find records, open filtered reports and prepare admin changes. |
-| **Home page** | Navigate to components, preconfigured systems, and the PC builder through featured content and product selections. |
-| **Catalog** | Search by name, use search suggestions, filter by category, manufacturer, and technical characteristics, sort results, and browse pages. |
-| **Product details** | View images, descriptions, prices, availability, technical specifications, ratings, and reviews; add a product to the cart or use Buy Now. |
-| **Prebuilt PCs** | Explore predefined computer configurations presented as catalog products. |
-| **Builder** | Select parts for a custom configuration, see its total cost, request a compatibility check, save the configuration, and add it to the cart when the requirements are satisfied. |
-| **Shopping cart** | Combine individual products and builds, edit quantities and items, review totals, and complete a simulated checkout. |
-| **Customer account** | Register, sign in with a username or email, update account details and password, and manage saved builds, favorites, and reviews. |
-| **Order history** | Review previous simulated orders, including snapshots of purchased items and prices at checkout. |
-| **Reviews** | Read published reviews, review purchased products, edit or remove your reviews, and see store responses. |
-| **Interface preferences** | Switch between Russian and English, light and dark themes, and the display currencies supported by the interface. |
-
-<a id="en-builder"></a>
-
-### Using the builder
-
-In the builder, the user selects a processor, motherboard, graphics card, memory, storage, power supply, case, and cooling system. Parts can be replaced or removed, and the total cost is recalculated.
-
-Compatibility is checked separately on the server. The system compares only specifications backed by structured evidence, such as CPU and motherboard sockets, memory type, supported form factors, connectors, and selected power limits. It distinguishes **compatible**, **incompatible**, and **insufficient information** rather than inventing missing specifications. Not every physical clearance or hardware-specific edge case can be verified.
-
-An incomplete configuration can be saved for later. To add a build to the cart, the interface requires all component slots and a successful compatibility check; the backend repeats critical validation during cart and order operations. Saved configurations are accessible under **My Builds**.
-
-<a id="en-checkout"></a>
-
-### What happens during checkout
-
-1. The customer adds products or a verified build to the cart, or selects Buy Now.
-2. The backend checks product availability, current prices, and checkout conditions; for a build, it also validates its components.
-3. A demonstration order is stored in PostgreSQL together with a snapshot of the purchased items and prices.
-4. The customer sees the order in their account history; corresponding figures appear in administrative analytics.
-
-Checkout **does not move real funds**, arrange shipping, or physically reserve stock. Buy Now includes protection against creating duplicate orders for the same purchase request.
-
-<a id="en-admin"></a>
-
-### Administration panel
-
-The `/admin` area requires an account with the appropriate permissions. Its main capabilities include:
-
-- **Products:** create and edit product cards, select categories and edit specifications, manage prices, activity status, images and their order; search, filter, sort, and confirm sensitive actions.
-- **Users:** find and inspect accounts, manage status and blocking; role changes are restricted by owner privileges.
-- **Reviews:** perform authorized moderation and store-response operations.
-- **Analytics:** review order, sales, and product metrics, time-based charts, and comparisons between selected products. Figures in the demonstration database do not represent real business activity.
-- **Event log:** search and filter actions by category, outcome, and date to inspect operational history.
-
-Editing forms include deletion confirmations and protection against accidentally discarding unsaved changes where implemented.
-
-<a id="en-demo"></a>
-
-### Demonstration account
-
-The original documentation for the demonstration environment identifies this account:
-
-| Field | Value |
-|---|---|
-| Username | `testuser12345` |
-| Password | `testtest1234` |
-
-Availability depends on the restored database dump. You can also register a new local account to explore the registration flow. Administrative access is not granted automatically to new accounts.
 
 [↑ Contents](#en-index) · [Choose language](#top)
 
