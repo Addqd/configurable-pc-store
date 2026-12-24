@@ -4,9 +4,9 @@
 
 # 🖥️ PC Builder & Store
 
-**[▶ Видеообзор проекта](https://github.com/Addqd/configurable-pc-store/releases/tag/project-demo)**
-
 **Интернет-магазин комплектующих и готовых ПК с конструктором и двумя ИИ-помощниками**
+
+**[▶ Демонстрационное видео работы проекта на YouTube](https://www.youtube.com/watch?v=FtaXA8158zo)**
 
 **Pydantic AI · DeepSeek · AG-UI**  
 **React 19 · TypeScript · FastAPI · PostgreSQL 18 · Redis 8 · Docker Compose**
@@ -938,6 +938,12 @@ configurable-pc-store/
 ## PC Builder AI · Two assistants, one store
 
 **PC Builder & Store** is a fully developed portfolio project featuring a PC hardware store, prebuilt computers and an interactive PC builder. Its two AI assistants share a catalog, each with its own tools and permissions.
+
+<div align="center">
+
+**[▶ Project demo video on YouTube](https://www.youtube.com/watch?v=FtaXA8158zo)**
+
+</div>
 
 | **[UXO(User Experience Orchestrator) · Shopping assistant](#en-uxo)** | **[BAO(Business Automation Orchestrator) · Admin assistant](#en-bao)** |
 |:---|:---|
