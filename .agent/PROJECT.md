@@ -1,103 +1,300 @@
-# PC Builder & Store — persistent project context
+# PC Builder & Store --- Project Context
 
-**Статус (27.10.2026):** согласованы функциональность, дизайн-референсы и стек; работающего кода ещё нет. Это **запланированный продукт**, а не описание найденного runtime. Перед существенными задачами проверить фактические локальные файлы и обновить только подтверждённые изменения.
+## Project purpose and status
 
-## Цель
+PC Builder & Store is a full-stack portfolio project: a PC-component and
+prebuilt-PC storefront with a 2D configurator, user account features, an
+admin area, and two AI assistants.
 
-Полноценный, убедительный Full-Stack-проект для портфолио: каталог комплектующих и готовых ПК, 2D-конфигуратор с проверкой совместимости, корзина, личный кабинет, приватные сохранённые сборки и история **демонстрационных** заказов. Приоритет — качество, проверяемость и быстрое завершение, а не искусственное наращивание функционала.
+The repository contains an implemented local demonstration, not a live
+commercial store. Demonstration orders and business data are not real
+transactions. The application does not collect real payments or provide
+a production payment/delivery workflow. Public production deployment is
+not part of the current scope.
 
-## Утверждённый стек
+Use the current source code, tests, package manifests, lockfiles, and
+Docker Compose configuration as the implementation source of truth. This
+file records durable product and architecture decisions. Update it only
+when a change has been verified in the code.
 
-- Frontend: **React, TypeScript, Vite, Tailwind CSS, Zustand, Zod, React Router, TanStack Query, Orval**; React Hook Form допустим для форм.
-- Backend: **Python, FastAPI, Pydantic, SQLAlchemy 2.x, Alembic, psycopg, PyJWT, pwdlib + Argon2**.
-- Данные: **PostgreSQL**, поиск **PostgreSQL Full-Text Search + pg_trgm**.
-- Запуск: **Docker + Docker Compose** (локально), исходники/демо — **GitHub**.
-- Проверки: **Vitest, React Testing Library, pytest, HTTPX**; **Playwright, GitHub Actions** — опционально по задаче.
-- Redis — опционально позднее, только после согласованного решения; для старта не нужен.
+## Technology stack
 
-## Режим работы / конвейер
+### Frontend
 
-1. Реализовать frontend по референсам с Mock API и согласованными контрактами.
-2. Реализовать FastAPI + PostgreSQL, бизнес-логику, auth, данные, тесты.
-3. Интегрировать OpenAPI FastAPI через Orval для TypeScript/Zod/API-клиента и TanStack Query.
-4. Проверить frontend/backend/end-to-end, подготовить Docker Compose, README, воспроизводимый локальный запуск и GitHub-портфолио.
+-   React 19 and TypeScript
+-   Vite 8 and Tailwind CSS 4
+-   Zustand for client-side application/UI state
+-   TanStack Query 5 for server state, caching, mutations, and
+    invalidation
+-   React Router 8
+-   Zod for runtime validation
+-   Orval for generating the TypeScript API client, query hooks, and
+    schemas from the FastAPI OpenAPI contract
+-   CopilotKit React Core with AG-UI integration for the AI chat
+    experience
+-   i18next/react-i18next for Russian and English localization
 
-## Навигация (подтверждено)
+### Backend and infrastructure
 
-- `/` — главная.
-- `/catalog` — общий каталог, фильтры и поиск, включая готовые ПК.
-- `/products/:slug` — страница товара.
-- `/cart` — корзина.
-- `/builder` — **2D** конфигуратор.
-- `/account` — профиль.
-- «Мои сборки» и «Мои заказы» — приватные разделы, **точные пути пока не утверждены**; не придумывать окончательные URL без задачи.
-- Вход и регистрация — **модальные режимы одного окна**, не отдельные страницы.
+-   Python 3.15+
+-   FastAPI and Pydantic
+-   Pydantic AI with AG-UI integration
+-   SQLAlchemy 2 and Alembic
+-   PostgreSQL 18
+-   Redis 8
+-   psycopg 3
+-   JWT-based authentication and Argon2 password hashing
+-   Docker Compose
 
-## Не менять без явного решения
+The current Compose application contains four services: `db`, `redis`,
+`backend`, and `frontend`.
 
-- 3D/WebGL/GLB отменены. Только 2D список деталей с выбором/заменой.
-- Сравнение отменено полностью: никаких `/compare`, кнопок и преимуществ с этой функцией.
-- Публичные готовые сборки являются **обычными товарами** категории `prebuilt` в `/catalog`, не `/builds`.
-- Сохранённые пользовательские сборки **приватные**; сервер обеспечивает ownership/authorization, не только frontend.
-- `/checkout` отменён: «Купить» → простой «Спасибо!» без форм оплаты/доставки, демонстрационная запись заказа.
-- Никакого VPS/платного деплоя по умолчанию; GitHub + локальная демонстрация.
-- «Блог» удалён из запланированного меню.
+## Local development
 
-## Дизайн-система
+-   Frontend Vite server: `npm run dev` from `frontend/`, normally on
+    `http://localhost:5173`.
+-   Backend server: `uv run poe dev` from `backend/`, normally on
+    `http://127.0.0.1:8000`.
+-   Compose exposes the frontend on port `80`, backend on `8000`,
+    PostgreSQL on host port `55432`, and Redis on `6379`, bound to
+    localhost in the current Compose file.
+-   Frontend checks: `npm run lint`, `npm run test:run`, and
+    `npm run build`.
+-   Backend checks: `uv run poe check` (lint, format check, type check,
+    and tests).
+-   The generated frontend API client is maintained through
+    `npm run api:generate`; generated files are not edited manually.
 
-**Основная тёмная тема: Obsidian Black + Ice Blue**. Фон `#08090C`, Header/Footer `#0E1015`, карточки `#14171D`, границы `#252932`, основной текст `#F5F6F8`, вторичный `#9298A5`, акцент `#67C9FF`.
+Do not copy secrets or environment values into this file. Do not assume
+that a local service is running merely because its configuration exists.
 
-**Светлая тема:** светлые/белые поверхности, тёмные надписи, синий акцент. Светлые референсы служат образцами; не переносить случайные несовместимые элементы между темами. Итоговый рендер обязательно проверять.
+## Application areas and routes
 
-## Core invariants
+The current frontend route table includes:
 
-- Фиксированный Header и общая навигация; общие состояния UI — Zustand, серверные данные/кеш — TanStack Query.
-- Поиск по всем товарам на сервере (Full-Text Search + pg_trgm), включая готовые сборки; в mock-этапе — аналогичный контракт.
-- Каталог: **30 товаров/страница** в публичном каталоге и в избранном (6 колонок × 5 полных строк при заполненной странице на максимально широком desktop, `PAGE_SIZE` — единственный источник значения); неполная последняя строка по центру, существующие меньшие брейкпоинты не меняются.
-- Фильтры зависимые: master-категория → тип → цвет/производитель, сброс зависимых значений при изменении родителя.
-- Корзина считает пользовательскую сборку **одной позицией**, с раскрываемым составом; не суммирует вложенные компоненты повторно.
-- Создаваемые/сохранённые сборки строго приватны; проверки совместимости и права доступа — настоящие правила backend, не UI-условности.
-- История демонстрационных заказов приватна; цены/количества/состав покупки должны храниться как snapshot на момент оформления, а не пересчитываться на текущем каталоге.
-- Периоды, цены, товары, наличие и статусы на референсах — вымышленные примеры, не реальные API-данные.
-- **Деньги всегда в RUB.** Все суммы (БД, API, корзина, сборки, заказы) хранятся и считаются в рублях. Валюта отображения — только презентация: `formatMoney`/`convertRubToMinorUnits` (BigInt, округление один раз на границе вывода), RUB-ветка делегирует в `utils/formatPrice.ts`. Пересчитанные значения никогда не отправляются на backend и не участвуют в сравнениях/сортировке. Исторические заказы и админка остаются в RUB.
-- **Курсы ЦБ РФ** — `GET /api/v1/currency/rates` (публичный, без БД и без авторизации), источник — `app/services/currency_rates.py`: один процесс-локальный snapshot (TTL 1 ч на `time.monotonic()`, stale-фоллбэк, cooldown 60 с после сбоя), `Decimal`-нормализация `Value/Nominal`, 503 при отсутствии валидного snapshot. Фронтенд: один общий TanStack-ключ, включён только для не-RUB, строгая Zod-валидация ответа, выбор валюты — `pc-builder-currency` в localStorage.
-- **Тема**: `dark:`-утилиты Tailwind в этом проекте привязаны к `prefers-color-scheme`, а не к классу `.dark`; тема приложения переключается CSS-переменными. Для тематических поверхностей использовать токены (`bg-surface`, `--color-primary-light`), а не `dark:`-варианты.
-- Header: порядок — меню, логотип, поиск, язык, валюта, корзина, профиль; шаг между контролами `gap-3`.
+-   `/` --- storefront home page.
+-   `/catalog` --- public catalogue, including prebuilt PCs.
+-   `/products/:slug` --- product details.
+-   `/builder` --- 2D PC configurator.
+-   `/cart` --- shopping cart.
+-   `/account` --- account/profile.
+-   `/account/reviews` --- the user's reviews.
+-   `/account/favorites` --- the user's favourites.
+-   `/account/orders` --- the user's order history.
+-   `/builds` --- the signed-in user's private saved builds.
+-   `/admin` --- administration area, with product, user, review,
+    analytics, and event sections.
 
-## Обработка ошибок уровня страницы (утверждено, реализовано)
+Login and registration are modal flows, not separate public routes.
 
-- **Одна страница на пять статусов.** `components/error/ErrorPage.tsx` — единый полноэкранный компонент для `403 | 404 | 429 | 500 | 503` (`api/errorStatus.ts`, `ErrorStatus`). Другие статусы (400/401/408/409/422/502/504) и сетевые сбои (`ApiError` со `status: 0`), отмены и ошибки схемы Zod **никогда** не становятся полноэкранной страницей — они остаются локальными.
-- **Классификация одна.** `errorPageStatus(error)` переиспользует существующий `ApiError` из `api/transport.ts`; второй транспортный слой и глобальный интерсептор не создаются. Для запросов, без которых страница невозможна, используется одна функция `primaryQueryErrorStatus(query)`: полноэкранная страница включается только при `isError && data === undefined`. Сохранённые данные после неудачного фонового refetch и успешный пустой ответ ошибкой не считаются. Локальная ветка ошибки списка товаров в `CatalogPage` использует то же условие — `products.isError && products.data === undefined`, — поэтому неудачный фоновый refetch не скрывает уже показанную страницу каталога. Ключи локализации собирает `errorStatusKey`, тексты лежат одним блоком `error_page` в `i18n/locales/ru.errors.json` / `en.errors.json` (объединяются в `i18n/index.ts`).
-- **Где рендерится.** Wildcard `/`→`NotFound` (404); страница товара без данных; `AdminGate` при явном 403 и при недоступной проверке прав (429/500/503 **без подтверждённых данных** — до первого успешного ответа); первичные запросы `CatalogPage` (`products`), `CartPage` (корзина `useServerCart`), `OrdersPage` (список заказов), `SavesPage` (список сборок); граница ошибок рендера (`RouteErrorBoundary`, 500) вокруг `<Routes>` внутри `BrowserRouter`. В `OrdersPage`/`SavesPage` запрос поднят в наружный компонент, чтобы полноэкранная страница заменяла Header/Footer, а не рендерилась внутри них. Выделенных `/error/404`-маршрутов нет, URL не меняется.
-- **Граница ошибок.** `ErrorBoundary` сбрасывается по `resetKey = location.key + pathname + search`: переход на валидный маршрут выходит из состояния ошибки, и осознанный переход на **тот же** URL (например, «На главную» на уже открытом `/`) тоже даёт странице новый шанс отрендериться. Обычный rerender ключ не меняет, поэтому ошибка не переигрывается. Вложенная граница с простейшим запасным вариантом исключает рекурсию.
-- **Навигация «Назад».** Кнопка «Назад» на полноэкранной странице ошибки — обычная навигация React Router, как в `components/BackButton.tsx`: `const navigate = useNavigate()` и `onClick={() => navigate(-1)}`. Собственной подсистемы истории нет и она не возвращается: никакого трекера, провайдера истории или маркеров «эта запись уже показывала ошибку» в приложении нет, `App` не оборачивается в провайдер истории. Принятая семантика стандартной истории браузера: «Назад» возвращает на предыдущую страницу приложения, может увести на предыдущий внешний сайт, может ничего не сделать, если предыдущей записи нет, и может вернуться на другую страницу ошибки. Это ожидаемое поведение, а не дефект: fallback-эвристики, проверки `window.history.length`/`document.referrer`, `location.state`, трекеры и подменные провайдеры не вводятся. За «на главную» отвечает отдельная кнопка-ссылка `Link to="/"`.
-- **Тема и шрифты.** Ошибка использует тот же механизм темы (`.dark` на `<html>`, `bg-surface-2` = `#08090C` в тёмной), но свои локальные CSS-переменные `--pc-error-*` в `components/error/ErrorPage.css`. Шрифты подключены локально только в этом компоненте (`Tektur Variable` 700 — заголовок извинения, `Inter Variable` 600 — статус и кнопки, 400 — описание, **900 — числовой код**); глобальная типографика магазина не менялась. `Russo One` установлен, но на страницах ошибок не используется.
-- **Метрики кода.** Цифры набраны Inter 900; размер и вертикальный сдвиг подобраны под метрики Inter, чтобы полоса краски совпадала с референс-кадром (21.25 % – 36.98 % высоты при 1440 px): `font-size: min(20.55vh, 11.56vw)`, `top: 4.04vh` внутри сцены.
-- **Блок текста.** Статус и описание обёрнуты в `.pc-error-page__text` с внешними отступами `1.39vh` (≈20 px при 1440) сверху и `2.08vh` (≈30 px) снизу и `0.42vh` (≈6 px) между заголовком статуса и описанием; индивидуальные отступы этих элементов обнулены, чтобы воздух не суммировался. Числовой код — абсолютный слой, поэтому его `top` увеличен на те же `0.69vh` (≈10 px): без этого увеличенный нижний отступ блока не дал бы видимого зазора. Итоговый видимый зазор описание → краска цифр ≈ 26 px при 1440, полоса краски кода 21.93 % – 37.67 % высоты.
-- **Композиция.** Слой иллюстрации (`z-index: 0`) и отдельный элемент кода (`z-index: 1`) в одном `isolation: isolate` контексте: дым остаётся частью PNG и уходит за цифры. Размеры/отступы — доли референс-кадра (1671×941), в `vh`/`vw`.
-- **Модальное окно входа.** Страница регистрируется через `FullscreenErrorContext`; `App` не рендерит `AuthModalHost`, пока регистрация активна, и эффект `FullscreenErrorModalGuard` закрывает модалку через `useUIStore.closeAuthModal()`, а также следит за самим флагом `authModalOpen`, поэтому программно открытая во время ошибки модалка тоже не оставляет устаревшего состояния и не всплывает после ухода со страницы ошибки. Счётчик регистраций сбалансирован в StrictMode; аккаунт, сессия, кеш запросов, тема, язык и валюта не затрагиваются.
-- **Что осознанно осталось локальным:** скелетоны, сохранённые данные после неудачного фонового refetch, формы и 422, 401, мутации (корзина, оформление, сборки), опциональные запросы (отзывы, избранное, фильтры, подсказки), проверки совместимости сохранённых сборок, админский retry для статусов вне списка и **RUB-фоллбэк при 503 курсов ЦБ**.
+Public prebuilt PCs are catalogue products (category `prebuilt`). They
+are not user-saved builds and do not use the private `/builds` page.
 
-## Документы
+## AI architecture
 
-- `docs/PRODUCT_REQUIREMENTS.md` — требования по поведению.
-- `docs/UI_SPEC.md` — конкретная UX/визуальная спецификация.
-- `docs/ARCHITECTURE.md` — границы технологий и данные.
-- `docs/references/README.md` — соответствие **точных имён** 18 PNG их назначению.
+The project has two distinct AI orchestrators. They share the store's
+application domain but have different users, tools, and authorization
+boundaries.
 
-## Уведомления (утверждено, реализовано)
+### UXO --- User Experience Orchestrator
 
-- **Одна подсистема.** `lib/notifications.ts` — единственный владелец очереди, жизненного цикла и изоляции сессии; `components/ui/sonner.tsx` — единственный глобальный `Toaster` (Sonner как рендерер), смонтированный в `App.tsx` внутри `BrowserRouter` и вне маршрутов; `components/notifications/NotificationToast.tsx` + `notifications.css` — карточка. Фичевые компоненты вызывают только `notifications.success/error/info/warning` и не создают собственных Toaster'ов.
-- **Один дедлайн, без пауз.** У каждого уведомления ровно один монотонный дедлайн, назначаемый в момент попадания в видимый слот: `deadline = performance.now() + 5000`, `remaining = max(0, deadline - performance.now())`, `progress = remaining / 5000`. Прогресс-бар и закрытие выводятся из одного числа; CSS-анимации длительности нет. **Пауз нет вообще**: наведение, фокус внутри карточки, открытый модальный диалог, смена темы, переход между маршрутами и скрытый документ не продлевают и не перезапускают срок. Скрытая вкладка лишь тормозит планировщик браузера, поэтому при возврате в документ просроченные дедлайны немедленно сверяются (`reconcile`) и не показываются как свежие. Очередной элемент не расходует время до показа.
-- **Закрытие и анимация выхода.** По дедлайну вся таймерная работа карточки прекращается и запускается документированная анимация выхода Sonner (`toast.dismiss`); снимок представления сохраняется ещё `NOTIFICATION_EXIT_MS = 200` мс (константа установленной версии 2.0.8), поэтому карточка не становится пустой, пока исчезает, а очередь занимает слот только после этого. Ручное закрытие использует тот же механизм. Инвалидация сессии — исключение: приватный контент исчезает мгновенно, без анимации.
-- **Полная остановка подсистемы.** Завершение `watchEnvironment()` (Toaster размонтирован) отменяет кадры анимации и запланированные вызовы, очищает видимые, ожидающие и выходящие записи, снимает соответствующие тосты Sonner и отписывает подписки. Цикл setup/cleanup симметричен, поэтому StrictMode-двойной вызов эффектов безопасен. Обычная навигация по маршрутам не размонтирует Toaster и не сбрасывает дедлайны.
-- **Пределы и слои.** Не более трёх карточек одновременно (остальные в FIFO-очереди), `expand` вместо перекрывающегося стека, отступы 24 px, зазор 12 px, ширина 360 px. Toaster `z-index: 65` — ниже модальных слоёв приложения (AdminDialog 70, AuthModal 120, диалоги подтверждения 130), поэтому диалог всегда выше уведомления.
-- **Изоляция сессии.** `stores/accountStore.ts` отдаёт read-only `SessionIdentity` = `{ accountId, generation }`, где `generation` — уже существующий внутренний `epoch`, который увеличивается в каждом `clearSession()`. Приватный результат принимается только при совпадении **обоих** значений, поэтому ответ прошлой сессии отбрасывается даже после повторного входа в тот же аккаунт. Сессию фиксирует инициатор операции (`currentSessionIdentity()` до первого `await`, либо `onMutate` мутации) и передаёт её через вложенные помощники; «текущая сессия» как fallback не используется, а публичные уведомления помечаются явным `session: null`. Смена/выход аккаунта очищает видимые, ожидающие и выходящие уведомления. Смена пароля завершает сессию, поэтому её подтверждение — намеренно публичное. В текстах — только ключи локализации, без ответов сервера, токенов и стеков.
-- **Совместимость с мутациями.** Успешные мутации сохраняют исходный контракт завершения: `onSuccess` — асинхронный и дожидается существующей инвалидации запросов (корзина, избранное, отзывы, сборка в корзину, сохранённая сборка), поэтому `isPending` не снимается до обновления затронутого запроса. Уведомление сообщает подтверждённый результат мутации и не превращает успешную мутацию в ошибку из-за последующего refetch. `duration: Infinity` в Sonner оставляет независимое авто-закрытие выключенным.
-- **Действия.** Подтверждение добавления товара в корзину несёт `notifications.actions.open_cart` → `/cart`, сохранение сборки — `notifications.actions.open_saved_builds` → `/builds`; активация действия навигирует и закрывает уведомление. При ошибке сохранения сборки диалог остаётся открытым и показывает постоянную встроенную ошибку (409 — текст лимита, прочие — общий текст), а Toast её дополняет, но не заменяет.
-- **Локализация.** Тексты живут в `i18n/locales/ru.notifications.json` / `en.notifications.json` и объединяются в `i18n/index.ts` так же, как `*.errors.json` / `*.admin.json`.
-- **Тесты.** `lib/notifications.test.ts` (дедлайн, отсутствие пауз, сверка после троттлинга, удержание контента на выходе, очередь, teardown, StrictMode, изоляция по аккаунту и поколению сессии), `components/notifications/NotificationToast.test.tsx` (варианты, лимит, «нет пауз» при наведении/фокусе, закрытие, действия, teardown), `api/useServerCart.test.tsx` (границы корзины, действие, ожидание инвалидации), `admin/notificationMessages.test.ts`, плюс проверки в страницах (BuilderPage, ProductPage, AdminProductFormPage).
+UXO is the customer-facing PC Builder AI assistant.
 
-## Агентный процесс
+-   One root orchestrator communicates with the customer and selectively
+    delegates work to three specialist agents:
+    -   **Catalog Agent** --- product discovery, product details,
+        filters, and image-based product identification/search.
+    -   **Builder Agent** --- PC configuration, compatibility-aware
+        build proposals, and build changes.
+    -   **Value Agent** --- budget optimization, price comparison, and
+        price/performance analysis.
+-   Specialist tools are typed and validated. They are read-only or
+    proposal-only; they do not have arbitrary database-write, raw SQL,
+    shell, or unrestricted HTTP access.
+-   A request-wide execution budget and timeout limits bound the work of
+    the orchestrator and its specialists.
+-   The orchestrator validates structured specialist results before
+    presenting proposals to the customer.
+-   The chat UI should communicate meaningful progress and completed
+    actions in user-facing language. Do not expose internal tool names
+    or raw implementation details.
 
-Глобальный `AGENTS.md` управляет общей дисциплиной, корневой `AGENTS.md` дополняет проектной спецификой. `.agent/TASK.md` используется только для текущей задачи и исключён из Git. Устаревшее расширение `pi-tasks` **не используется**. Skills и расширения считаются доступными лишь после проверки в конкретной сессии.
+### BAO --- Business Automation Orchestrator
+
+BAO is the administrative assistant.
+
+-   One root orchestrator delegates to three specialist agents:
+    -   **Search Agent** --- finds administrative records.
+    -   **Analysis Agent** --- answers data questions and prepares
+        analytical results.
+    -   **Editor Agent** --- prepares proposed changes to supported
+        catalogue or review data.
+-   Specialists do not call one another. The orchestrator coordinates
+    delegation and navigation; it is not itself the database write path.
+-   The Editor Agent prepares a proposal. It must not claim that a
+    change has been saved merely because a proposal was generated.
+-   The only BAO write path is the existing server-side execution flow
+    in `backend/app/ai/bao/execution.py`. It supports controlled
+    apply/undo/discard transitions.
+-   Preserve administrator/owner role checks, owner-scoped references
+    and proposals, proposal revision checks, reconciliation against
+    current stored values, and the explicit administrator action that
+    applies a proposal.
+-   Never add a model-controlled or client-only bypass around this
+    execution flow.
+
+## Store and business-logic invariants
+
+### Catalogue and products
+
+-   The public catalogue contains ordinary components,
+    peripherals/accessories, and prebuilt PCs.
+-   Prebuilt PCs are catalogue products; user-created builds are private
+    saved objects.
+-   Search, filtering, sorting, and pagination must use the existing
+    backend/API contracts. Do not introduce a second client-side source
+    of truth for catalogue data.
+
+### 2D PC configurator
+
+The configurator has eight component slots:
+
+1.  CPU
+2.  Motherboard
+3.  GPU
+4.  RAM
+5.  Storage
+6.  Power supply
+7.  Case
+8.  Cooling
+
+Compatibility is evaluated on the backend using normalized structured
+characteristics, not guessed from product names or descriptions.
+
+The compatibility result has three meaningful states:
+
+-   `compatible` --- all eight required components are present and all
+    implemented checks pass.
+-   `incompatible` --- at least one implemented check proves a conflict.
+-   `unknown` --- required components or structured data are missing, so
+    the relevant check cannot be established.
+
+Missing data must not be guessed. A `compatible` result means the
+configuration passed the implemented rule set; it is not a guarantee
+that every physical dimension, cable, BIOS revision, or real-world
+assembly constraint has been checked.
+
+The server revalidates relevant compatibility, stock, and price
+conditions during cart operations. Preserve the existing distinction
+between checking a configuration, saving it, and adding it to the cart.
+
+### Saved builds, cart, and orders
+
+-   User-saved builds are private. Ownership and authorization are
+    enforced by the backend, not only by frontend visibility.
+-   The `/builds` route is the private saved-build area for the current
+    user.
+-   A custom PC build is represented as one cart line item. Its nested
+    components are shown as the build's contents and must not be counted
+    again as separate cart items.
+-   Orders are demonstrational. Preserve a snapshot of the purchased
+    item composition and prices at the time of the order rather than
+    recalculating historical orders from the current catalogue.
+-   There is no real payment or delivery integration and no separate
+    `/checkout` route.
+
+### Currency
+
+-   Monetary values stored and processed by the backend are in RUB.
+-   Other currencies are presentation-only conversions. Do not send
+    converted display values back to the backend or use them for
+    authoritative price comparisons, sorting, cart totals, or historical
+    order values.
+-   The currency-rate endpoint is public and separate from authenticated
+    store operations. Preserve its existing validation and fallback
+    behavior when changing currency-related code.
+
+## AI chat experience
+
+-   The storefront PC Builder AI host is mounted once in the shared
+    application shell and remains mounted across storefront route
+    changes. Do not mount a duplicate chat host inside individual pages.
+-   Preserve the approved desktop behavior: a compact floating chat that
+    expands into the main chat modal and can collapse back smoothly. The
+    mobile experience is full-screen; change it only when the user
+    explicitly requests mobile work.
+-   Chat history and chat state are session-scoped client-side
+    state/cache. Do not add a database chat-history table or persistent
+    server-side chat history without explicit approval.
+-   Show useful user-facing progress and completed actions. Do not
+    display internal tool names or raw orchestration details.
+
+## Shared frontend behavior
+
+### Error handling
+
+-   `frontend/src/components/error/ErrorPage.tsx` is the shared
+    full-screen page for HTTP statuses `403`, `404`, `429`, `500`, and
+    `503`.
+-   A primary query triggers a full-screen error only when it has failed
+    and has no data. If cached data remains available after a failed
+    background refetch, keep rendering that data.
+-   Other HTTP errors, network errors, schema-validation errors, form
+    errors, and mutation errors remain local to the relevant feature.
+-   Preserve the existing route-level error boundary and its
+    navigation-based reset behavior. Do not add a second global
+    transport layer, global interceptor, or dedicated error routes.
+
+### Notifications
+
+-   `frontend/src/lib/notifications.ts` is the single owner of
+    notification state, queueing, deadlines, dismissal, and session
+    isolation. `frontend/src/components/ui/sonner.tsx` is the single
+    global renderer.
+-   Notifications have a five-second visible lifetime, no hover/focus
+    pause, a FIFO queue, and a maximum of three visible cards.
+-   Private notifications are bound to the session identity (account ID
+    and session generation). A session change invalidates and clears
+    notifications from the previous session.
+-   Feature components must use the shared `notifications` API. Do not
+    add feature-specific Toasters, independent toast timers, or a second
+    notification queue.
+-   Notification text must use localization keys and must not expose raw
+    server errors, tokens, or stack traces.
+
+## Design and interaction principles
+
+-   The application supports Russian and English, plus light and dark
+    themes.
+-   The approved dark palette is:
+    -   Background: `#08090C`
+    -   Header/footer: `#0E1015`
+    -   Cards: `#14171D`
+    -   Borders: `#252932`
+    -   Primary text: `#F5F6F8`
+    -   Secondary text: `#9298A5`
+    -   Accent: `#67C9FF`
+-   The visual identity uses Tektur for display/brand typography and
+    Inter for interface text.
+-   Use the existing design tokens and CSS-variable theme system for
+    themed surfaces. Do not assume Tailwind `dark:` utilities are the
+    application's theme switch; in this project they are tied to the
+    configured color-scheme behavior.
+-   Keep the established desktop layout and component patterns.
+    Mobile/tablet changes require an explicit request.
+-   Preserve existing loading, error, empty, and success states. Do not
+    replace meaningful states with blank content or empty arrays.
+
+## Cross-cutting implementation principles
+
+-   Keep server state in TanStack Query and client/UI state in Zustand
+    according to existing feature patterns.
+-   Preserve the existing API contracts, generated-client workflow,
+    authentication/session isolation, and query-cache boundaries.
+-   Keep authorization and validation on the backend. A hidden button or
+    client-side check is not a security boundary.
+-   Keep AI actions bounded, observable, and reversible where the
+    existing proposal workflow supports it.
+-   Do not introduce 3D/WebGL/GLB, product comparison, real
+    checkout/payment processing, or new infrastructure without an
+    explicit product decision.
