@@ -4,6 +4,8 @@
 
 # 🖥️ PC Builder & Store
 
+**[▶ Видеообзор проекта](https://github.com/Addqd/configurable-pc-store/releases/tag/project-demo)**
+
 **Интернет-магазин комплектующих и готовых ПК с конструктором и двумя ИИ-помощниками**
 
 **Pydantic AI · DeepSeek · AG-UI**  
